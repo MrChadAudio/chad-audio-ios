@@ -124,6 +124,12 @@ Die App wird ersetzt, deine Daten bleiben. Sideloadly kann das auch automatisch 
 
 - **Crossfade / KI-Übergänge (Beat-Mix)** und der **adaptive EQ**: Am PC laufen dafür zwei YouTube-Player gleichzeitig mit eigener Audio-Analyse. Auf dem iPhone ist das mit dem eingebetteten YouTube-Player nicht zuverlässig möglich.
 - **Mini-Fenster, Tray-Symbol, Autostart, Tastenkürzel**: Das sind Windows-Funktionen, die es auf dem iPhone nicht gibt. Ersatz sind Mini-Player, Sperrbildschirm und Kontrollzentrum.
+- **Sidebar, rechtes Panel, Fenstersteuerung**: Auf dem iPhone-Bildschirm ist dafür kein Platz. Das Layout ist so übertragen:
+  - Die Sidebar wird zur Tab-Leiste.
+  - Der untere Player sitzt über der Tab-Leiste.
+  - Das Now-Playing-Panel ist der Player-Bildschirm mit den Tabs Jetzt läuft / Warteschlange / Lyrics.
+- **AI Transition** und eine **audio-reaktive Visualisierung**: Beides braucht direkten Zugriff auf den Ton, den der eingebettete YouTube-Player nicht zulässt. Deshalb gibt es dafür keine Schaltflächen, also keine Attrappen. Die kleinen Balken neben „Wird abgespielt“ sind nur eine Wiedergabe-Anzeige.
+- **Lautstärke**: Der Regler im Player steuert die echte iPhone-Medienlautstärke. Einen eigenen App-Regler erlaubt iOS nicht.
 
 ## Bekannte Risiken, erst am iPhone prüfbar
 
