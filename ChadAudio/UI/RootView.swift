@@ -14,7 +14,7 @@ struct RootView: View {
                 tabStack(.search) { SearchView() }
                     .tabItem { Label("Search", systemImage: "magnifyingglass") }.tag(AppTab.search)
                 tabStack(.library) { LibraryView() }
-                    .tabItem { Label("Library", systemImage: "books.vertical.fill") }.tag(AppTab.library)
+                    .tabItem { Label("Playlists", systemImage: "music.note.list") }.tag(AppTab.library)
                 tabStack(.settings) { SettingsView() }
                     .tabItem { Label(L("Einstellungen"), systemImage: "gearshape.fill") }.tag(AppTab.settings)
             }

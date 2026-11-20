@@ -19,27 +19,14 @@ func dayBucket(_ ms: Double) -> String {
 
 struct LibraryView: View {
     @EnvironmentObject var store: AppStore
-    enum LibTab: String, CaseIterable { case songs, playlists, recent }
-    @State private var tab: LibTab = .songs
 
+    // one simple list: favourites and history are built-in playlists, followed by your own playlists
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                PageTitle(title: "Library", eyebrow: L("Deine Sammlung"))
+                PageTitle(title: "Playlists", eyebrow: L("Deine Sammlung"))
                     .padding(.top, 12)
-                Picker("", selection: $tab) {
-                    Text(L("Lieblingssongs")).tag(LibTab.songs)
-                    Text("Playlists").tag(LibTab.playlists)
-                    Text(L("Verlauf")).tag(LibTab.recent)
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 18)
-
-                switch tab {
-                case .songs: FavoritesContent()
-                case .playlists: PlaylistsContent()
-                case .recent: RecentContent()
-                }
+                PlaylistsContent()
                 BottomSpacer()
             }
         }
@@ -103,6 +90,12 @@ struct PlaylistsContent: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            smartRow(title: L("Lieblingssongs"), icon: "heart.fill", count: store.favorites.count, cover: store.favorites) {
+                store.open(.favorites)
+            }
+            smartRow(title: L("Verlauf"), icon: "clock.arrow.circlepath", count: store.history.count, cover: store.history.map(\.track)) {
+                store.open(.recent)
+            }
             ForEach(store.playlists) { p in
                 Button { store.open(.playlist(id: p.id)) } label: {
                     HStack(spacing: 14) {
@@ -124,6 +117,33 @@ struct PlaylistsContent: View {
             }
         }
         .padding(.horizontal, 18)
+    }
+
+    /** built-in playlist row (favourites / history): cover mosaic with a glass badge icon */
+    private func smartRow(title: String, icon: String, count: Int, cover: [Track], open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            HStack(spacing: 14) {
+                ZStack {
+                    if cover.isEmpty {
+                        RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.08))
+                    } else {
+                        PlaylistArt(tracks: Array(cover.prefix(8)), radius: 12).saturation(0).opacity(0.55)
+                    }
+                    Image(systemName: icon).font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.5), radius: 4)
+                }
+                .frame(width: 60, height: 60)
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.ink).lineLimit(1)
+                    Text("\(count) Songs").font(.system(size: 13)).foregroundStyle(Color.dim)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(Color.faint)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func confirmDelete(_ p: Playlist) {
@@ -189,7 +209,7 @@ struct RecentView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                PageTitle(title: L("Zuletzt gespielt")).padding(.top, 8)
+                PageTitle(title: L("Verlauf")).padding(.top, 8)
                 RecentContent()
                 BottomSpacer()
             }
