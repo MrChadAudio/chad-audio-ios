@@ -62,18 +62,8 @@ struct SettingsView: View {
                     Toggle(L("Autoplay – ähnliche Songs weiterspielen"), isOn: $store.settings.autoplay)
                         // a white switch track would hide the white knob
                         .tint(store.settings.accent == "auto" ? store.accentInk : Color(white: 0.42))
-                    rateSlider(L("Tempo Slowed + Reverb"), value: $store.settings.slowedRate, range: RATE_RANGE[.slowed]!)
+                    rateSlider(L("Tempo Slowed"), value: $store.settings.slowedRate, range: RATE_RANGE[.slowed]!)
                     rateSlider(L("Tempo Speed Up"), value: $store.settings.speedRate, range: RATE_RANGE[.speed]!)
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(L("Hall bei Slowed + Reverb")).font(.subheadline)
-                            Spacer()
-                            Text("\(Int((store.settings.reverb * 100).rounded())) %").font(.subheadline.monospacedDigit()).foregroundStyle(Color.dim)
-                        }
-                        Slider(value: $store.settings.reverb, in: 0...0.6, step: 0.01)
-                        Text(L("0 % schaltet den Hall aus. Falls die Musik im Hintergrund stoppt, Hall auf 0 % stellen."))
-                            .font(.caption).foregroundStyle(Color.dim)
-                    }
                 }
 
                 group(L("Bibliothek"), icon: "books.vertical.fill") {

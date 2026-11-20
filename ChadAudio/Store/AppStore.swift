@@ -107,7 +107,9 @@ final class AppStore: ObservableObject {
     var fxConfig: FxConfig {
         switch settings.mode {
         case .normal: return FxConfig(rate: 1, pitch: true, wet: 0)
-        case .slowed: return FxConfig(rate: settings.slowedRate, pitch: false, wet: settings.reverb)
+        // no reverb: on iPhone YouTube streams HLS, and WebKit gives Web Audio no access to HLS audio
+        // (WebKit bug 180696) – the reverb chain stayed silent, so it is switched off instead of faked
+        case .slowed: return FxConfig(rate: settings.slowedRate, pitch: false, wet: 0)
         case .speed: return FxConfig(rate: settings.speedRate, pitch: false, wet: 0)
         }
     }

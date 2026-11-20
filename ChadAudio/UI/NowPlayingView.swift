@@ -86,29 +86,33 @@ struct MiniPlayer: View {
 
 // MARK: - full player
 
-enum NPTab: CaseIterable { case now, queue, lyrics }
+enum NPTab: CaseIterable { case queue, lyrics }
 
 struct NowPlayingView: View {
     @EnvironmentObject var store: AppStore
     @State private var drag: CGFloat = 0
     @State private var scrubbing: Double? = nil
-    @State private var tab: NPTab = .now
+    @State private var tab: NPTab = .queue
     @Namespace private var ns
 
     var body: some View {
         if let t = store.current {
             let p = prettify(t)
+            let lyricsMode = tab == .lyrics
             VStack(spacing: 0) {
                 header(t)
-                artwork(t).padding(.top, 10)
-                titleRow(t, p).padding(.top, 18)
+                // lyrics: the artwork folds away so the lyrics get most of the screen
+                if !lyricsMode {
+                    artwork(t).padding(.top, 10)
+                        .transition(.scale(scale: 0.6, anchor: .top).combined(with: .opacity))
+                }
+                titleRow(t, p).padding(.top, lyricsMode ? 10 : 18)
                 progress.padding(.top, 10)
                 transport
-                ModeButtons().padding(.top, 6)
-                tabBar.padding(.top, 12)
+                ModeButtons().padding(.top, 4)
+                tabBar.padding(.top, 10)
                 Group {
                     switch tab {
-                    case .now: nowTab
                     case .queue: QueuePanel()
                     case .lyrics: LyricsPanel()
                     }
@@ -123,7 +127,7 @@ struct NowPlayingView: View {
             .offset(y: max(0, drag))
             .simultaneousGesture(DragGesture().onChanged { v in
                 // pull down from the upper part of the screen to close
-                if v.startLocation.y < 420 && v.translation.height > 0 && abs(v.translation.height) > abs(v.translation.width) {
+                if v.startLocation.y < (tab == .lyrics ? 110 : 420) && v.translation.height > 0 && abs(v.translation.height) > abs(v.translation.width) {
                     drag = v.translation.height
                 }
             }.onEnded { v in
@@ -140,6 +144,7 @@ struct NowPlayingView: View {
                 .blur(radius: 70).saturation(store.settings.accent == "auto" ? 1.1 : 0).opacity(0.38)
                 .scaleEffect(1.3)
             LinearGradient(colors: [store.accentInk.opacity(0.10), .black.opacity(0.45), .black.opacity(0.9)], startPoint: .top, endPoint: .bottom)
+            PlaybackGlow(strength: 1.4)
             if store.settings.theme == .space { StarField().opacity(0.6) }
         }
         .clipped()
@@ -170,7 +175,7 @@ struct NowPlayingView: View {
     private var modeLabel: String {
         switch store.settings.mode {
         case .normal: return "Normal"
-        case .slowed: return "Slowed + Reverb · \(String(format: "%.2f", store.settings.slowedRate))×"
+        case .slowed: return "Slowed ·\(String(format: "%.2f", store.settings.slowedRate))×"
         case .speed: return "Speed Up · \(String(format: "%.2f", store.settings.speedRate))×"
         }
     }
@@ -315,7 +320,7 @@ struct NowPlayingView: View {
                 Button {
                     withAnimation(DS.A.spring) { tab = tb }
                 } label: {
-                    Text(tb == .now ? L("Jetzt läuft") : tb == .queue ? L("Warteschlange") : "Lyrics")
+                    Text(tb == .queue ? L("Warteschlange") : "Lyrics")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(on ? DS.C.text : DS.C.text2)
                         .lineLimit(1).minimumScaleFactor(0.85)
@@ -336,32 +341,6 @@ struct NowPlayingView: View {
         .glass(22)
     }
 
-    private var nowTab: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                VolumeCard()
-                UpNextPreview { withAnimation(DS.A.spring) { tab = .queue } }
-                if let t = store.current {
-                    HStack(spacing: 10) {
-                        ShareLink(item: ytWatchURL(t.id)) {
-                            Label(L("Link teilen"), systemImage: "square.and.arrow.up")
-                                .font(.system(size: 13, weight: .semibold))
-                                .frame(maxWidth: .infinity).frame(height: 40).glass(20)
-                        }
-                        Button { Task { await store.songRadio(t) } } label: {
-                            Label(L("Song-Radio"), systemImage: "dot.radiowaves.left.and.right")
-                                .font(.system(size: 13, weight: .semibold))
-                                .frame(maxWidth: .infinity).frame(height: 40).glass(20)
-                        }
-                    }
-                    .buttonStyle(PressScale())
-                    .foregroundStyle(DS.C.text)
-                }
-            }
-            .padding(.bottom, 24)
-        }
-        .scrollIndicators(.hidden)
-    }
 }
 
 // MARK: - playback modes
@@ -380,10 +359,10 @@ struct ModeButtons: View {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 } label: {
                     Text(m == .normal ? "Normal" : m == .slowed ? "Slowed" : "Speed Up")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(on ? store.onAccent : DS.C.text2)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 38)
+                        .frame(height: 30)
                         .background {
                             if on {
                                 Capsule().fill(store.accentColor)
@@ -398,8 +377,8 @@ struct ModeButtons: View {
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .padding(4)
-        .glass(23)
+        .padding(3)
+        .glass(19)
     }
 }
 
@@ -589,6 +568,7 @@ struct LyricsPanel: View {
     @State private var lines: [LyricLine] = []
     @State private var state = 0 // 0 loading, 1 done, 2 none, 3 error
     @State private var error = ""
+    @State private var userScrolled = Date.distantPast
 
     var body: some View {
         Group {
@@ -652,8 +632,11 @@ struct LyricsPanel: View {
                 .padding(.vertical, 16)
             }
             .scrollIndicators(.hidden)
+            // free scrolling: auto-follow pauses for 4 s after the user scrolls
+            .simultaneousGesture(DragGesture(minimumDistance: 4).onChanged { _ in userScrolled = Date() })
             .onChange(of: cur) { _, c in
-                if c >= 0 { withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(c, anchor: .center) } }
+                guard c >= 0, Date().timeIntervalSince(userScrolled) > 4 else { return }
+                withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(c, anchor: .center) }
             }
         }
     }

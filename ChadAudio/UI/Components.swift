@@ -244,16 +244,19 @@ struct PlayGlyph: View {
 struct PlaylistCard: View {
     @EnvironmentObject var store: AppStore
     var pl: YtPlaylistRef
+    var size: CGFloat = 150
+    var mono = false
     var body: some View {
         Button { store.open(.collection(id: pl.id, title: pl.title)) } label: {
             VStack(alignment: .leading, spacing: 8) {
-                CoverImage(url: URL(string: pl.thumb), radius: 16).frame(width: 150, height: 150)
+                CoverImage(url: URL(string: pl.thumb), radius: size < 140 ? 14 : 16).frame(width: size, height: size)
+                    .saturation(mono ? 0 : 1)
                     .shadow(color: .black.opacity(0.35), radius: 10, y: 6)
                 Text(pl.title).font(.system(size: 14, weight: .semibold)).lineLimit(1).foregroundStyle(Color.ink)
                 Text([pl.owner, pl.count ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.system(size: 12.5)).foregroundStyle(Color.dim).lineLimit(1)
             }
-            .frame(width: 150, alignment: .leading)
+            .frame(width: size, alignment: .leading)
         }
         .buttonStyle(.plain)
     }
@@ -380,10 +383,11 @@ struct ErrorBox: View {
 
 struct SkeletonCards: View {
     var n = 4
+    var size: CGFloat = 150
     var body: some View {
         ForEach(0..<n, id: \.self) { _ in
             VStack(alignment: .leading, spacing: 8) {
-                RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.06)).frame(width: 150, height: 150)
+                RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.06)).frame(width: size, height: size)
                 RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.06)).frame(width: 110, height: 10)
                 RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.04)).frame(width: 70, height: 9)
             }

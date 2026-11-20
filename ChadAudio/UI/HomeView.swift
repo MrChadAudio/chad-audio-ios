@@ -2,11 +2,11 @@ import SwiftUI
 
 func greeting() -> String {
     let h = Calendar.current.component(.hour, from: Date())
-    if h < 5 { return L("Gute Nacht") }
-    if h < 11 { return L("Guten Morgen") }
-    if h < 17 { return L("Guten Tag") }
-    if h < 22 { return L("Guten Abend") }
-    return L("Gute Nacht")
+    if h < 5 { return L("Gute Nacht, Chad") }
+    if h < 11 { return L("Guten Morgen, Chad") }
+    if h < 17 { return L("Guten Tag, Chad") }
+    if h < 22 { return L("Guten Abend, Chad") }
+    return L("Gute Nacht, Chad")
 }
 
 func todayString() -> String {
@@ -32,7 +32,7 @@ struct HomeView: View {
                         Text(greeting()).font(DS.F.display)
                         AccentDot().font(DS.F.display)
                     }
-                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .lineLimit(1).minimumScaleFactor(0.6)
                 }
                 .padding(.horizontal, DS.S.page)
                 .padding(.top, 12)
@@ -56,19 +56,19 @@ struct HomeView: View {
                         }
                     }
                 } placeholder: {
-                    Shelf(title: L("Für dich"), icon: "sparkles") { SkeletonCards() }
+                    Shelf(title: L("Für dich"), icon: "sparkles") { SkeletonCards(size: 116) }
                 }
 
                 if recent.count > 3 {
                     Shelf(title: L("Verlauf"), icon: "clock.arrow.circlepath", actionTitle: L("Alle"), action: { store.open(.recent) }) {
-                        ForEach(Array(recent.enumerated()), id: \.element.id) { i, t in TrackCard(track: t, list: recent, index: i) }
+                        ForEach(Array(recent.enumerated()), id: \.element.id) { i, t in TrackCard(track: t, list: recent, index: i, size: 116, mono: true) }
                     }
                 }
 
                 if !store.favorites.isEmpty {
                     let favs = Array(store.favorites.prefix(20))
                     Shelf(title: L("Deine Lieblingssongs"), icon: "heart.fill", actionTitle: L("Alle"), action: { store.open(.favorites) }) {
-                        ForEach(Array(favs.enumerated()), id: \.element.id) { i, t in TrackCard(track: t, list: store.favorites, index: i) }
+                        ForEach(Array(favs.enumerated()), id: \.element.id) { i, t in TrackCard(track: t, list: store.favorites, index: i, size: 116, mono: true) }
                     }
                 }
 
@@ -77,31 +77,31 @@ struct HomeView: View {
                 } content: { (list: [Track]) in
                     let l = Array(list.prefix(20))
                     Shelf(title: "Trending Music", eyebrow: L("Gerade angesagt"), icon: "flame.fill") {
-                        ForEach(Array(l.enumerated()), id: \.element.id) { i, t in TrackCard(track: t, list: l, index: i) }
+                        ForEach(Array(l.enumerated()), id: \.element.id) { i, t in TrackCard(track: t, list: l, index: i, size: 116, mono: true) }
                     }
                 } placeholder: {
-                    Shelf(title: "Trending Music", icon: "flame.fill") { SkeletonCards() }
+                    Shelf(title: "Trending Music", icon: "flame.fill") { SkeletonCards(size: 116) }
                 }
 
                 Loadable(key: "home:charts") {
                     try await YouTubeAPI.shared.search("top 50 global charts 2026", kind: .playlists).playlists
                 } content: { (list: [YtPlaylistRef]) in
                     Shelf(title: L("Entdecken: Charts & Playlists"), icon: "opticaldisc", actionTitle: nil, action: nil) {
-                        ForEach(list.prefix(16)) { pl in PlaylistCard(pl: pl) }
+                        ForEach(list.prefix(16)) { pl in PlaylistCard(pl: pl, size: 116, mono: true) }
                     }
                 } placeholder: {
-                    Shelf(title: L("Entdecken: Charts & Playlists"), icon: "opticaldisc") { SkeletonCards() }
+                    Shelf(title: L("Entdecken: Charts & Playlists"), icon: "opticaldisc") { SkeletonCards(size: 116) }
                 }
 
                 Shelf(title: L("Deine Playlists"), icon: "music.note.list") {
                     ForEach(store.playlists) { p in
                         Button { store.open(.playlist(id: p.id)) } label: {
                             VStack(alignment: .leading, spacing: 8) {
-                                PlaylistArt(tracks: p.tracks, radius: 16).frame(width: 150, height: 150)
+                                PlaylistArt(tracks: p.tracks, radius: 14).frame(width: 116, height: 116).saturation(0)
                                 Text(p.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).foregroundStyle(Color.ink)
                                 Text("\(p.tracks.count) Songs").font(.system(size: 12.5)).foregroundStyle(Color.dim)
                             }
-                            .frame(width: 150, alignment: .leading)
+                            .frame(width: 116, alignment: .leading)
                         }
                         .buttonStyle(.plain)
                     }
@@ -112,11 +112,11 @@ struct HomeView: View {
                                 RoundedRectangle(cornerRadius: 16).strokeBorder(Color.white.opacity(0.1), lineWidth: 1.5)
                                 Image(systemName: "plus").font(.system(size: 34)).foregroundStyle(store.accentInk)
                             }
-                            .frame(width: 150, height: 150)
+                            .frame(width: 116, height: 116)
                             Text(L("Neue Playlist")).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.ink)
                             Text(L("Erstellen")).font(.system(size: 12.5)).foregroundStyle(Color.dim)
                         }
-                        .frame(width: 150, alignment: .leading)
+                        .frame(width: 116, alignment: .leading)
                     }
                     .buttonStyle(.plain)
                 }
@@ -137,7 +137,7 @@ struct HeroCard: View {
         let isCur = store.current?.id == track.id
         let p = prettify(track)
         HStack(alignment: .center, spacing: 16) {
-            CoverImage(id: track.id, radius: DS.R.md).frame(width: 128, height: 128)
+            CoverImage(id: track.id, radius: DS.R.md).frame(width: 128, height: 128).saturation(0)
                 .shadow(color: .black.opacity(0.45), radius: 14, y: 8)
                 .id(track.id).transition(.opacity)
             VStack(alignment: .leading, spacing: 6) {
@@ -171,7 +171,7 @@ struct HeroCard: View {
         }
         .padding(14)
         .background {
-            CoverImage(id: track.id, radius: 0).blur(radius: 50).opacity(0.30).saturation(1.2)
+            CoverImage(id: track.id, radius: 0).blur(radius: 50).opacity(0.30).saturation(0)
         }
         .glass(DS.R.xl)
         .shadow(color: DS.Glass.shadow, radius: 20, y: 10)
@@ -195,7 +195,7 @@ struct SongListCard: View {
                     let p = prettify(t)
                     let isCur = store.current?.id == t.id
                     HStack(spacing: 12) {
-                        CoverImage(id: t.id, radius: DS.R.xs).frame(width: 46, height: 46)
+                        CoverImage(id: t.id, radius: DS.R.xs).frame(width: 46, height: 46).saturation(0)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.title).font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
                                 .foregroundStyle(isCur ? store.accentInk : DS.C.text)

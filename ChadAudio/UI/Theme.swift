@@ -69,11 +69,7 @@ struct AmbientBackground: View {
             base
             if let id = store.current?.id, store.settings.theme != .space {
                 Color.clear
-                    .overlay {
-                        AsyncImage(url: coverURL(id)) { img in
-                            img.resizable().scaledToFill()
-                        } placeholder: { Color.clear }
-                    }
+                    .overlay { RemoteImage(url: coverURL(id)) }
                     .clipped()
                     .blur(radius: 80)
                     // black & white look: the backdrop stays monochrome unless the accent follows the cover
@@ -83,6 +79,7 @@ struct AmbientBackground: View {
                     .transition(.opacity)
             }
             RadialGradient(colors: [store.accentInk.opacity(0.07), .clear], center: .topLeading, startRadius: 0, endRadius: 460)
+            PlaybackGlow()
             if store.settings.theme == .space { StarField() }
             LinearGradient(colors: [.clear, Color.black.opacity(0.5)], startPoint: .center, endPoint: .bottom)
         }
@@ -93,7 +90,7 @@ struct AmbientBackground: View {
         .animation(.easeInOut(duration: 0.8), value: store.current?.id)
     }
 
-    @ViewBuilder private var base: some View {
+    @ViewBuilder fileprivate var base: some View {
         switch store.settings.theme {
         case .deep:
             LinearGradient(colors: [DS.C.bgTop, DS.C.bgBottom], startPoint: .top, endPoint: .bottom)
