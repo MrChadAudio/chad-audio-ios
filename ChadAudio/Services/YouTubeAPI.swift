@@ -35,15 +35,17 @@ final class YouTubeAPI {
     private let lock = NSLock()
 
     func cached<T>(_ key: String, ttl: TimeInterval = 15 * 60, _ fn: () async throws -> T) async throws -> T {
-        lock.lock()
-        if let hit = cache[key], Date().timeIntervalSince(hit.at) < ttl, let d = hit.data as? T { lock.unlock(); return d }
-        lock.unlock()
+        let hit: T? = lock.withLock {
+            if let h = cache[key], Date().timeIntervalSince(h.at) < ttl { return h.data as? T }
+            return nil
+        }
+        if let hit { return hit }
         let d = try await fn()
-        lock.lock(); cache[key] = (Date(), d); lock.unlock()
+        lock.withLock { cache[key] = (Date(), d) }
         return d
     }
 
-    func invalidate(_ key: String) { lock.lock(); cache[key] = nil; lock.unlock() }
+    func invalidate(_ key: String) { lock.withLock { cache[key] = nil } }
 
     private var client: [String: Any] {
         let de = Lang.current == .de
