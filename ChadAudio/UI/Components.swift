@@ -123,17 +123,17 @@ struct TrackRow: View {
                 CoverImage(id: track.id, radius: 9).frame(width: 50, height: 50)
                 if isCur {
                     RoundedRectangle(cornerRadius: 9).fill(.black.opacity(0.45)).frame(width: 50, height: 50)
-                    EqBars(playing: store.playing, color: store.accentColor)
+                    EqBars(playing: store.playing, color: store.accentInk)
                 }
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(p.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                    .foregroundStyle(isCur ? store.accentColor : Color.ink)
+                    .foregroundStyle(isCur ? store.accentInk : Color.ink)
                 Text(p.artist).font(.system(size: 13)).foregroundStyle(Color.dim).lineLimit(1)
             }
             Spacer(minLength: 4)
             if store.isFav(track.id) {
-                Image(systemName: "heart.fill").font(.caption).foregroundStyle(store.accentColor)
+                Image(systemName: "heart.fill").font(.caption).foregroundStyle(store.accentInk)
             }
             if track.duration > 0 {
                 Text(fmtTime(track.duration)).font(.caption.monospacedDigit()).foregroundStyle(Color.faint)
@@ -171,7 +171,7 @@ struct TrackCard: View {
                     .padding(8)
             }
             Text(p.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                .foregroundStyle(isCur ? store.accentColor : Color.ink)
+                .foregroundStyle(isCur ? store.accentInk : Color.ink)
             Text(p.artist).font(.system(size: 12.5)).foregroundStyle(Color.dim).lineLimit(1)
         }
         .frame(width: 150)
@@ -269,7 +269,7 @@ struct SectionHeader: View {
                     Text(e.uppercased()).font(.system(size: 11, weight: .bold)).tracking(1.2).foregroundStyle(Color.faint).lineLimit(1)
                 }
                 HStack(spacing: 8) {
-                    if let i = icon { Image(systemName: i).foregroundStyle(store.accentColor) }
+                    if let i = icon { Image(systemName: i).foregroundStyle(store.accentInk) }
                     Text(title).font(DS.F.section).lineLimit(1)
                 }
             }
@@ -295,9 +295,12 @@ struct PillButton: View {
             Label(title, systemImage: icon)
                 .font(.system(size: 15, weight: .semibold))
                 .padding(.horizontal, 18).padding(.vertical, 11)
-                .foregroundStyle(primary ? Color.black : Color.ink)
+                .foregroundStyle(primary ? store.onAccent : Color.ink)
                 .background {
-                    if primary { Capsule().fill(store.accentColor) }
+                    if primary {
+                        Capsule().fill(store.accentColor)
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(store.accentIsDark ? 0.35 : 0), lineWidth: 1))
+                    }
                 }
                 .modifier(OptionalGlass(on: !primary))
                 .clipShape(Capsule())

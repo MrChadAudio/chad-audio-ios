@@ -59,7 +59,7 @@ final class AppStore: ObservableObject {
     @Published var autoplayLoading = false
 
     // ui
-    @Published var accent: [Double] = [138, 154, 255]
+    @Published var accent: [Double] = [255, 255, 255]
     @Published var toasts: [Toast] = []
     @Published var unplayable: Set<String> = []
     @Published var nowPlayingOpen = false
@@ -82,7 +82,18 @@ final class AppStore: ObservableObject {
     private var lastNowPlayingUpdate = Date.distantPast
 
     var current: Track? { index >= 0 && index < queue.count ? queue[index] : nil }
+    /** accent as a fill (white / black / cover colour) */
     var accentColor: Color { Color(rgb: accent) }
+    private var accentLuma: Double {
+        guard accent.count >= 3 else { return 1 }
+        return (0.2126 * accent[0] + 0.7152 * accent[1] + 0.0722 * accent[2]) / 255
+    }
+    /** accent for text, icons, progress and glows – never invisible on the dark UI (black → white) */
+    var accentInk: Color { accentLuma < 0.3 ? .white : accentColor }
+    /** text / icon colour on top of an accent fill */
+    var onAccent: Color { accentLuma > 0.6 ? .black : .white }
+    /** black accent: filled elements get a white rim so they stay visible */
+    var accentIsDark: Bool { accentLuma < 0.3 }
 
     /** UI language: 'auto' = German when the iPhone region is Austria / Germany, English elsewhere */
     var lang: AppLang {
@@ -491,8 +502,8 @@ final class AppStore: ObservableObject {
         guard let data = try? Data(contentsOf: fileURL),
               let s = try? JSONDecoder().decode(PersistedState.self, from: data) else { return }
         settings = s.settings
-        // v1 → v2: the redesign uses the calm lavender accent instead of the cover-derived colour
-        if s.v < 2 && settings.accent == "auto" { settings.accent = DS.C.lavenderHex }
+        // → v3: clean black & white look; only white, black or auto remain as accent options
+        if s.v < 3 && !ACCENT_OPTIONS.contains(settings.accent) { settings.accent = DS.C.defaultAccent }
         favorites = s.favorites
         playlists = s.playlists
         history = s.history

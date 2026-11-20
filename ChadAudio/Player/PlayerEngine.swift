@@ -66,10 +66,16 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
 
     func load(_ t: Track, autoplay: Bool, startAt: Double = 0) {
         wantPlaying = autoplay
+        let p = prettify(t)
+        meta = (p.title, p.artist, coverURL(t.id, big: true)?.absoluteString ?? "")
         guard ready else { pending = (t, autoplay, startAt); return }
         loadedId = t.id
         js("load(\(jsString(t.id)), \(autoplay ? "true" : "false"), \(max(0, startAt)))")
+        sendFx()
     }
+
+    /** title / artist / artwork for the lock screen (set through the web Media Session) */
+    private var meta: (title: String, artist: String, art: String) = ("", "", "")
 
     func play() { wantPlaying = true; js("play()") }
     func pause() { wantPlaying = false; js("pause()") }
@@ -81,7 +87,7 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
     }
 
     private func sendFx() {
-        js("setFx({rate: \(fx.rate), pitch: \(fx.pitch ? "true" : "false"), wet: \(fx.wet)})")
+        js("setFx({rate: \(fx.rate), pitch: \(fx.pitch ? "true" : "false"), wet: \(fx.wet), title: \(jsString(meta.title)), artist: \(jsString(meta.artist)), art: \(jsString(meta.art))})")
     }
 
     private func js(_ s: String) {
@@ -139,6 +145,14 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
             sendFx()
         case "fxerr":
             NSLog("[ChadAudio] fx error: \((body["m"] as? String) ?? "")")
+        case "remote":
+            // lock screen / Control Center buttons, reported by the web Media Session of the player frame
+            switch (body["a"] as? String) ?? "" {
+            case "next": Task { await store?.next() }
+            case "prev": store?.prev()
+            case "seek": if let p = body["pos"] as? Double { store?.seek(p) }
+            default: break
+            }
         default:
             break
         }
@@ -276,7 +290,28 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         try{ if(!video.muted){video.muted=true;adMuted=true;} video.playbackRate=16; if(isFinite(video.duration)&&video.duration>0) video.currentTime=video.duration; }catch(e){}
       }
 
+      // lock screen: WebKit publishes this frame's media to the lock screen with ±15 s buttons.
+      // Registering next/previous track handlers replaces them with track skipping.
+      var metaKey='';
+      function session(){
+        var ms=navigator.mediaSession; if(!ms) return;
+        try{
+          ms.setActionHandler('nexttrack',function(){post({t:'remote',a:'next'})});
+          ms.setActionHandler('previoustrack',function(){post({t:'remote',a:'prev'})});
+          try{ms.setActionHandler('seekforward',null)}catch(e){}
+          try{ms.setActionHandler('seekbackward',null)}catch(e){}
+          try{ms.setActionHandler('seekto',function(d){if(d&&isFinite(d.seekTime))post({t:'remote',a:'seek',pos:d.seekTime})})}catch(e){}
+          var k=(cfg.title||'')+'|'+(cfg.artist||'')+'|'+(cfg.art||'');
+          if(cfg.title&&k!==metaKey&&window.MediaMetadata){
+            metaKey=k;
+            ms.metadata=new MediaMetadata({title:cfg.title,artist:cfg.artist||'',album:'Chad Audio',
+              artwork:cfg.art?[{src:cfg.art,sizes:'480x360',type:'image/jpeg'}]:[]});
+          }
+        }catch(e){}
+      }
+
       function apply(){
+        session();
         video=document.querySelector('video');
         if(!video) return;
         if(isAd()){killAd();return;}

@@ -114,20 +114,14 @@ struct PlayerLayer: View {
     @EnvironmentObject var store: AppStore
 
     var body: some View {
-        let show = store.nowPlayingOpen && store.settings.showVideo && store.videoRect.width > 10
-        GeometryReader { geo in
-            let origin = geo.frame(in: .global).origin
-            // hidden: stays rendered (playback continues), just practically invisible
-            let r = show ? store.videoRect : CGRect(x: 0, y: 0, width: 64, height: 36)
-            PlayerWebView(webView: store.engine.webView)
-                .frame(width: r.width, height: r.height)
-                .clipShape(RoundedRectangle(cornerRadius: show ? 18 : 0, style: .continuous))
-                .position(x: r.midX - origin.x, y: r.midY - origin.y)
-                .opacity(show ? 1 : 0.011)
-                .allowsHitTesting(false)
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
+        // The video is never shown (saves space, no YouTube overlays). The web view must stay in the
+        // view hierarchy and rendered, otherwise iOS stops playback – so it is tiny and practically invisible.
+        PlayerWebView(webView: store.engine.webView)
+            .frame(width: 64, height: 36)
+            .opacity(0.011)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
     }
 }
 
@@ -160,7 +154,7 @@ struct ToastStack: View {
             ForEach(store.toasts) { t in
                 HStack(spacing: 10) {
                     Image(systemName: t.kind == .error ? "exclamationmark.circle.fill" : t.kind == .success ? "checkmark.circle.fill" : "info.circle.fill")
-                        .foregroundStyle(t.kind == .error ? Color.red : t.kind == .success ? store.accentColor : Color.dim)
+                        .foregroundStyle(t.kind == .error ? Color.red : t.kind == .success ? store.accentInk : Color.dim)
                     Text(t.text).font(.system(size: 14, weight: .medium)).lineLimit(2)
                 }
                 .padding(.horizontal, 16).padding(.vertical, 11)

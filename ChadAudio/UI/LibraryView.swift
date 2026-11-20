@@ -93,8 +93,8 @@ struct PlaylistsContent: View {
             Button { store.promptNewPlaylist(openAfter: true) } label: {
                 HStack(spacing: 14) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 12).fill(store.accentColor.opacity(0.18))
-                        Image(systemName: "plus").font(.title2.weight(.bold)).foregroundStyle(store.accentColor)
+                        RoundedRectangle(cornerRadius: 12).fill(store.accentInk.opacity(0.18))
+                        Image(systemName: "plus").font(.title2.weight(.bold)).foregroundStyle(store.accentInk)
                     }
                     .frame(width: 60, height: 60)
                     Text(L("Neue Playlist")).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.ink)
@@ -212,7 +212,7 @@ struct PlaylistDetailView: View {
                         PlaylistArt(tracks: p.tracks, radius: 18).frame(width: 130, height: 130)
                             .shadow(color: .black.opacity(0.4), radius: 14, y: 6)
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("PLAYLIST").font(.system(size: 11, weight: .bold)).tracking(1.3).foregroundStyle(store.accentColor)
+                            Text("PLAYLIST").font(.system(size: 11, weight: .bold)).tracking(1.3).foregroundStyle(store.accentInk)
                             Text(p.name).font(.system(size: 24, weight: .heavy)).lineLimit(2)
                             Text("\(p.tracks.count) Songs · \(fmtTime(p.tracks.reduce(0) { $0 + $1.duration }))")
                                 .font(.footnote).foregroundStyle(Color.dim)
@@ -293,7 +293,7 @@ struct CollectionView: View {
                         CoverImage(id: pl.tracks.first?.id, radius: 18).frame(width: 130, height: 130)
                             .shadow(color: .black.opacity(0.4), radius: 14, y: 6)
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("PLAYLIST").font(.system(size: 11, weight: .bold)).tracking(1.3).foregroundStyle(store.accentColor)
+                            Text("PLAYLIST").font(.system(size: 11, weight: .bold)).tracking(1.3).foregroundStyle(store.accentInk)
                             Text(pl.title).font(.system(size: 22, weight: .heavy)).lineLimit(3)
                             Text([pl.owner, "\(pl.tracks.count) Songs"].filter { !$0.isEmpty }.joined(separator: " · "))
                                 .font(.footnote).foregroundStyle(Color.dim)
@@ -351,7 +351,7 @@ struct ArtistView: View {
                             .frame(maxWidth: .infinity).frame(height: 170)
                             .overlay {
                                 AsyncImage(url: URL(string: a.banner)) { img in img.resizable().scaledToFill() } placeholder: {
-                                    LinearGradient(colors: [store.accentColor.opacity(0.35), .black], startPoint: .topLeading, endPoint: .bottomTrailing)
+                                    LinearGradient(colors: [store.accentInk.opacity(0.35), .black], startPoint: .topLeading, endPoint: .bottomTrailing)
                                 }
                             }
                             .clipped()
@@ -361,7 +361,7 @@ struct ArtistView: View {
                                 .frame(width: 84, height: 84).clipShape(Circle())
                                 .overlay(Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 1.5))
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(L("Künstler").uppercased()).font(.system(size: 11, weight: .bold)).tracking(1.3).foregroundStyle(store.accentColor)
+                                Text(L("Künstler").uppercased()).font(.system(size: 11, weight: .bold)).tracking(1.3).foregroundStyle(store.accentInk)
                                 Text(a.name.isEmpty ? title : a.name).font(.system(size: 26, weight: .heavy)).lineLimit(2)
                                 if !a.subs.isEmpty { Text(a.subs).font(.footnote).foregroundStyle(Color.dim) }
                             }

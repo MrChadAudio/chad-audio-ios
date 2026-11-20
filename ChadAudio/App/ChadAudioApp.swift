@@ -27,7 +27,7 @@ struct ChadAudioApp: App {
             RootView()
                 .environmentObject(store)
                 .preferredColorScheme(.dark)
-                .tint(store.accentColor)
+                .tint(store.accentInk)
         }
         .onChange(of: phase) { _, p in
             if p != .active { store.saveNow() }

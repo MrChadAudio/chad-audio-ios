@@ -19,7 +19,7 @@ struct MiniPlayer: View {
                 GeometryReader { g in
                     Rectangle().fill(DS.C.hairline)
                         .overlay(alignment: .leading) {
-                            Rectangle().fill(store.accentColor)
+                            Rectangle().fill(store.accentInk)
                                 .frame(width: g.size.width * CGFloat(store.duration > 0 ? min(1, store.position / store.duration) : 0))
                         }
                 }
@@ -35,8 +35,8 @@ struct MiniPlayer: View {
                                 Text(store.settings.mode == .slowed ? "SLOWED" : "SPEED")
                                     .font(.system(size: 9, weight: .heavy)).tracking(0.8)
                                     .padding(.horizontal, 5).padding(.vertical, 2)
-                                    .background(Capsule().fill(store.accentColor.opacity(0.18)))
-                                    .foregroundStyle(store.accentColor)
+                                    .background(Capsule().fill(store.accentInk.opacity(0.18)))
+                                    .foregroundStyle(store.accentInk)
                             }
                             Text(p.artist).font(DS.F.sub).foregroundStyle(DS.C.text2).lineLimit(1)
                         }
@@ -46,7 +46,7 @@ struct MiniPlayer: View {
                     Button { store.toggleFavorite(t) } label: {
                         Image(systemName: store.isFav(t.id) ? "heart.fill" : "heart")
                             .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(store.isFav(t.id) ? store.accentColor : DS.C.text2)
+                            .foregroundStyle(store.isFav(t.id) ? store.accentInk : DS.C.text2)
                             .frame(width: 36, height: 44)
                             .contentTransition(.symbolEffect(.replace))
                     }
@@ -100,11 +100,12 @@ struct NowPlayingView: View {
             let p = prettify(t)
             VStack(spacing: 0) {
                 header(t)
-                mediaCard(t).padding(.top, 8)
-                titleRow(t, p).padding(.top, 16)
+                artwork(t).padding(.top, 10)
+                titleRow(t, p).padding(.top, 18)
                 progress.padding(.top, 10)
                 transport
-                tabBar.padding(.top, 6)
+                ModeButtons().padding(.top, 6)
+                tabBar.padding(.top, 12)
                 Group {
                     switch tab {
                     case .now: nowTab
@@ -136,9 +137,9 @@ struct NowPlayingView: View {
         ZStack {
             Color.black
             CoverImage(id: t.id, radius: 0)
-                .blur(radius: 70).saturation(1.2).opacity(0.38)
+                .blur(radius: 70).saturation(store.settings.accent == "auto" ? 1.1 : 0).opacity(0.38)
                 .scaleEffect(1.3)
-            LinearGradient(colors: [store.accentColor.opacity(0.10), .black.opacity(0.45), .black.opacity(0.9)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [store.accentInk.opacity(0.10), .black.opacity(0.45), .black.opacity(0.9)], startPoint: .top, endPoint: .bottom)
             if store.settings.theme == .space { StarField().opacity(0.6) }
         }
         .clipped()
@@ -153,7 +154,7 @@ struct NowPlayingView: View {
             Spacer()
             VStack(spacing: 2) {
                 Text(L("Läuft gerade").uppercased()).font(DS.F.eyebrow).tracking(1.4).foregroundStyle(DS.C.text3)
-                Text(modeLabel).font(.system(size: 13, weight: .semibold)).foregroundStyle(store.accentColor)
+                Text(modeLabel).font(.system(size: 13, weight: .semibold)).foregroundStyle(store.accentInk)
                     .contentTransition(.opacity)
             }
             Spacer()
@@ -174,26 +175,26 @@ struct NowPlayingView: View {
         }
     }
 
-    /** 16:9 video slot – the persistent YouTube player glides on top of exactly this rect */
-    private func mediaCard(_ t: Track) -> some View {
+    /** compact square artwork – the YouTube video itself stays hidden (saves space, no YouTube overlays) */
+    private func artwork(_ t: Track) -> some View {
         Color.clear
-            .aspectRatio(16 / 9, contentMode: .fit)
-            .frame(maxWidth: .infinity)
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: 230)
             .overlay {
                 ZStack {
-                    CoverImage(id: t.id, radius: DS.R.md, big: true)
+                    CoverImage(id: t.id, radius: DS.R.lg, big: true)
                     if store.buffering && !store.playing {
                         ProgressView().tint(.white).scaleEffect(1.2)
                     }
                 }
+                .id(t.id).transition(.opacity)
             }
-            .overlay(RoundedRectangle(cornerRadius: DS.R.md, style: .continuous).strokeBorder(DS.Glass.rimBottom, lineWidth: 0.75))
-            .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
-            .background(GeometryReader { inner in
-                Color.clear
-                    .onAppear { store.videoRect = inner.frame(in: .global) }
-                    .onChange(of: inner.frame(in: .global)) { _, f in store.videoRect = f }
-            })
+            .overlay(RoundedRectangle(cornerRadius: DS.R.lg, style: .continuous)
+                .strokeBorder(LinearGradient(colors: [DS.Glass.rimTop, DS.Glass.rimMid], startPoint: .top, endPoint: .bottom), lineWidth: 0.9))
+            .shadow(color: .black.opacity(0.55), radius: 26, y: 14)
+            .scaleEffect(store.playing ? 1 : 0.94)
+            .animation(DS.A.spring, value: store.playing)
+            .animation(DS.A.smooth, value: t.id)
             .contentShape(Rectangle())
             .onTapGesture { store.toggle() }
     }
@@ -214,7 +215,7 @@ struct NowPlayingView: View {
             Button { store.toggleFavorite(t) } label: {
                 Image(systemName: store.isFav(t.id) ? "heart.fill" : "heart")
                     .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(store.isFav(t.id) ? store.accentColor : DS.C.text)
+                    .foregroundStyle(store.isFav(t.id) ? store.accentInk : DS.C.text)
                     .frame(width: 42, height: 42).glass(21)
                     .contentTransition(.symbolEffect(.replace))
             }
@@ -238,10 +239,10 @@ struct NowPlayingView: View {
                 let h: CGFloat = scrubbing == nil ? 4 : 7
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.white.opacity(0.14)).frame(height: h)
-                    Capsule().fill(store.accentColor).frame(width: max(h, g.size.width * frac), height: h)
+                    Capsule().fill(store.accentInk).frame(width: max(h, g.size.width * frac), height: h)
                     Circle().fill(.white).frame(width: scrubbing == nil ? 10 : 16, height: scrubbing == nil ? 10 : 16)
                         .offset(x: g.size.width * frac - (scrubbing == nil ? 5 : 8))
-                        .shadow(color: store.accentColor.opacity(0.6), radius: 6)
+                        .shadow(color: store.accentInk.opacity(0.6), radius: 6)
                 }
                 .frame(height: 22)
                 .contentShape(Rectangle())
@@ -268,9 +269,9 @@ struct NowPlayingView: View {
         HStack(spacing: 0) {
             Button { store.toggleShuffle() } label: {
                 Image(systemName: "shuffle").font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(store.settings.shuffle ? store.accentColor : DS.C.text2)
+                    .foregroundStyle(store.settings.shuffle ? store.accentInk : DS.C.text2)
                     .frame(width: 44, height: 44)
-                    .shadow(color: store.settings.shuffle ? store.accentColor.opacity(0.6) : .clear, radius: 8)
+                    .shadow(color: store.settings.shuffle ? store.accentInk.opacity(0.6) : .clear, radius: 8)
             }
             Spacer(minLength: 0)
             Button { store.prev() } label: {
@@ -280,7 +281,7 @@ struct NowPlayingView: View {
             Button { store.toggle() } label: {
                 ZStack {
                     Circle().fill(.white).frame(width: 68, height: 68)
-                        .shadow(color: store.accentColor.opacity(0.45), radius: 16)
+                        .shadow(color: store.accentInk.opacity(0.45), radius: 16)
                     if store.buffering && !store.playing {
                         ProgressView().tint(.black)
                     } else {
@@ -298,9 +299,9 @@ struct NowPlayingView: View {
             Spacer(minLength: 0)
             Button { store.cycleRepeat() } label: {
                 Image(systemName: store.settings.repeatMode == .one ? "repeat.1" : "repeat").font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(store.settings.repeatMode == .off ? DS.C.text2 : store.accentColor)
+                    .foregroundStyle(store.settings.repeatMode == .off ? DS.C.text2 : store.accentInk)
                     .frame(width: 44, height: 44)
-                    .shadow(color: store.settings.repeatMode == .off ? .clear : store.accentColor.opacity(0.6), radius: 8)
+                    .shadow(color: store.settings.repeatMode == .off ? .clear : store.accentInk.opacity(0.6), radius: 8)
             }
         }
         .buttonStyle(PressScale())
@@ -323,7 +324,7 @@ struct NowPlayingView: View {
                         .background {
                             if on {
                                 Capsule().fill(Color.white.opacity(0.12))
-                                    .overlay(Capsule().strokeBorder(store.accentColor.opacity(0.45), lineWidth: 0.8))
+                                    .overlay(Capsule().strokeBorder(store.accentInk.opacity(0.45), lineWidth: 0.8))
                                     .matchedGeometryEffect(id: "nptab", in: ns)
                             }
                         }
@@ -338,7 +339,6 @@ struct NowPlayingView: View {
     private var nowTab: some View {
         ScrollView {
             VStack(spacing: 14) {
-                ModeCards()
                 VolumeCard()
                 UpNextPreview { withAnimation(DS.A.spring) { tab = .queue } }
                 if let t = store.current {
@@ -366,85 +366,40 @@ struct NowPlayingView: View {
 
 // MARK: - playback modes
 
-/** one premium card per mode; the active one gets a lavender rim + soft glow */
-struct ModeCards: View {
+/** three clean, simple mode buttons (tempo / reverb are set in Settings) */
+struct ModeButtons: View {
     @EnvironmentObject var store: AppStore
-
-    private func detail(_ m: PlayMode) -> String {
-        switch m {
-        case .normal: return "1.00×"
-        case .slowed: return String(format: "%.2f×", store.settings.slowedRate) + " · " + L("Hall {n} %", ["n": Int((store.settings.reverb * 100).rounded())])
-        case .speed: return String(format: "%.2f×", store.settings.speedRate)
-        }
-    }
+    @Namespace private var ns
 
     var body: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 8) {
-                ForEach(PlayMode.allCases) { m in
-                    let on = store.settings.mode == m
-                    Button {
-                        withAnimation(DS.A.spring) { store.setMode(m) }
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    } label: {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Image(systemName: m == .normal ? "waveform" : m == .slowed ? "moon.stars.fill" : "bolt.fill")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(on ? store.accentColor : DS.C.text2)
-                                .frame(width: 30, height: 30)
-                                .background(Circle().fill(on ? store.accentColor.opacity(0.18) : Color.white.opacity(0.07)))
-                            Text(m == .normal ? "Normal" : m == .slowed ? "Slowed + Reverb" : "Speed Up")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(DS.C.text)
-                                .lineLimit(2).minimumScaleFactor(0.85)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text(detail(m))
-                                .font(.system(size: 11, weight: .medium).monospacedDigit())
-                                .foregroundStyle(DS.C.text3).lineLimit(1).minimumScaleFactor(0.8)
+        HStack(spacing: 4) {
+            ForEach(PlayMode.allCases) { m in
+                let on = store.settings.mode == m
+                Button {
+                    withAnimation(DS.A.spring) { store.setMode(m) }
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                } label: {
+                    Text(m == .normal ? "Normal" : m == .slowed ? "Slowed" : "Speed Up")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(on ? store.onAccent : DS.C.text2)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 38)
+                        .background {
+                            if on {
+                                Capsule().fill(store.accentColor)
+                                    .overlay(Capsule().strokeBorder(Color.white.opacity(store.accentIsDark ? 0.45 : 0), lineWidth: 1))
+                                    .shadow(color: store.accentInk.opacity(0.25), radius: 10)
+                                    .matchedGeometryEffect(id: "mode", in: ns)
+                            }
                         }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
-                        .glass(DS.R.md, strong: on)
-                        .overlay(RoundedRectangle(cornerRadius: DS.R.md, style: .continuous)
-                            .strokeBorder(store.accentColor.opacity(on ? 0.8 : 0), lineWidth: 1.2))
-                        .shadow(color: store.accentColor.opacity(on ? 0.32 : 0), radius: 14)
-                        .scaleEffect(on ? 1 : 0.97)
-                    }
-                    .buttonStyle(PressScale())
-                    .accessibilityAddTraits(on ? .isSelected : [])
+                        .contentShape(Capsule())
                 }
-            }
-
-            if store.settings.mode != .normal {
-                let m = store.settings.mode
-                let range = RATE_RANGE[m] ?? 0.75...1.4
-                VStack(spacing: 6) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "metronome").font(.system(size: 13)).foregroundStyle(DS.C.text3).frame(width: 18)
-                        Slider(value: Binding(
-                            get: { m == .slowed ? store.settings.slowedRate : store.settings.speedRate },
-                            set: { v in
-                                let r = (v * 100).rounded() / 100
-                                if m == .slowed { store.settings.slowedRate = r } else { store.settings.speedRate = r }
-                            }), in: range, step: 0.01)
-                        Text(String(format: "%.2f×", m == .slowed ? store.settings.slowedRate : store.settings.speedRate))
-                            .font(DS.F.caption.monospacedDigit()).foregroundStyle(DS.C.text2).frame(width: 46, alignment: .trailing)
-                    }
-                    if m == .slowed {
-                        HStack(spacing: 10) {
-                            Image(systemName: "dot.radiowaves.right").font(.system(size: 13)).foregroundStyle(DS.C.text3).frame(width: 18)
-                            Slider(value: Binding(get: { store.settings.reverb }, set: { store.settings.reverb = ($0 * 100).rounded() / 100 }), in: 0...0.6, step: 0.01)
-                            Text(L("Hall {n} %", ["n": Int((store.settings.reverb * 100).rounded())]))
-                                .font(DS.F.caption.monospacedDigit()).foregroundStyle(DS.C.text2).frame(width: 66, alignment: .trailing)
-                        }
-                    }
-                }
-                .padding(.horizontal, 14).padding(.vertical, 10)
-                .glass(DS.R.md)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .animation(DS.A.smooth, value: store.settings.mode)
+        .padding(4)
+        .glass(23)
     }
 }
 
@@ -507,7 +462,7 @@ struct UpNextPreview: View {
                 Spacer()
                 Button(L("Alle anzeigen"), action: showAll)
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(store.accentColor)
+                    .foregroundStyle(store.accentInk)
             }
             if upcoming.isEmpty {
                 Text(store.settings.autoplay ? L("Autoplay spielt danach ähnliche Songs.") : L("Die Warteschlange ist leer."))
@@ -615,7 +570,7 @@ private struct QueueLine: View {
             CoverImage(id: track.id, radius: 8).frame(width: 44, height: 44)
             VStack(alignment: .leading, spacing: 2) {
                 Text(p.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                    .foregroundStyle(current ? store.accentColor : DS.C.text)
+                    .foregroundStyle(current ? store.accentInk : DS.C.text)
                 Text(p.artist).font(DS.F.sub).foregroundStyle(DS.C.text2).lineLimit(1)
             }
             Spacer()
@@ -686,7 +641,7 @@ struct LyricsPanel: View {
                             .font(.system(size: 22, weight: .bold))
                             .foregroundStyle(i == cur ? DS.C.text : (i < cur ? Color.white.opacity(0.3) : Color.white.opacity(0.45)))
                             .scaleEffect(i == cur ? 1.04 : 1, anchor: .leading)
-                            .shadow(color: i == cur ? store.accentColor.opacity(0.5) : .clear, radius: 10)
+                            .shadow(color: i == cur ? store.accentInk.opacity(0.5) : .clear, radius: 10)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .id(i)
                             .onTapGesture { store.seek(l.t) }

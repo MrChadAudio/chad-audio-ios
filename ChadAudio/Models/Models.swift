@@ -91,7 +91,7 @@ struct HistoryEntry: Codable, Hashable {
 
 struct Settings: Codable, Equatable {
     var mode: PlayMode = .normal
-    var accent: String = "#8a9aff"       // lavender (desktop default); "auto" = derived from the cover, else hex "#rrggbb"
+    var accent: String = "#ffffff"       // "#ffffff" white, "#000000" black, "auto" = derived from the cover
     var theme: ThemeName = .deep
     var autoplay: Bool = true
     var shuffle: Bool = false
@@ -127,8 +127,8 @@ let RATE_RANGE: [PlayMode: ClosedRange<Double>] = [.slowed: 0.75...0.9, .speed: 
 
 /** Everything that is saved between app starts. */
 struct PersistedState: Codable {
-    /** 2 = premium redesign (lavender accent default) */
-    var v: Int = 2
+    /** 3 = black & white redesign (accent: white / black / auto) */
+    var v: Int = 3
     var settings: Settings = Settings()
     var favorites: [Track] = []
     var playlists: [Playlist] = []

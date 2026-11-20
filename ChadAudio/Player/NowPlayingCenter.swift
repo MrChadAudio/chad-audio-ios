@@ -26,6 +26,13 @@ final class NowPlayingCenter {
         }
 
         let cc = MPRemoteCommandCenter.shared()
+        // track skipping instead of ±15 s jumps
+        cc.skipForwardCommand.isEnabled = false
+        cc.skipBackwardCommand.isEnabled = false
+        cc.seekForwardCommand.isEnabled = false
+        cc.seekBackwardCommand.isEnabled = false
+        cc.nextTrackCommand.isEnabled = true
+        cc.previousTrackCommand.isEnabled = true
         cc.playCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.store?.resume() }
             return .success

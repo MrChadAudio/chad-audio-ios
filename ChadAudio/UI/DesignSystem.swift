@@ -5,10 +5,10 @@ import SwiftUI
 enum DS {
     // MARK: colours
     enum C {
-        /// default accent – the desktop app's lavender / violet-blue
-        static let lavenderHex = "#8a9aff"
-        static let bgTop = Color(red: 0.075, green: 0.075, blue: 0.086)
-        static let bgBottom = Color(red: 0.027, green: 0.027, blue: 0.035)
+        /// default accent – clean white
+        static let defaultAccent = "#ffffff"
+        static let bgTop = Color(white: 0.07)
+        static let bgBottom = Color(white: 0.02)
         static let surface = Color.white.opacity(0.055)
         static let surfaceStrong = Color.white.opacity(0.085)
         static let text = Color.white
@@ -18,11 +18,14 @@ enum DS {
         static let live = Color(red: 0.30, green: 0.85, blue: 0.52)   // "playing" status
     }
 
-    // MARK: glass
+    // MARK: glass – clear, crisp, edged with light
     enum Glass {
-        static let rimTop = Color.white.opacity(0.20)
-        static let rimBottom = Color.white.opacity(0.05)
-        static let sheen = Color.white.opacity(0.07)
+        static let rimTop = Color.white.opacity(0.38)
+        static let rimMid = Color.white.opacity(0.07)
+        static let rimBottom = Color.white.opacity(0.14)
+        static let sheen = Color.white.opacity(0.11)
+        static let tint = Color.black.opacity(0.10)
+        static let tintStrong = Color.black.opacity(0.18)
         static let shadow = Color.black.opacity(0.35)
     }
 
@@ -75,10 +78,10 @@ struct StatusPill: View {
             if live {
                 EqBars(playing: store.playing, color: DS.C.live).scaleEffect(0.8)
             } else {
-                Circle().fill(store.accentColor.opacity(0.9)).frame(width: 6, height: 6)
+                Circle().fill(store.accentInk.opacity(0.9)).frame(width: 6, height: 6)
             }
             Text(text.uppercased()).font(DS.F.eyebrow).tracking(1.2)
-                .foregroundStyle(live ? DS.C.live : store.accentColor)
+                .foregroundStyle(live ? DS.C.live : store.accentInk)
         }
     }
 }

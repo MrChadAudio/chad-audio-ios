@@ -40,8 +40,13 @@ struct SearchView: View {
                                 Button { filter = f.0 } label: {
                                     Text(L(f.1)).font(.system(size: 14, weight: .semibold))
                                         .padding(.horizontal, 14).padding(.vertical, 8)
-                                        .foregroundStyle(filter == f.0 ? Color.black : Color.ink)
-                                        .background { if filter == f.0 { Capsule().fill(store.accentColor) } }
+                                        .foregroundStyle(filter == f.0 ? store.onAccent : Color.ink)
+                                        .background {
+                                            if filter == f.0 {
+                                                Capsule().fill(store.accentColor)
+                                                    .overlay(Capsule().strokeBorder(Color.white.opacity(store.accentIsDark ? 0.35 : 0), lineWidth: 1))
+                                            }
+                                        }
                                         .modifier(OptionalGlass(on: filter != f.0))
                                         .clipShape(Capsule())
                                 }

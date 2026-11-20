@@ -20,20 +20,28 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(L("Akzentfarbe")).font(.subheadline.weight(.semibold))
                         HStack(spacing: 10) {
-                            Button { store.settings.accent = "auto" } label: {
-                                Text("Auto").font(.system(size: 12, weight: .bold))
-                                    .frame(width: 44, height: 30)
-                                    .background(Capsule().fill(AngularGradient(colors: [.pink, .purple, .blue, .cyan, .green, .yellow, .orange, .pink], center: .center)))
-                                    .overlay(Capsule().strokeBorder(.white, lineWidth: store.settings.accent == "auto" ? 2 : 0))
-                            }
-                            ForEach(ACCENT_SWATCHES, id: \.self) { hex in
-                                Button { store.settings.accent = hex } label: {
-                                    Circle().fill(Color(hex: hex)).frame(width: 28, height: 28)
-                                        .overlay(Circle().strokeBorder(.white, lineWidth: store.settings.accent == hex ? 2.5 : 0))
+                            ForEach(ACCENT_OPTIONS, id: \.self) { opt in
+                                let on = store.settings.accent == opt
+                                Button { withAnimation(DS.A.smooth) { store.settings.accent = opt } } label: {
+                                    HStack(spacing: 8) {
+                                        if opt == "auto" {
+                                            Circle().fill(AngularGradient(colors: [.white, .gray, .black, .gray, .white], center: .center))
+                                                .frame(width: 18, height: 18)
+                                                .overlay(Image(systemName: "photo").font(.system(size: 8, weight: .bold)).foregroundStyle(.white))
+                                        } else {
+                                            Circle().fill(Color(hex: opt)).frame(width: 18, height: 18)
+                                                .overlay(Circle().strokeBorder(Color.white.opacity(0.5), lineWidth: 1))
+                                        }
+                                        Text(opt == "auto" ? "Auto" : opt == "#ffffff" ? L("Weiß") : L("Schwarz"))
+                                            .font(.system(size: 14, weight: .semibold))
+                                    }
+                                    .frame(maxWidth: .infinity).frame(height: 40)
+                                    .glass(20, strong: on)
+                                    .overlay(Capsule().strokeBorder(Color.white.opacity(on ? 0.85 : 0), lineWidth: 1.2))
                                 }
+                                .buttonStyle(PressScale())
                             }
                         }
-                        .buttonStyle(.plain)
                         Text(L("„Auto“ übernimmt die Farbe des aktuellen Covers.")).font(.caption).foregroundStyle(Color.dim)
                     }
                 }
@@ -52,7 +60,8 @@ struct SettingsView: View {
 
                 group(L("Wiedergabe"), icon: "play.circle.fill") {
                     Toggle(L("Autoplay – ähnliche Songs weiterspielen"), isOn: $store.settings.autoplay)
-                    Toggle(L("Video im Player anzeigen"), isOn: $store.settings.showVideo)
+                        // a white switch track would hide the white knob
+                        .tint(store.settings.accent == "auto" ? store.accentInk : Color(white: 0.42))
                     rateSlider(L("Tempo Slowed + Reverb"), value: $store.settings.slowedRate, range: RATE_RANGE[.slowed]!)
                     rateSlider(L("Tempo Speed Up"), value: $store.settings.speedRate, range: RATE_RANGE[.speed]!)
                     VStack(alignment: .leading, spacing: 6) {
@@ -102,13 +111,13 @@ struct SettingsView: View {
             }
         }
         .scrollIndicators(.hidden)
-        .tint(store.accentColor)
+        .tint(store.accentInk)
     }
 
     private func group<C: View>(_ title: String, icon: String, @ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Image(systemName: icon).foregroundStyle(store.accentColor)
+                Image(systemName: icon).foregroundStyle(store.accentInk)
                 Text(title).font(.system(size: 13, weight: .bold)).textCase(.uppercase).tracking(1).foregroundStyle(Color.dim)
             }
             VStack(alignment: .leading, spacing: 16) { content() }

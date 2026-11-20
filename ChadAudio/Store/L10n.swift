@@ -175,4 +175,7 @@ private let EN: [String: String] = [
     "Jetzt läuft": "Now playing",
     "Alle anzeigen": "Show all",
     "Pause": "Pause",
+    "Weiß": "White",
+    "Schwarz": "Black",
+    "Tempo & Hall in den Einstellungen": "Tempo & reverb in Settings",
 ]

@@ -34,19 +34,21 @@ struct GlassModifier: ViewModifier {
                 ZStack {
                     // real backdrop blur, darkened so text stays readable
                     if store.settings.theme == .oled {
-                        shape.fill(Color.white.opacity(strong ? 0.075 : 0.05))
+                        shape.fill(Color.white.opacity(strong ? 0.08 : 0.055))
                     } else {
-                        shape.fill(strong ? Material.thinMaterial : Material.ultraThinMaterial)
-                        shape.fill(Color.black.opacity(strong ? 0.28 : 0.22))
+                        // clear glass: thin blur, only lightly tinted so the backdrop shines through
+                        shape.fill(Material.ultraThinMaterial)
+                        shape.fill(strong ? DS.Glass.tintStrong : DS.Glass.tint)
                     }
-                    // soft top light reflection
+                    // light reflection across the upper half
                     shape.fill(LinearGradient(colors: [DS.Glass.sheen, .clear], startPoint: .top, endPoint: .center))
                 }
             }
-            // fine bright inner rim, brighter at the top edge
-            .overlay(shape.strokeBorder(LinearGradient(colors: [DS.Glass.rimTop, DS.Glass.rimBottom],
-                                                       startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
+            // crisp light-catching edge: bright top, faint sides, soft bottom bounce
+            .overlay(shape.strokeBorder(LinearGradient(colors: [DS.Glass.rimTop, DS.Glass.rimMid, DS.Glass.rimBottom],
+                                                       startPoint: .top, endPoint: .bottom), lineWidth: 0.9))
             .clipShape(shape)
+            .shadow(color: Color.black.opacity(0.22), radius: 14, y: 6)
     }
 }
 
@@ -74,12 +76,13 @@ struct AmbientBackground: View {
                     }
                     .clipped()
                     .blur(radius: 80)
-                    .saturation(1.2)
+                    // black & white look: the backdrop stays monochrome unless the accent follows the cover
+                    .saturation(store.settings.accent == "auto" ? 1.1 : 0)
                     .opacity(store.settings.theme == .oled ? 0.18 : 0.26)
                     .id(id)
                     .transition(.opacity)
             }
-            RadialGradient(colors: [store.accentColor.opacity(0.16), .clear], center: .topLeading, startRadius: 0, endRadius: 460)
+            RadialGradient(colors: [store.accentInk.opacity(0.07), .clear], center: .topLeading, startRadius: 0, endRadius: 460)
             if store.settings.theme == .space { StarField() }
             LinearGradient(colors: [.clear, Color.black.opacity(0.5)], startPoint: .center, endPoint: .bottom)
         }
@@ -126,8 +129,9 @@ struct StarField: View {
 struct AccentDot: View {
     @EnvironmentObject var store: AppStore
     var body: some View {
-        Text(".").foregroundStyle(store.accentColor)
+        Text(".").foregroundStyle(store.accentInk)
     }
 }
 
-let ACCENT_SWATCHES = ["#8a9aff", "#ff5f9e", "#a855f7", "#22d3ee", "#34d399", "#facc15", "#fb923c", "#ef4444"]
+/** the only accent options: white, black, or derived from the cover */
+let ACCENT_OPTIONS = ["#ffffff", "#000000", "auto"]

@@ -41,7 +41,7 @@ struct HomeView: View {
 
                 let listTracks = recent.filter { $0.id != featured?.id }
                 if !listTracks.isEmpty {
-                    SongListCard(title: L("Zuletzt gespielt"), tracks: Array(listTracks.prefix(5)), list: listTracks)
+                    SongListCard(title: L("Zuletzt gespielt"), tracks: Array(listTracks.prefix(3)), list: listTracks)
                 }
 
                 Loadable(key: seed.map { "fy:\($0.id)" } ?? "fy:new") {
@@ -59,7 +59,7 @@ struct HomeView: View {
                     Shelf(title: L("Für dich"), icon: "sparkles") { SkeletonCards() }
                 }
 
-                if recent.count > 5 {
+                if recent.count > 3 {
                     Shelf(title: L("Verlauf"), icon: "clock.arrow.circlepath", actionTitle: L("Alle"), action: { store.open(.recent) }) {
                         ForEach(Array(recent.enumerated()), id: \.element.id) { i, t in TrackCard(track: t, list: recent, index: i) }
                     }
@@ -110,7 +110,7 @@ struct HomeView: View {
                             ZStack {
                                 RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.03))
                                 RoundedRectangle(cornerRadius: 16).strokeBorder(Color.white.opacity(0.1), lineWidth: 1.5)
-                                Image(systemName: "plus").font(.system(size: 34)).foregroundStyle(store.accentColor)
+                                Image(systemName: "plus").font(.system(size: 34)).foregroundStyle(store.accentInk)
                             }
                             .frame(width: 150, height: 150)
                             Text(L("Neue Playlist")).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.ink)
@@ -153,7 +153,7 @@ struct HeroCard: View {
                             .contentTransition(.symbolEffect(.replace))
                             .frame(width: 40, height: 40)
                             .background(Circle().fill(.white))
-                            .shadow(color: store.accentColor.opacity(0.45), radius: 10)
+                            .shadow(color: store.accentInk.opacity(0.45), radius: 10)
                     }
                     .accessibilityLabel(isCur && store.playing ? L("Pause") : L("Abspielen"))
                     Button { Task { await store.songRadio(track) } } label: {
@@ -198,7 +198,7 @@ struct SongListCard: View {
                         CoverImage(id: t.id, radius: DS.R.xs).frame(width: 46, height: 46)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.title).font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
-                                .foregroundStyle(isCur ? store.accentColor : DS.C.text)
+                                .foregroundStyle(isCur ? store.accentInk : DS.C.text)
                             Text(p.artist).font(DS.F.sub).foregroundStyle(DS.C.text2).lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -233,7 +233,7 @@ struct WelcomeCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 Image("ChadFace").resizable().scaledToFill().frame(width: 54, height: 54).clipShape(Circle())
-                Text(L("Willkommen bei Chad Audio").uppercased()).font(.system(size: 11, weight: .bold)).tracking(1.3).foregroundStyle(store.accentColor)
+                Text(L("Willkommen bei Chad Audio").uppercased()).font(.system(size: 11, weight: .bold)).tracking(1.3).foregroundStyle(store.accentInk)
             }
             Text(L("Deine Musik. In einem neuen Licht.")).font(.system(size: 24, weight: .heavy))
             Text(L("Suche nach Songs, Künstlern und Playlists – und erlebe jeden Track in drei Modi: Normal, Slowed + Reverb und Speed Up."))
@@ -247,7 +247,7 @@ struct WelcomeCard: View {
         .padding(20)
         .background {
             ZStack {
-                RadialGradient(colors: [store.accentColor.opacity(0.28), .clear], center: .topLeading, startRadius: 0, endRadius: 280)
+                RadialGradient(colors: [store.accentInk.opacity(0.28), .clear], center: .topLeading, startRadius: 0, endRadius: 280)
             }
         }
         .glass(26)
@@ -267,10 +267,10 @@ struct QuickTile: View {
             CoverImage(id: track.id, radius: 0).frame(width: 52, height: 52)
             VStack(alignment: .leading, spacing: 2) {
                 Text(p.title).font(.system(size: 13, weight: .semibold)).lineLimit(2)
-                    .foregroundStyle(isCur ? store.accentColor : Color.ink)
+                    .foregroundStyle(isCur ? store.accentInk : Color.ink)
             }
             Spacer(minLength: 0)
-            if isCur { EqBars(playing: store.playing, color: store.accentColor).padding(.trailing, 8) }
+            if isCur { EqBars(playing: store.playing, color: store.accentInk).padding(.trailing, 8) }
         }
         .frame(height: 52)
         .glass(12)
