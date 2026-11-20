@@ -34,10 +34,10 @@ struct GlassModifier: ViewModifier {
                 ZStack {
                     // real backdrop blur, darkened so text stays readable
                     if store.settings.theme == .oled {
-                        shape.fill(Color.white.opacity(strong ? 0.08 : 0.055))
+                        shape.fill(Color.white.opacity(strong ? 0.072 : 0.05))
                     } else {
-                        // clear glass: thin blur, only lightly tinted so the backdrop shines through
-                        shape.fill(Material.ultraThinMaterial)
+                        // clear glass: thin blur at 90 %, only lightly tinted so the backdrop shines through
+                        shape.fill(Material.ultraThinMaterial).opacity(0.9)
                         shape.fill(strong ? DS.Glass.tintStrong : DS.Glass.tint)
                     }
                     // light reflection across the upper half

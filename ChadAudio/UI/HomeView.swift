@@ -52,7 +52,7 @@ struct HomeView: View {
                           eyebrow: seed.map { L("Weil du {artist} gehört hast", ["artist": prettify($0).artist]) } ?? L("Empfohlen"),
                           icon: "sparkles") {
                         ForEach(Array(list.prefix(20).enumerated()), id: \.element.id) { i, t in
-                            TrackCard(track: t, list: Array(list.prefix(20)), index: i)
+                            TrackCard(track: t, list: Array(list.prefix(20)), index: i, size: 116, mono: true)
                         }
                     }
                 } placeholder: {
@@ -86,7 +86,7 @@ struct HomeView: View {
                 Loadable(key: "home:charts") {
                     try await YouTubeAPI.shared.search("top 50 global charts 2026", kind: .playlists).playlists
                 } content: { (list: [YtPlaylistRef]) in
-                    Shelf(title: L("Entdecken: Charts & Playlists"), icon: "opticaldisc", actionTitle: "Discover", action: { store.tab = .discover }) {
+                    Shelf(title: L("Entdecken: Charts & Playlists"), icon: "opticaldisc", actionTitle: nil, action: nil) {
                         ForEach(list.prefix(16)) { pl in PlaylistCard(pl: pl) }
                     }
                 } placeholder: {
@@ -240,7 +240,7 @@ struct WelcomeCard: View {
                 .font(.system(size: 14.5)).foregroundStyle(Color.dim).lineSpacing(3)
             HStack(spacing: 10) {
                 PillButton(title: L("Musik suchen"), icon: "magnifyingglass", primary: true) { store.tab = .search }
-                PillButton(title: L("Genres entdecken"), icon: "square.grid.2x2") { store.tab = .discover }
+                PillButton(title: L("Genres entdecken"), icon: "square.grid.2x2") { store.tab = .search }
             }
             .padding(.top, 6)
         }

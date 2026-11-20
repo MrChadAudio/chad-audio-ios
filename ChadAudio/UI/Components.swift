@@ -11,20 +11,61 @@ struct CoverImage: View {
     var body: some View {
         Color.white.opacity(0.06)
             .overlay {
-                AsyncImage(url: url ?? id.flatMap { coverURL($0, big: big) }) { phase in
-                    switch phase {
-                    case .success(let img):
-                        img.resizable().scaledToFill()
-                            // hqdefault is letterboxed – zoom past the black bars
-                            .scaleEffect(big ? 1.34 : 1)
-                    case .failure:
-                        Image(systemName: "music.note").font(.title2).foregroundStyle(Color.faint)
-                    default:
-                        Color.clear
-                    }
-                }
+                // hqdefault is letterboxed – zoom past the black bars
+                RemoteImage(url: url ?? id.flatMap { coverURL($0, big: big) }, zoom: big ? 1.34 : 1)
             }
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+}
+
+/** in-memory cache shared by every cover, so the same image shows instantly on every tab */
+enum ImageMemoryCache {
+    static let shared: NSCache<NSURL, UIImage> = {
+        let c = NSCache<NSURL, UIImage>()
+        c.countLimit = 400
+        return c
+    }()
+}
+
+/** Image loader replacing AsyncImage: AsyncImage gives up for good when its request is cancelled
+    (fast scrolling, tab switches), which left the mini player with only a music-note icon.
+    This one uses the cache, ignores cancellations and retries failed downloads. */
+struct RemoteImage: View {
+    var url: URL?
+    var zoom: CGFloat = 1
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        ZStack {
+            if let img = image {
+                Image(uiImage: img).resizable().scaledToFill().scaleEffect(zoom)
+            } else if failed {
+                Image(systemName: "music.note").font(.title2).foregroundStyle(Color.faint)
+            } else {
+                Color.clear
+            }
+        }
+        .task(id: url) { await load() }
+    }
+
+    private func load() async {
+        guard let url else { image = nil; failed = true; return }
+        if let hit = ImageMemoryCache.shared.object(forKey: url as NSURL) { image = hit; failed = false; return }
+        image = nil
+        failed = false
+        for attempt in 0..<3 {
+            if Task.isCancelled { return }
+            if let (data, resp) = try? await URLSession.shared.data(from: url),
+               (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
+               let img = UIImage(data: data) {
+                ImageMemoryCache.shared.setObject(img, forKey: url as NSURL)
+                if !Task.isCancelled { image = img }
+                return
+            }
+            try? await Task.sleep(nanoseconds: UInt64(400_000_000 * (attempt + 1)))
+        }
+        if !Task.isCancelled { failed = true }
     }
 }
 
@@ -159,22 +200,27 @@ struct TrackCard: View {
     var track: Track
     var list: [Track]
     var index: Int
+    var size: CGFloat = 150
+    /** black & white cover */
+    var mono = false
 
     var body: some View {
         let p = prettify(track)
         let isCur = store.current?.id == track.id
-        VStack(alignment: .leading, spacing: 8) {
+        let small = size < 140
+        VStack(alignment: .leading, spacing: small ? 6 : 8) {
             ZStack(alignment: .bottomTrailing) {
-                CoverImage(id: track.id, radius: 16).frame(width: 150, height: 150)
+                CoverImage(id: track.id, radius: small ? 14 : 16).frame(width: size, height: size)
+                    .saturation(mono ? 0 : 1)
                     .shadow(color: .black.opacity(0.35), radius: 10, y: 6)
-                PlayGlyph(playing: isCur && store.playing)
-                    .padding(8)
+                PlayGlyph(playing: isCur && store.playing, size: small ? 28 : 34)
+                    .padding(small ? 6 : 8)
             }
-            Text(p.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+            Text(p.title).font(.system(size: small ? 13 : 14, weight: .semibold)).lineLimit(1)
                 .foregroundStyle(isCur ? store.accentInk : Color.ink)
-            Text(p.artist).font(.system(size: 12.5)).foregroundStyle(Color.dim).lineLimit(1)
+            Text(p.artist).font(.system(size: small ? 11.5 : 12.5)).foregroundStyle(Color.dim).lineLimit(1)
         }
-        .frame(width: 150)
+        .frame(width: size)
         .contentShape(Rectangle())
         .onTapGesture { if isCur { store.toggle() } else { store.playList(list, start: index) } }
         .contextMenu { TrackMenuItems(track: track) }

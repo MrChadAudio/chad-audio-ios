@@ -4,6 +4,7 @@ import WebKit
 struct RootView: View {
     @EnvironmentObject var store: AppStore
     @State private var promptText = ""
+    @State private var showSplash = true
 
     var body: some View {
         ZStack {
@@ -12,8 +13,6 @@ struct RootView: View {
                     .tabItem { Label("Home", systemImage: "house.fill") }.tag(AppTab.home)
                 tabStack(.search) { SearchView() }
                     .tabItem { Label("Search", systemImage: "magnifyingglass") }.tag(AppTab.search)
-                tabStack(.discover) { DiscoverView() }
-                    .tabItem { Label("Discover", systemImage: "square.grid.2x2.fill") }.tag(AppTab.discover)
                 tabStack(.library) { LibraryView() }
                     .tabItem { Label("Library", systemImage: "books.vertical.fill") }.tag(AppTab.library)
                 tabStack(.settings) { SettingsView() }
@@ -32,6 +31,16 @@ struct RootView: View {
                 .zIndex(6)
 
             ToastStack().zIndex(10)
+
+            if showSplash {
+                SplashView()
+                    .transition(.opacity.combined(with: .scale(scale: 1.04)))
+                    .zIndex(20)
+            }
+        }
+        .task {
+            try? await Task.sleep(nanoseconds: 2_100_000_000)
+            withAnimation(.easeOut(duration: 0.45)) { showSplash = false }
         }
         .background { AmbientBackground() }
         .animation(.spring(response: 0.45, dampingFraction: 0.86), value: store.nowPlayingOpen)

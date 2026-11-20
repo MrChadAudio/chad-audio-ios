@@ -128,7 +128,7 @@ struct SearchView: View {
                 SectionHeader(title: L("Genres entdecken"), icon: "square.grid.2x2")
                     .padding(.horizontal, 18)
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                    ForEach(GENRES.prefix(8)) { g in GenreTile(genre: g, height: 84) }
+                    ForEach(GENRES) { g in GenreTile(genre: g, height: 84) }
                 }
                 .padding(.horizontal, 18)
             }
@@ -174,17 +174,14 @@ private struct SearchResults: View {
         } else {
             VStack(alignment: .leading, spacing: 26) {
                 if !r.tracks.isEmpty {
-                    let shown = filter == .all ? Array(r.tracks.prefix(8)) : r.tracks
-                    VStack(alignment: .leading, spacing: 10) {
-                        SectionHeader(title: "Songs", icon: "music.note",
-                                      actionTitle: filter == .all && r.tracks.count > 8 ? L("Alle") : nil,
-                                      action: filter == .all ? { setFilter(.songs) } : nil)
-                        if filter != .all {
-                            HStack(spacing: 10) {
-                                PillButton(title: L("Alle abspielen"), icon: "play.fill", primary: true) { store.playList(r.tracks) }
-                                PillButton(title: "Shuffle", icon: "shuffle") { store.playList(r.tracks.shuffled()) }
-                            }
+                    // same layout as a genre page: play / shuffle, then the full song list
+                    let shown = r.tracks
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 10) {
+                            PillButton(title: L("Abspielen"), icon: "play.fill", primary: true) { store.playList(r.tracks) }
+                            PillButton(title: "Shuffle", icon: "shuffle") { store.playList(r.tracks.shuffled()) }
                         }
+                        SectionHeader(title: "Songs", icon: "music.note")
                         LazyVStack(spacing: 10) {
                             ForEach(Array(shown.enumerated()), id: \.element.id) { i, t in
                                 TrackRow(track: t, list: shown, index: i)

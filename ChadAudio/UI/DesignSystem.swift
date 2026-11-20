@@ -24,8 +24,8 @@ enum DS {
         static let rimMid = Color.white.opacity(0.07)
         static let rimBottom = Color.white.opacity(0.14)
         static let sheen = Color.white.opacity(0.11)
-        static let tint = Color.black.opacity(0.10)
-        static let tintStrong = Color.black.opacity(0.18)
+        static let tint = Color.black.opacity(0.06)
+        static let tintStrong = Color.black.opacity(0.13)
         static let shadow = Color.black.opacity(0.35)
     }
 

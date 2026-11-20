@@ -40,26 +40,25 @@ struct GenreTile: View {
 
     var body: some View {
         Button { store.open(.genre(id: genre.id)) } label: {
+            // clean white liquid glass
             ZStack(alignment: .bottomLeading) {
-                LinearGradient(colors: genre.colors.map { Color(hex: $0) }, startPoint: .topLeading, endPoint: .bottomTrailing)
+                LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.05)], startPoint: .topLeading, endPoint: .bottomTrailing)
                 Image(systemName: genre.icon)
                     .font(.system(size: height * 0.5, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.22))
+                    .foregroundStyle(.white.opacity(0.16))
                     .rotationEffect(.degrees(18))
                     .offset(x: 12, y: 10)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(L(genre.name)).font(.system(size: 17, weight: .heavy)).foregroundStyle(.white)
-                    Text(L(genre.sub)).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                    Text(L(genre.name)).font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
+                    Text(L(genre.sub)).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
                 }
                 .padding(12)
             }
             .frame(height: height)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.14)))
-            .shadow(color: Color(hex: genre.colors[0]).opacity(0.3), radius: 10, y: 5)
+            .glass(18)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScale())
     }
 }
 
@@ -89,8 +88,8 @@ struct GenreView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 ZStack(alignment: .bottomLeading) {
-                    LinearGradient(colors: g.colors.map { Color(hex: $0) }, startPoint: .topLeading, endPoint: .bottomTrailing)
-                    Image(systemName: g.icon).font(.system(size: 120, weight: .bold)).foregroundStyle(.white.opacity(0.18))
+                    LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.04)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Image(systemName: g.icon).font(.system(size: 120, weight: .bold)).foregroundStyle(.white.opacity(0.14))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing).padding(.trailing, 10)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("GENRE").font(.system(size: 11, weight: .bold)).tracking(1.4).foregroundStyle(.white.opacity(0.75))
@@ -100,7 +99,7 @@ struct GenreView: View {
                     .padding(20)
                 }
                 .frame(height: 200)
-                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .glass(26)
                 .padding(.horizontal, 18)
 
                 Loadable(key: "g:songs:\(g.q)") {
