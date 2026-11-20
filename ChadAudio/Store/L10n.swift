@@ -170,4 +170,9 @@ private let EN: [String: String] = [
     "Mehr Power": "More power",
     "Runterkommen": "Wind down",
     "Neu gedacht": "Reimagined",
+    // redesign
+    "Wird abgespielt": "Playing",
+    "Jetzt läuft": "Now playing",
+    "Alle anzeigen": "Show all",
+    "Pause": "Pause",
 ]

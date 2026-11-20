@@ -346,10 +346,15 @@ struct ArtistView: View {
             } content: { (a: ArtistPage) in
                 VStack(alignment: .leading, spacing: 22) {
                     ZStack(alignment: .bottomLeading) {
-                        AsyncImage(url: URL(string: a.banner)) { img in img.resizable().scaledToFill() } placeholder: {
-                            LinearGradient(colors: [store.accentColor.opacity(0.6), .black], startPoint: .topLeading, endPoint: .bottomTrailing)
-                        }
-                        .frame(height: 170).frame(maxWidth: .infinity).clipped()
+                        // flexible container + overlay: the wide banner can never widen the page
+                        Color.clear
+                            .frame(maxWidth: .infinity).frame(height: 170)
+                            .overlay {
+                                AsyncImage(url: URL(string: a.banner)) { img in img.resizable().scaledToFill() } placeholder: {
+                                    LinearGradient(colors: [store.accentColor.opacity(0.35), .black], startPoint: .topLeading, endPoint: .bottomTrailing)
+                                }
+                            }
+                            .clipped()
                         LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
                         HStack(spacing: 14) {
                             AsyncImage(url: URL(string: a.avatar)) { img in img.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.08) }

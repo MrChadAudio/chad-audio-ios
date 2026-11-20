@@ -491,6 +491,8 @@ final class AppStore: ObservableObject {
         guard let data = try? Data(contentsOf: fileURL),
               let s = try? JSONDecoder().decode(PersistedState.self, from: data) else { return }
         settings = s.settings
+        // v1 → v2: the redesign uses the calm lavender accent instead of the cover-derived colour
+        if s.v < 2 && settings.accent == "auto" { settings.accent = DS.C.lavenderHex }
         favorites = s.favorites
         playlists = s.playlists
         history = s.history

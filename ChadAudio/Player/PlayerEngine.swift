@@ -168,7 +168,7 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
     var tag=document.createElement('script'); tag.src='https://www.youtube.com/iframe_api'; document.head.appendChild(tag);
     function onYouTubeIframeAPIReady(){
       player=new YT.Player('p',{width:'100%',height:'100%',host:'https://www.youtube.com',
-        playerVars:{autoplay:0,controls:0,disablekb:1,fs:0,rel:0,iv_load_policy:3,modestbranding:1,playsinline:1,enablejsapi:1,
+        playerVars:{autoplay:0,controls:0,disablekb:1,fs:0,rel:0,iv_load_policy:3,cc_load_policy:0,modestbranding:1,playsinline:1,enablejsapi:1,
           origin:location.origin,widget_referrer:location.origin},
         events:{
           onReady:function(){ready=true;post({t:'ready'});if(pending){var p=pending;pending=null;load(p.id,p.auto,p.at);}},
@@ -211,6 +211,26 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
       window.addEventListener('pagehide',function(e){e.stopImmediatePropagation()},true);
       window.addEventListener('blur',function(e){e.stopImmediatePropagation()},true);
       if(window.top===window) return;
+
+      // clean video: hide YouTube's own overlays (title bar, "More videos", pause/play glyphs, logo,
+      // cards, end screens, captions) – the app draws its own controls
+      (function(){
+        var css='.ytp-chrome-top,.ytp-chrome-bottom,.ytp-gradient-top,.ytp-gradient-bottom,.ytp-title,.ytp-title-channel,'+
+          '.ytp-pause-overlay,.ytp-pause-overlay-container,.ytp-watermark,.ytp-youtube-button,.ytp-large-play-button,'+
+          '.ytp-bezel,.ytp-bezel-text-wrapper,.ytp-spinner,.ytp-show-cards-title,.ytp-cards-button,.ytp-cards-teaser,'+
+          '.ytp-ce-element,.ytp-endscreen-content,.ytp-iv-player-content,.ytp-paid-content-overlay,.ytp-impression-link,'+
+          '.ytp-caption-window-container,.ytp-contextmenu,.ytp-overflow-panel,.ytp-share-panel,.annotation,.iv-branding,'+
+          '.ytp-cued-thumbnail-overlay,.ytp-player-content.ytp-iv-player-content'+
+          '{display:none!important;opacity:0!important;visibility:hidden!important}'+
+          '.html5-video-player,body{background:#000!important}';
+        function add(){
+          if(document.getElementById('chad-clean')) return;
+          var st=document.createElement('style'); st.id='chad-clean'; st.textContent=css;
+          (document.head||document.documentElement).appendChild(st);
+        }
+        if(document.documentElement) add();
+        document.addEventListener('DOMContentLoaded',add);
+      })();
 
       var cfg={rate:1,pitch:true,wet:0}, video=null, ctx=null, dry=null, wetG=null, hooked=null, adMuted=false;
       function post(o){try{window.webkit.messageHandlers.chad.postMessage(o)}catch(e){}}

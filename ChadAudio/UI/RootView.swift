@@ -7,8 +7,6 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            AmbientBackground()
-
             TabView(selection: $store.tab) {
                 tabStack(.home) { HomeView() }
                     .tabItem { Label("Home", systemImage: "house.fill") }.tag(AppTab.home)
@@ -23,17 +21,6 @@ struct RootView: View {
             }
             .id(store.lang) // rebuild every text when the language changes
 
-            // mini player above the tab bar
-            if store.current != nil && !store.nowPlayingOpen {
-                VStack {
-                    Spacer()
-                    MiniPlayer()
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, 54)
-                }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-
             if store.nowPlayingOpen {
                 NowPlayingView()
                     .transition(.move(edge: .bottom))
@@ -46,6 +33,7 @@ struct RootView: View {
 
             ToastStack().zIndex(10)
         }
+        .background { AmbientBackground() }
         .animation(.spring(response: 0.45, dampingFraction: 0.86), value: store.nowPlayingOpen)
         .animation(.easeInOut(duration: 0.25), value: store.current?.id)
         .sheet(item: $store.sheet) { kind in
@@ -84,9 +72,20 @@ struct RootView: View {
 
     private func tabStack<V: View>(_ t: AppTab, @ViewBuilder _ content: () -> V) -> some View {
         NavigationStack(path: store.pathBinding(t)) {
+            // each navigation page gets the ambient glass backdrop (navigation pages are opaque otherwise)
             content()
-                .navigationDestination(for: Route.self) { RouteView(route: $0) }
+                .background { AmbientBackground() }
+                .navigationDestination(for: Route.self) { RouteView(route: $0).background { AmbientBackground() } }
                 .toolbar(.hidden, for: .navigationBar)
+        }
+        // bottom player: pinned right above the tab bar; scroll content is inset so nothing gets covered
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if store.current != nil {
+                MiniPlayer()
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 6)
+                    .opacity(store.nowPlayingOpen ? 0 : 1)
+            }
         }
     }
 }

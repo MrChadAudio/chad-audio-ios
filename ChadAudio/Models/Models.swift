@@ -91,7 +91,7 @@ struct HistoryEntry: Codable, Hashable {
 
 struct Settings: Codable, Equatable {
     var mode: PlayMode = .normal
-    var accent: String = "auto"          // "auto" = derived from the cover, else hex "#rrggbb"
+    var accent: String = "#8a9aff"       // lavender (desktop default); "auto" = derived from the cover, else hex "#rrggbb"
     var theme: ThemeName = .deep
     var autoplay: Bool = true
     var shuffle: Bool = false
@@ -127,7 +127,8 @@ let RATE_RANGE: [PlayMode: ClosedRange<Double>] = [.slowed: 0.75...0.9, .speed: 
 
 /** Everything that is saved between app starts. */
 struct PersistedState: Codable {
-    var v: Int = 1
+    /** 2 = premium redesign (lavender accent default) */
+    var v: Int = 2
     var settings: Settings = Settings()
     var favorites: [Track] = []
     var playlists: [Playlist] = []
@@ -142,6 +143,7 @@ struct PersistedState: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        v = (try? c.decodeIfPresent(Int.self, forKey: .v)) ?? 1
         settings = (try? c.decodeIfPresent(Settings.self, forKey: .settings)) ?? Settings()
         favorites = (try? c.decodeIfPresent([Track].self, forKey: .favorites)) ?? []
         playlists = (try? c.decodeIfPresent([Playlist].self, forKey: .playlists)) ?? []

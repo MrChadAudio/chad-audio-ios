@@ -190,8 +190,8 @@ struct PlayGlyph: View {
             .font(.system(size: size * 0.4, weight: .bold))
             .foregroundStyle(.black)
             .frame(width: size, height: size)
-            .background(Circle().fill(store.accentColor))
-            .shadow(color: store.accentColor.opacity(0.5), radius: 8)
+            .background(Circle().fill(.white))
+            .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
     }
 }
 
@@ -270,7 +270,7 @@ struct SectionHeader: View {
                 }
                 HStack(spacing: 8) {
                     if let i = icon { Image(systemName: i).foregroundStyle(store.accentColor) }
-                    Text(title).font(.system(size: 21, weight: .bold)).lineLimit(1)
+                    Text(title).font(DS.F.section).lineLimit(1)
                 }
             }
             Spacer()
@@ -408,8 +408,8 @@ struct PageTitle: View {
                 Text(e.uppercased()).font(.system(size: 12, weight: .bold)).tracking(1.4).foregroundStyle(Color.faint)
             }
             HStack(spacing: 0) {
-                Text(title).font(.system(size: 34, weight: .heavy))
-                AccentDot().font(.system(size: 34, weight: .heavy))
+                Text(title).font(DS.F.display)
+                AccentDot().font(DS.F.display)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -417,7 +417,7 @@ struct PageTitle: View {
     }
 }
 
-/** space at the bottom of scroll views so the mini player doesn't cover content */
+/** breathing room at the end of scroll views (the bottom player itself is a safe-area inset) */
 struct BottomSpacer: View {
-    var body: some View { Color.clear.frame(height: 96) }
+    var body: some View { Color.clear.frame(height: 24) }
 }

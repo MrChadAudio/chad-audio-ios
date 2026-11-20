@@ -1,0 +1,94 @@
+import SwiftUI
+
+/// Central design tokens (colours, glass, radii, spacing, type, motion).
+/// Direction: dark anthracite, real backdrop-blur glass, calm lavender accent – like the desktop app.
+enum DS {
+    // MARK: colours
+    enum C {
+        /// default accent – the desktop app's lavender / violet-blue
+        static let lavenderHex = "#8a9aff"
+        static let bgTop = Color(red: 0.075, green: 0.075, blue: 0.086)
+        static let bgBottom = Color(red: 0.027, green: 0.027, blue: 0.035)
+        static let surface = Color.white.opacity(0.055)
+        static let surfaceStrong = Color.white.opacity(0.085)
+        static let text = Color.white
+        static let text2 = Color.white.opacity(0.62)
+        static let text3 = Color.white.opacity(0.40)
+        static let hairline = Color.white.opacity(0.10)
+        static let live = Color(red: 0.30, green: 0.85, blue: 0.52)   // "playing" status
+    }
+
+    // MARK: glass
+    enum Glass {
+        static let rimTop = Color.white.opacity(0.20)
+        static let rimBottom = Color.white.opacity(0.05)
+        static let sheen = Color.white.opacity(0.07)
+        static let shadow = Color.black.opacity(0.35)
+    }
+
+    // MARK: radii
+    enum R {
+        static let xs: CGFloat = 8
+        static let sm: CGFloat = 12
+        static let md: CGFloat = 16
+        static let lg: CGFloat = 22
+        static let xl: CGFloat = 28
+    }
+
+    // MARK: spacing
+    enum S {
+        static let xs: CGFloat = 4
+        static let sm: CGFloat = 8
+        static let md: CGFloat = 12
+        static let lg: CGFloat = 16
+        static let xl: CGFloat = 24
+        static let page: CGFloat = 18     // horizontal page gutter
+        static let section: CGFloat = 28  // space between home sections
+    }
+
+    // MARK: type
+    enum F {
+        static let display = Font.system(size: 34, weight: .bold)
+        static let title = Font.system(size: 22, weight: .bold)
+        static let section = Font.system(size: 20, weight: .bold)
+        static let body = Font.system(size: 15, weight: .semibold)
+        static let sub = Font.system(size: 13)
+        static let caption = Font.system(size: 12, weight: .medium)
+        static let eyebrow = Font.system(size: 11, weight: .bold)
+    }
+
+    // MARK: motion
+    enum A {
+        static let quick = Animation.easeOut(duration: 0.18)
+        static let smooth = Animation.easeInOut(duration: 0.28)
+        static let spring = Animation.spring(response: 0.38, dampingFraction: 0.84)
+    }
+}
+
+/// small "status" label: green dot while playing, accent otherwise
+struct StatusPill: View {
+    @EnvironmentObject var store: AppStore
+    var text: String
+    var live: Bool
+    var body: some View {
+        HStack(spacing: 6) {
+            if live {
+                EqBars(playing: store.playing, color: DS.C.live).scaleEffect(0.8)
+            } else {
+                Circle().fill(store.accentColor.opacity(0.9)).frame(width: 6, height: 6)
+            }
+            Text(text.uppercased()).font(DS.F.eyebrow).tracking(1.2)
+                .foregroundStyle(live ? DS.C.live : store.accentColor)
+        }
+    }
+}
+
+/// press feedback: subtle scale-down
+struct PressScale: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(DS.A.quick, value: configuration.isPressed)
+    }
+}

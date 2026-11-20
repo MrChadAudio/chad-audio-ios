@@ -32,17 +32,20 @@ struct GlassModifier: ViewModifier {
         content
             .background {
                 ZStack {
+                    // real backdrop blur, darkened so text stays readable
                     if store.settings.theme == .oled {
-                        shape.fill(Color.white.opacity(strong ? 0.07 : 0.045))
+                        shape.fill(Color.white.opacity(strong ? 0.075 : 0.05))
                     } else {
-                        shape.fill(strong ? Material.regularMaterial : Material.ultraThinMaterial)
+                        shape.fill(strong ? Material.thinMaterial : Material.ultraThinMaterial)
+                        shape.fill(Color.black.opacity(strong ? 0.28 : 0.22))
                     }
-                    shape.fill(LinearGradient(colors: [Color.white.opacity(0.12), Color.white.opacity(0.03), Color.white.opacity(0.02)],
-                                              startPoint: .top, endPoint: .bottom))
+                    // soft top light reflection
+                    shape.fill(LinearGradient(colors: [DS.Glass.sheen, .clear], startPoint: .top, endPoint: .center))
                 }
             }
-            .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.22), Color.white.opacity(0.06)],
-                                                       startPoint: .top, endPoint: .bottom), lineWidth: 0.8))
+            // fine bright inner rim, brighter at the top edge
+            .overlay(shape.strokeBorder(LinearGradient(colors: [DS.Glass.rimTop, DS.Glass.rimBottom],
+                                                       startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
             .clipShape(shape)
     }
 }
@@ -53,7 +56,9 @@ extension View {
     }
 }
 
-/** full-screen ambient background: theme base + blurred current cover + accent glow */
+/** full-screen ambient background: theme base + blurred current cover + calm accent glow.
+ *  Must be used as a `.background` (never as a sizing ZStack child) and the cover is clipped into a
+ *  flexible frame – an unconstrained scaledToFill image here once stretched the whole UI to ~4× screen width. */
 struct AmbientBackground: View {
     @EnvironmentObject var store: AppStore
 
@@ -61,28 +66,34 @@ struct AmbientBackground: View {
         ZStack {
             base
             if let id = store.current?.id, store.settings.theme != .space {
-                AsyncImage(url: coverURL(id)) { img in
-                    img.resizable().scaledToFill()
-                } placeholder: { Color.clear }
-                .blur(radius: 70)
-                .saturation(1.5)
-                .opacity(store.settings.theme == .oled ? 0.28 : 0.42)
-                .id(id)
-                .transition(.opacity)
+                Color.clear
+                    .overlay {
+                        AsyncImage(url: coverURL(id)) { img in
+                            img.resizable().scaledToFill()
+                        } placeholder: { Color.clear }
+                    }
+                    .clipped()
+                    .blur(radius: 80)
+                    .saturation(1.2)
+                    .opacity(store.settings.theme == .oled ? 0.18 : 0.26)
+                    .id(id)
+                    .transition(.opacity)
             }
-            RadialGradient(colors: [store.accentColor.opacity(0.35), .clear], center: .topLeading, startRadius: 0, endRadius: 520)
-            RadialGradient(colors: [Color(rgb: accent2(store.accent)).opacity(0.22), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 480)
+            RadialGradient(colors: [store.accentColor.opacity(0.16), .clear], center: .topLeading, startRadius: 0, endRadius: 460)
             if store.settings.theme == .space { StarField() }
-            LinearGradient(colors: [.clear, Color.black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
+            LinearGradient(colors: [.clear, Color.black.opacity(0.5)], startPoint: .center, endPoint: .bottom)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
         .ignoresSafeArea()
+        .allowsHitTesting(false)
         .animation(.easeInOut(duration: 0.8), value: store.current?.id)
     }
 
     @ViewBuilder private var base: some View {
         switch store.settings.theme {
         case .deep:
-            LinearGradient(colors: [Color(red: 0.035, green: 0.045, blue: 0.10), Color(red: 0.02, green: 0.024, blue: 0.055)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [DS.C.bgTop, DS.C.bgBottom], startPoint: .top, endPoint: .bottom)
         case .oled, .space:
             Color.black
         }
@@ -115,7 +126,7 @@ struct StarField: View {
 struct AccentDot: View {
     @EnvironmentObject var store: AppStore
     var body: some View {
-        Text(".").foregroundStyle(LinearGradient(colors: [store.accentColor, Color(rgb: accent2(store.accent))], startPoint: .leading, endPoint: .trailing))
+        Text(".").foregroundStyle(store.accentColor)
     }
 }
 

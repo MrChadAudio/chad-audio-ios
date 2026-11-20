@@ -22,27 +22,26 @@ struct HomeView: View {
     var body: some View {
         let recent = Array(store.history.prefix(20).map(\.track))
         let seed = recent.first ?? store.favorites.first
+        // featured = what is playing now, else the last played / a favourite
+        let featured = store.current ?? seed
         ScrollView {
-            VStack(alignment: .leading, spacing: 30) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(todayString().uppercased()).font(.system(size: 12, weight: .bold)).tracking(1.4).foregroundStyle(Color.faint)
+            VStack(alignment: .leading, spacing: DS.S.section) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(todayString().uppercased()).font(DS.F.eyebrow).tracking(1.4).foregroundStyle(DS.C.text3)
                     HStack(spacing: 0) {
-                        Text(greeting()).font(.system(size: 36, weight: .heavy))
-                        AccentDot().font(.system(size: 36, weight: .heavy))
+                        Text(greeting()).font(DS.F.display)
+                        AccentDot().font(DS.F.display)
                     }
+                    .lineLimit(1).minimumScaleFactor(0.8)
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, DS.S.page)
                 .padding(.top, 12)
 
-                if let s = seed { HeroCard(track: s) } else { WelcomeCard() }
+                if let s = featured { HeroCard(track: s) } else { WelcomeCard() }
 
-                if recent.count > 1 {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                        ForEach(Array(recent.prefix(6).enumerated()), id: \.element.id) { i, t in
-                            QuickTile(track: t, list: recent, index: i)
-                        }
-                    }
-                    .padding(.horizontal, 18)
+                let listTracks = recent.filter { $0.id != featured?.id }
+                if !listTracks.isEmpty {
+                    SongListCard(title: L("Zuletzt gespielt"), tracks: Array(listTracks.prefix(5)), list: listTracks)
                 }
 
                 Loadable(key: seed.map { "fy:\($0.id)" } ?? "fy:new") {
@@ -60,8 +59,8 @@ struct HomeView: View {
                     Shelf(title: L("Für dich"), icon: "sparkles") { SkeletonCards() }
                 }
 
-                if !recent.isEmpty {
-                    Shelf(title: L("Zuletzt gespielt"), icon: "clock.arrow.circlepath", actionTitle: L("Alle"), action: { store.open(.recent) }) {
+                if recent.count > 5 {
+                    Shelf(title: L("Verlauf"), icon: "clock.arrow.circlepath", actionTitle: L("Alle"), action: { store.open(.recent) }) {
                         ForEach(Array(recent.enumerated()), id: \.element.id) { i, t in TrackCard(track: t, list: recent, index: i) }
                     }
                 }
@@ -129,6 +128,7 @@ struct HomeView: View {
     }
 }
 
+/** featured song: big square cover, status, title, artist, play + song radio */
 struct HeroCard: View {
     @EnvironmentObject var store: AppStore
     var track: Track
@@ -136,36 +136,94 @@ struct HeroCard: View {
     var body: some View {
         let isCur = store.current?.id == track.id
         let p = prettify(track)
-        HStack(spacing: 16) {
-            CoverImage(id: track.id, radius: 16).frame(width: 110, height: 110)
-                .shadow(color: .black.opacity(0.4), radius: 12, y: 6)
+        HStack(alignment: .center, spacing: 16) {
+            CoverImage(id: track.id, radius: DS.R.md).frame(width: 128, height: 128)
+                .shadow(color: .black.opacity(0.45), radius: 14, y: 8)
+                .id(track.id).transition(.opacity)
             VStack(alignment: .leading, spacing: 6) {
-                Text((isCur ? (store.playing ? L("Läuft gerade") : L("Pausiert")) : L("Weiterhören")).uppercased())
-                    .font(.system(size: 11, weight: .bold)).tracking(1.3).foregroundStyle(store.accentColor)
-                Text(p.title).font(.system(size: 20, weight: .bold)).lineLimit(2)
-                Text(p.artist).font(.system(size: 14)).foregroundStyle(Color.dim).lineLimit(1)
+                StatusPill(text: isCur ? (store.playing ? L("Wird abgespielt") : L("Pausiert")) : L("Weiterhören"),
+                           live: isCur && store.playing)
+                Text(p.title).font(.system(size: 19, weight: .bold)).lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(p.artist).font(.system(size: 14)).foregroundStyle(DS.C.text2).lineLimit(1)
                 HStack(spacing: 8) {
                     Button { isCur ? store.toggle() : store.playList([track]) } label: {
                         Image(systemName: isCur && store.playing ? "pause.fill" : "play.fill")
                             .font(.system(size: 15, weight: .bold)).foregroundStyle(.black)
-                            .frame(width: 40, height: 40).background(Circle().fill(store.accentColor))
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(width: 40, height: 40)
+                            .background(Circle().fill(.white))
+                            .shadow(color: store.accentColor.opacity(0.45), radius: 10)
                     }
+                    .accessibilityLabel(isCur && store.playing ? L("Pause") : L("Abspielen"))
                     Button { Task { await store.songRadio(track) } } label: {
-                        Label(L("Song-Radio"), systemImage: "sparkles").font(.system(size: 13, weight: .semibold))
+                        Label(L("Song-Radio"), systemImage: "dot.radiowaves.left.and.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
                             .padding(.horizontal, 12).frame(height: 40).glass(20)
                     }
-                    .foregroundStyle(Color.ink)
+                    .foregroundStyle(DS.C.text)
                 }
+                .buttonStyle(PressScale())
                 .padding(.top, 4)
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(16)
+        .padding(14)
         .background {
-            CoverImage(id: track.id, radius: 0).blur(radius: 40).opacity(0.45).saturation(1.4)
+            CoverImage(id: track.id, radius: 0).blur(radius: 50).opacity(0.30).saturation(1.2)
         }
-        .glass(26)
-        .padding(.horizontal, 18)
+        .glass(DS.R.xl)
+        .shadow(color: DS.Glass.shadow, radius: 20, y: 10)
+        .padding(.horizontal, DS.S.page)
+        .animation(DS.A.smooth, value: track.id)
+    }
+}
+
+/** compact glass song list: small cover, title, artist, play button */
+struct SongListCard: View {
+    @EnvironmentObject var store: AppStore
+    var title: String
+    var tracks: [Track]
+    var list: [Track]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: title, icon: "clock.arrow.circlepath", actionTitle: L("Alle"), action: { store.open(.recent) })
+            VStack(spacing: 0) {
+                ForEach(Array(tracks.enumerated()), id: \.element.id) { i, t in
+                    let p = prettify(t)
+                    let isCur = store.current?.id == t.id
+                    HStack(spacing: 12) {
+                        CoverImage(id: t.id, radius: DS.R.xs).frame(width: 46, height: 46)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(p.title).font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
+                                .foregroundStyle(isCur ? store.accentColor : DS.C.text)
+                            Text(p.artist).font(DS.F.sub).foregroundStyle(DS.C.text2).lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: isCur && store.playing ? "pause.fill" : "play.fill")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(DS.C.text)
+                            .frame(width: 32, height: 32)
+                            .background(Circle().fill(Color.white.opacity(0.1)))
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if isCur { store.toggle() }
+                        else if let idx = list.firstIndex(where: { $0.id == t.id }) { store.playList(list, start: idx) }
+                    }
+                    .contextMenu { TrackMenuItems(track: t) }
+                    if i < tracks.count - 1 {
+                        Rectangle().fill(DS.C.hairline).frame(height: 0.5).padding(.leading, 70)
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+            .glass(DS.R.lg)
+        }
+        .padding(.horizontal, DS.S.page)
     }
 }
 
@@ -189,8 +247,7 @@ struct WelcomeCard: View {
         .padding(20)
         .background {
             ZStack {
-                RadialGradient(colors: [store.accentColor.opacity(0.55), .clear], center: .topLeading, startRadius: 0, endRadius: 260)
-                RadialGradient(colors: [Color(rgb: accent2(store.accent)).opacity(0.45), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 260)
+                RadialGradient(colors: [store.accentColor.opacity(0.28), .clear], center: .topLeading, startRadius: 0, endRadius: 280)
             }
         }
         .glass(26)

@@ -12,7 +12,8 @@ struct ChadAudioApp: App {
         let tab = UITabBarAppearance()
         tab.configureWithTransparentBackground()
         tab.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
-        tab.backgroundColor = UIColor.black.withAlphaComponent(0.25)
+        tab.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+        tab.shadowColor = UIColor.white.withAlphaComponent(0.08) // subtle top hairline
         UITabBar.appearance().standardAppearance = tab
         UITabBar.appearance().scrollEdgeAppearance = tab
         let nav = UINavigationBarAppearance()
