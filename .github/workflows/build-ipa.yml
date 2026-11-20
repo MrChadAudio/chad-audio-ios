@@ -1,0 +1,65 @@
+# Builds an UNSIGNED Chad Audio .ipa on a free GitHub-hosted Mac.
+# Download it under Actions → (run) → Artifacts → "ChadAudio-ipa" and install it with Sideloadly,
+# which signs it with your own free Apple ID. No Apple credentials are used or stored here.
+name: Build IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project ChadAudio.xcodeproj \
+            -scheme ChadAudio \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee xcodebuild.log | grep -E "error:|warning: unre|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" xcodebuild.log
+
+      - name: Show compiler errors
+        if: failure()
+        run: grep -E -B2 -A6 "error:" xcodebuild.log | head -400 || tail -200 xcodebuild.log
+
+      - name: Package IPA
+        run: |
+          APP="build/Build/Products/Release-iphoneos/ChadAudio.app"
+          test -d "$APP"
+          rm -rf Payload && mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry ChadAudio.ipa Payload
+          ls -lh ChadAudio.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChadAudio-ipa
+          path: ChadAudio.ipa
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: xcodebuild.log
+          retention-days: 7

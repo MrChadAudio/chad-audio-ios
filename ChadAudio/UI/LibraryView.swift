@@ -1,0 +1,405 @@
+import SwiftUI
+
+func relTime(_ ms: Double) -> String {
+    let d = Date().timeIntervalSince1970 - ms / 1000
+    if d < 60 { return L("gerade eben") }
+    if d < 3600 { return L("vor {n} Min.", ["n": Int(d / 60)]) }
+    if d < 86400 { return L("vor {n} Std.", ["n": Int(d / 3600)]) }
+    let days = Int(d / 86400)
+    return days == 1 ? L("gestern") : L("vor {n} Tagen", ["n": days])
+}
+
+func dayBucket(_ ms: Double) -> String {
+    let start = Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 * 1000
+    if ms >= start { return L("Heute") }
+    if ms >= start - 86_400_000 { return L("Gestern") }
+    if ms >= start - 6 * 86_400_000 { return L("Diese Woche") }
+    return L("Früher")
+}
+
+struct LibraryView: View {
+    @EnvironmentObject var store: AppStore
+    enum LibTab: String, CaseIterable { case songs, playlists, recent }
+    @State private var tab: LibTab = .songs
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                PageTitle(title: "Library", eyebrow: L("Deine Sammlung"))
+                    .padding(.top, 12)
+                Picker("", selection: $tab) {
+                    Text(L("Lieblingssongs")).tag(LibTab.songs)
+                    Text("Playlists").tag(LibTab.playlists)
+                    Text(L("Verlauf")).tag(LibTab.recent)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 18)
+
+                switch tab {
+                case .songs: FavoritesContent()
+                case .playlists: PlaylistsContent()
+                case .recent: RecentContent()
+                }
+                BottomSpacer()
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+}
+
+struct EmptyHint: View {
+    var icon: String
+    var title: String
+    var text: String
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 40)).foregroundStyle(Color.faint)
+            Text(title).font(.headline)
+            Text(text).font(.subheadline).foregroundStyle(Color.dim).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 50).padding(.horizontal, 30)
+    }
+}
+
+struct FavoritesContent: View {
+    @EnvironmentObject var store: AppStore
+    var body: some View {
+        if store.favorites.isEmpty {
+            EmptyHint(icon: "heart", title: L("Noch keine Lieblingssongs"), text: L("Tippe beim Abspielen auf das Herz, um Songs hier zu sammeln."))
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    PillButton(title: L("Abspielen"), icon: "play.fill", primary: true) { store.playList(store.favorites) }
+                    PillButton(title: "Shuffle", icon: "shuffle") { store.playList(store.favorites.shuffled()) }
+                    Spacer()
+                    Text("\(store.favorites.count) Songs").font(.footnote).foregroundStyle(Color.dim)
+                }
+                LazyVStack(spacing: 10) {
+                    ForEach(Array(store.favorites.enumerated()), id: \.element.id) { i, t in
+                        TrackRow(track: t, list: store.favorites, index: i)
+                    }
+                }
+            }
+            .padding(.horizontal, 18)
+        }
+    }
+}
+
+struct PlaylistsContent: View {
+    @EnvironmentObject var store: AppStore
+    var body: some View {
+        VStack(spacing: 10) {
+            Button { store.promptNewPlaylist(openAfter: true) } label: {
+                HStack(spacing: 14) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12).fill(store.accentColor.opacity(0.18))
+                        Image(systemName: "plus").font(.title2.weight(.bold)).foregroundStyle(store.accentColor)
+                    }
+                    .frame(width: 60, height: 60)
+                    Text(L("Neue Playlist")).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.ink)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            ForEach(store.playlists) { p in
+                Button { store.open(.playlist(id: p.id)) } label: {
+                    HStack(spacing: 14) {
+                        PlaylistArt(tracks: p.tracks, radius: 12).frame(width: 60, height: 60)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(p.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.ink).lineLimit(1)
+                            Text("\(p.tracks.count) Songs").font(.system(size: 13)).foregroundStyle(Color.dim)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").foregroundStyle(Color.faint)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button { store.playList(p.tracks) } label: { Label(L("Abspielen"), systemImage: "play.fill") }
+                    Button(role: .destructive) { confirmDelete(p) } label: { Label(L("Playlist löschen"), systemImage: "trash") }
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+    }
+
+    private func confirmDelete(_ p: Playlist) {
+        store.confirm = ConfirmState(title: L("Playlist löschen?"), text: L("„{name}“ wird endgültig gelöscht.", ["name": p.name]), confirm: L("Löschen"), danger: true) {
+            store.deletePlaylist(p.id)
+        }
+    }
+}
+
+struct RecentContent: View {
+    @EnvironmentObject var store: AppStore
+    var body: some View {
+        if store.history.isEmpty {
+            EmptyHint(icon: "clock", title: L("Noch nichts gehört"), text: L("Songs, die du abspielst, erscheinen hier."))
+        } else {
+            let all = store.history.map(\.track)
+            let groups = Dictionary(grouping: Array(store.history.enumerated()), by: { dayBucket($0.element.at) })
+            let order = [L("Heute"), L("Gestern"), L("Diese Woche"), L("Früher")].filter { groups[$0] != nil }
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    PillButton(title: L("Abspielen"), icon: "play.fill", primary: true) { store.playList(all) }
+                    Spacer()
+                    Button(L("Verlauf löschen")) {
+                        store.confirm = ConfirmState(title: L("Verlauf löschen?"), text: L("Dein gesamter Hörverlauf wird entfernt."), confirm: L("Löschen"), danger: true) {
+                            store.clearHistory()
+                        }
+                    }
+                    .font(.footnote.weight(.semibold))
+                }
+                ForEach(order, id: \.self) { key in
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(key).font(.system(size: 13, weight: .bold)).foregroundStyle(Color.faint)
+                        ForEach(groups[key] ?? [], id: \.element.track.id) { item in
+                            HStack(alignment: .center) {
+                                TrackRow(track: item.element.track, list: all, index: item.offset)
+                            }
+                            .overlay(alignment: .bottomTrailing) {
+                                Text(relTime(item.element.at)).font(.system(size: 10)).foregroundStyle(Color.faint).offset(y: 2).padding(.trailing, 36)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 18)
+        }
+    }
+}
+
+/** standalone pages (opened from Home "All") */
+struct FavoritesView: View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                PageTitle(title: L("Lieblingssongs")).padding(.top, 8)
+                FavoritesContent()
+                BottomSpacer()
+            }
+        }
+    }
+}
+
+struct RecentView: View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                PageTitle(title: L("Zuletzt gespielt")).padding(.top, 8)
+                RecentContent()
+                BottomSpacer()
+            }
+        }
+    }
+}
+
+// MARK: local playlist
+
+struct PlaylistDetailView: View {
+    @EnvironmentObject var store: AppStore
+    var id: String
+    @State private var editing = false
+
+    var body: some View {
+        if let p = store.playlists.first(where: { $0.id == id }) {
+            List {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 16) {
+                        PlaylistArt(tracks: p.tracks, radius: 18).frame(width: 130, height: 130)
+                            .shadow(color: .black.opacity(0.4), radius: 14, y: 6)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("PLAYLIST").font(.system(size: 11, weight: .bold)).tracking(1.3).foregroundStyle(store.accentColor)
+                            Text(p.name).font(.system(size: 24, weight: .heavy)).lineLimit(2)
+                            Text("\(p.tracks.count) Songs · \(fmtTime(p.tracks.reduce(0) { $0 + $1.duration }))")
+                                .font(.footnote).foregroundStyle(Color.dim)
+                        }
+                    }
+                    HStack(spacing: 10) {
+                        PillButton(title: L("Abspielen"), icon: "play.fill", primary: true) { store.playList(p.tracks) }
+                        PillButton(title: "Shuffle", icon: "shuffle") { store.playList(p.tracks.shuffled()) }
+                    }
+                    .disabled(p.tracks.isEmpty)
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .padding(.vertical, 8)
+
+                if p.tracks.isEmpty {
+                    Text(L("Diese Playlist ist leer. Füge Songs über das „…“-Menü hinzu."))
+                        .font(.subheadline).foregroundStyle(Color.dim)
+                        .listRowBackground(Color.clear)
+                }
+                ForEach(Array(p.tracks.enumerated()), id: \.offset) { i, t in
+                    TrackRow(track: t, list: p.tracks, index: i, playlistId: p.id)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 5, leading: 18, bottom: 5, trailing: 10))
+                }
+                .onDelete { store.removeFromPlaylist(p.id, at: $0) }
+                .onMove { store.movePlaylist(p.id, from: $0, to: $1) }
+
+                BottomSpacer().listRowBackground(Color.clear).listRowSeparator(.hidden)
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .environment(\.editMode, .constant(editing ? .active : .inactive))
+            .navigationTitle(p.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button { editing.toggle() } label: { Label(editing ? L("Fertig") : L("Reihenfolge bearbeiten"), systemImage: "arrow.up.arrow.down") }
+                        Button { store.addToQueue(p.tracks) } label: { Label(L("Zur Warteschlange hinzufügen"), systemImage: "text.badge.plus") }
+                        Button {
+                            store.prompt = PromptState(title: L("Playlist umbenennen"), placeholder: L("Name der Playlist"), initial: p.name, confirm: L("Speichern")) { name in
+                                store.renamePlaylist(p.id, name)
+                            }
+                        } label: { Label(L("Umbenennen"), systemImage: "pencil") }
+                        Button(role: .destructive) {
+                            store.confirm = ConfirmState(title: L("Playlist löschen?"), text: L("„{name}“ wird endgültig gelöscht.", ["name": p.name]), confirm: L("Löschen"), danger: true) {
+                                store.deletePlaylist(p.id)
+                                store.paths[store.tab]?.removeLast()
+                            }
+                        } label: { Label(L("Playlist löschen"), systemImage: "trash") }
+                    } label: {
+                        Image(systemName: editing ? "checkmark.circle.fill" : "ellipsis.circle")
+                    }
+                }
+            }
+        } else {
+            EmptyHint(icon: "music.note.list", title: L("Playlist nicht gefunden"), text: "")
+        }
+    }
+}
+
+// MARK: YouTube playlist / album
+
+struct CollectionView: View {
+    @EnvironmentObject var store: AppStore
+    var id: String
+    var title: String
+
+    var body: some View {
+        ScrollView {
+            Loadable(key: "p:\(id)") {
+                try await YouTubeAPI.shared.playlist(id)
+            } content: { (pl: YtPlaylist) in
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 16) {
+                        CoverImage(id: pl.tracks.first?.id, radius: 18).frame(width: 130, height: 130)
+                            .shadow(color: .black.opacity(0.4), radius: 14, y: 6)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("PLAYLIST").font(.system(size: 11, weight: .bold)).tracking(1.3).foregroundStyle(store.accentColor)
+                            Text(pl.title).font(.system(size: 22, weight: .heavy)).lineLimit(3)
+                            Text([pl.owner, "\(pl.tracks.count) Songs"].filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.footnote).foregroundStyle(Color.dim)
+                        }
+                    }
+                    HStack(spacing: 10) {
+                        PillButton(title: L("Abspielen"), icon: "play.fill", primary: true) { store.playList(pl.tracks) }
+                        PillButton(title: "Shuffle", icon: "shuffle") { store.playList(pl.tracks.shuffled()) }
+                        Spacer()
+                        Button {
+                            let newId = store.createPlaylist(pl.title, tracks: pl.tracks)
+                            store.toast(L("Als Playlist gespeichert"), .success)
+                            store.open(.playlist(id: newId))
+                        } label: {
+                            Image(systemName: "plus.square.on.square").font(.system(size: 18, weight: .semibold))
+                                .frame(width: 44, height: 44).glass(22)
+                        }
+                        .foregroundStyle(Color.ink)
+                        .accessibilityLabel(L("In Bibliothek speichern"))
+                    }
+                    LazyVStack(spacing: 10) {
+                        ForEach(Array(pl.tracks.enumerated()), id: \.element.id) { i, t in
+                            TrackRow(track: t, list: pl.tracks, index: i, number: i + 1)
+                        }
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
+            }
+            BottomSpacer()
+        }
+        .scrollIndicators(.hidden)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: artist
+
+struct ArtistView: View {
+    @EnvironmentObject var store: AppStore
+    var id: String
+    var title: String
+    @State private var showAll = false
+
+    var body: some View {
+        ScrollView {
+            Loadable(key: "a:\(id)") {
+                try await YouTubeAPI.shared.artist(id)
+            } content: { (a: ArtistPage) in
+                VStack(alignment: .leading, spacing: 22) {
+                    ZStack(alignment: .bottomLeading) {
+                        AsyncImage(url: URL(string: a.banner)) { img in img.resizable().scaledToFill() } placeholder: {
+                            LinearGradient(colors: [store.accentColor.opacity(0.6), .black], startPoint: .topLeading, endPoint: .bottomTrailing)
+                        }
+                        .frame(height: 170).frame(maxWidth: .infinity).clipped()
+                        LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
+                        HStack(spacing: 14) {
+                            AsyncImage(url: URL(string: a.avatar)) { img in img.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.08) }
+                                .frame(width: 84, height: 84).clipShape(Circle())
+                                .overlay(Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 1.5))
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(L("Künstler").uppercased()).font(.system(size: 11, weight: .bold)).tracking(1.3).foregroundStyle(store.accentColor)
+                                Text(a.name.isEmpty ? title : a.name).font(.system(size: 26, weight: .heavy)).lineLimit(2)
+                                if !a.subs.isEmpty { Text(a.subs).font(.footnote).foregroundStyle(Color.dim) }
+                            }
+                        }
+                        .padding(16)
+                    }
+                    .frame(height: 170)
+                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .padding(.horizontal, 18)
+
+                    HStack(spacing: 10) {
+                        PillButton(title: L("Abspielen"), icon: "play.fill", primary: true) { store.playList(a.tracks) }
+                        PillButton(title: "Shuffle", icon: "shuffle") { store.playList(a.tracks.shuffled()) }
+                    }
+                    .padding(.horizontal, 18)
+                    .disabled(a.tracks.isEmpty)
+
+                    if !a.tracks.isEmpty {
+                        let shown = showAll ? a.tracks : Array(a.tracks.prefix(10))
+                        VStack(alignment: .leading, spacing: 10) {
+                            SectionHeader(title: L("Songs"), icon: "music.note",
+                                          actionTitle: a.tracks.count > 10 ? (showAll ? L("Weniger") : L("Alle")) : nil,
+                                          action: a.tracks.count > 10 ? { withAnimation { showAll.toggle() } } : nil)
+                            LazyVStack(spacing: 10) {
+                                ForEach(Array(shown.enumerated()), id: \.element.id) { i, t in
+                                    TrackRow(track: t, list: a.tracks, index: i, number: i + 1)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 18)
+                    }
+                    if !a.playlists.isEmpty {
+                        Shelf(title: L("Alben & Playlists"), icon: "square.stack.fill") {
+                            ForEach(a.playlists) { p in PlaylistCard(pl: p) }
+                        }
+                    }
+                }
+                .padding(.top, 8)
+            }
+            BottomSpacer()
+        }
+        .scrollIndicators(.hidden)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}

@@ -1,0 +1,423 @@
+import SwiftUI
+
+// Shared building blocks (desktop: Cover, Cards, TrackList, Shelf …)
+
+struct CoverImage: View {
+    var id: String?
+    var url: URL? = nil
+    var radius: CGFloat = 12
+    var big = false
+
+    var body: some View {
+        Color.white.opacity(0.06)
+            .overlay {
+                AsyncImage(url: url ?? id.flatMap { coverURL($0, big: big) }) { phase in
+                    switch phase {
+                    case .success(let img):
+                        img.resizable().scaledToFill()
+                            // hqdefault is letterboxed – zoom past the black bars
+                            .scaleEffect(big ? 1.34 : 1)
+                    case .failure:
+                        Image(systemName: "music.note").font(.title2).foregroundStyle(Color.faint)
+                    default:
+                        Color.clear
+                    }
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+}
+
+struct PlaylistArt: View {
+    var tracks: [Track]
+    var radius: CGFloat = 14
+    var body: some View {
+        let ids = Array(NSOrderedSet(array: tracks.map(\.id)).array as? [String] ?? []).prefix(4)
+        Group {
+            if ids.isEmpty {
+                ZStack {
+                    Color.white.opacity(0.05)
+                    Image(systemName: "music.note.list").font(.system(size: 30)).foregroundStyle(Color.faint)
+                }
+            } else if ids.count < 4 {
+                CoverImage(id: ids.first, radius: 0)
+            } else {
+                Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                    GridRow { CoverImage(id: ids[0], radius: 0); CoverImage(id: ids[1], radius: 0) }
+                    GridRow { CoverImage(id: ids[2], radius: 0); CoverImage(id: ids[3], radius: 0) }
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+}
+
+/** animated "now playing" bars */
+struct EqBars: View {
+    var playing: Bool
+    var color: Color = .white
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 20, paused: !playing)) { tl in
+            let t = tl.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .bottom, spacing: 2) {
+                ForEach(0..<3, id: \.self) { i in
+                    Capsule().fill(color)
+                        .frame(width: 3, height: playing ? 4 + 10 * abs(sin(t * (5 + Double(i) * 1.7) + Double(i))) : 4)
+                }
+            }
+            .frame(width: 15, height: 14, alignment: .bottom)
+        }
+    }
+}
+
+// MARK: track menu (long press / "…")
+
+struct TrackMenuItems: View {
+    @EnvironmentObject var store: AppStore
+    var track: Track
+    var playlistId: String? = nil
+    var playlistIndex: Int? = nil
+
+    var body: some View {
+        Button { store.playNext(track) } label: { Label(L("Als Nächstes spielen"), systemImage: "text.line.first.and.arrowtriangle.forward") }
+        Button { store.addToQueue([track]) } label: { Label(L("Zur Warteschlange hinzufügen"), systemImage: "text.badge.plus") }
+        Menu {
+            Button { store.promptNewPlaylist(with: [track]) } label: { Label(L("Neue Playlist …"), systemImage: "plus") }
+            ForEach(store.playlists) { p in
+                Button(p.name) { store.addToPlaylist(p.id, [track]) }
+            }
+        } label: { Label(L("Zu Playlist hinzufügen"), systemImage: "music.note.list") }
+        Button { store.toggleFavorite(track) } label: {
+            store.isFav(track.id)
+                ? Label(L("Aus Favoriten entfernen"), systemImage: "heart.slash")
+                : Label(L("Zu Favoriten hinzufügen"), systemImage: "heart")
+        }
+        Button { Task { await store.songRadio(track) } } label: { Label(L("Song-Radio starten"), systemImage: "dot.radiowaves.left.and.right") }
+        if let cid = track.channelId, !cid.isEmpty {
+            Button { store.open(.artist(id: cid, title: prettify(track).artist)) } label: { Label(L("Zum Künstler"), systemImage: "person.crop.circle") }
+        }
+        ShareLink(item: ytWatchURL(track.id)) { Label(L("Link teilen"), systemImage: "square.and.arrow.up") }
+        if let pid = playlistId, let i = playlistIndex {
+            Button(role: .destructive) { store.removeFromPlaylist(pid, at: IndexSet(integer: i)) } label: { Label(L("Aus Playlist entfernen"), systemImage: "trash") }
+        }
+    }
+}
+
+struct TrackRow: View {
+    @EnvironmentObject var store: AppStore
+    var track: Track
+    var list: [Track]
+    var index: Int
+    var number: Int? = nil
+    var playlistId: String? = nil
+
+    var body: some View {
+        let p = prettify(track)
+        let isCur = store.current?.id == track.id
+        let dead = store.unplayable.contains(track.id)
+        HStack(spacing: 12) {
+            if let n = number {
+                Text("\(n)").font(.footnote.monospacedDigit()).foregroundStyle(Color.faint).frame(width: 22)
+            }
+            ZStack {
+                CoverImage(id: track.id, radius: 9).frame(width: 50, height: 50)
+                if isCur {
+                    RoundedRectangle(cornerRadius: 9).fill(.black.opacity(0.45)).frame(width: 50, height: 50)
+                    EqBars(playing: store.playing, color: store.accentColor)
+                }
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(p.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                    .foregroundStyle(isCur ? store.accentColor : Color.ink)
+                Text(p.artist).font(.system(size: 13)).foregroundStyle(Color.dim).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if store.isFav(track.id) {
+                Image(systemName: "heart.fill").font(.caption).foregroundStyle(store.accentColor)
+            }
+            if track.duration > 0 {
+                Text(fmtTime(track.duration)).font(.caption.monospacedDigit()).foregroundStyle(Color.faint)
+            }
+            Menu {
+                TrackMenuItems(track: track, playlistId: playlistId, playlistIndex: playlistId == nil ? nil : index)
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.dim)
+                    .frame(width: 32, height: 40).contentShape(Rectangle())
+            }
+        }
+        .opacity(dead ? 0.4 : 1)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if isCur { store.toggle() } else { store.playList(list, start: index) }
+        }
+        .contextMenu { TrackMenuItems(track: track, playlistId: playlistId, playlistIndex: playlistId == nil ? nil : index) }
+    }
+}
+
+struct TrackCard: View {
+    @EnvironmentObject var store: AppStore
+    var track: Track
+    var list: [Track]
+    var index: Int
+
+    var body: some View {
+        let p = prettify(track)
+        let isCur = store.current?.id == track.id
+        VStack(alignment: .leading, spacing: 8) {
+            ZStack(alignment: .bottomTrailing) {
+                CoverImage(id: track.id, radius: 16).frame(width: 150, height: 150)
+                    .shadow(color: .black.opacity(0.35), radius: 10, y: 6)
+                PlayGlyph(playing: isCur && store.playing)
+                    .padding(8)
+            }
+            Text(p.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                .foregroundStyle(isCur ? store.accentColor : Color.ink)
+            Text(p.artist).font(.system(size: 12.5)).foregroundStyle(Color.dim).lineLimit(1)
+        }
+        .frame(width: 150)
+        .contentShape(Rectangle())
+        .onTapGesture { if isCur { store.toggle() } else { store.playList(list, start: index) } }
+        .contextMenu { TrackMenuItems(track: track) }
+    }
+}
+
+struct PlayGlyph: View {
+    @EnvironmentObject var store: AppStore
+    var playing: Bool
+    var size: CGFloat = 34
+    var body: some View {
+        Image(systemName: playing ? "pause.fill" : "play.fill")
+            .font(.system(size: size * 0.4, weight: .bold))
+            .foregroundStyle(.black)
+            .frame(width: size, height: size)
+            .background(Circle().fill(store.accentColor))
+            .shadow(color: store.accentColor.opacity(0.5), radius: 8)
+    }
+}
+
+struct PlaylistCard: View {
+    @EnvironmentObject var store: AppStore
+    var pl: YtPlaylistRef
+    var body: some View {
+        Button { store.open(.collection(id: pl.id, title: pl.title)) } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                CoverImage(url: URL(string: pl.thumb), radius: 16).frame(width: 150, height: 150)
+                    .shadow(color: .black.opacity(0.35), radius: 10, y: 6)
+                Text(pl.title).font(.system(size: 14, weight: .semibold)).lineLimit(1).foregroundStyle(Color.ink)
+                Text([pl.owner, pl.count ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.system(size: 12.5)).foregroundStyle(Color.dim).lineLimit(1)
+            }
+            .frame(width: 150, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct ArtistCircle: View {
+    @EnvironmentObject var store: AppStore
+    var a: ArtistRef
+    var body: some View {
+        Button { store.open(.artist(id: a.id, title: a.name)) } label: {
+            VStack(spacing: 8) {
+                AsyncImage(url: URL(string: a.thumb)) { img in img.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.06) }
+                    .frame(width: 110, height: 110).clipShape(Circle())
+                    .overlay(Circle().strokeBorder(Color.stroke))
+                Text(a.name).font(.system(size: 13.5, weight: .semibold)).lineLimit(1).foregroundStyle(Color.ink)
+                if let s = a.subs, !s.isEmpty {
+                    Text(s).font(.caption2).foregroundStyle(Color.dim).lineLimit(1)
+                }
+            }
+            .frame(width: 120)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/** horizontal shelf with a title */
+struct Shelf<Content: View>: View {
+    var title: String
+    var eyebrow: String? = nil
+    var icon: String? = nil
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: title, eyebrow: eyebrow, icon: icon, actionTitle: actionTitle, action: action)
+                .padding(.horizontal, 18)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 14) { content() }
+                    .padding(.horizontal, 18)
+            }
+        }
+    }
+}
+
+struct SectionHeader: View {
+    @EnvironmentObject var store: AppStore
+    var title: String
+    var eyebrow: String? = nil
+    var icon: String? = nil
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 3) {
+                if let e = eyebrow {
+                    Text(e.uppercased()).font(.system(size: 11, weight: .bold)).tracking(1.2).foregroundStyle(Color.faint).lineLimit(1)
+                }
+                HStack(spacing: 8) {
+                    if let i = icon { Image(systemName: i).foregroundStyle(store.accentColor) }
+                    Text(title).font(.system(size: 21, weight: .bold)).lineLimit(1)
+                }
+            }
+            Spacer()
+            if let t = actionTitle, let a = action {
+                Button(t, action: a).font(.system(size: 13, weight: .semibold))
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .glass(14)
+                    .foregroundStyle(Color.ink)
+            }
+        }
+    }
+}
+
+struct PillButton: View {
+    @EnvironmentObject var store: AppStore
+    var title: String
+    var icon: String
+    var primary = false
+    var action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .padding(.horizontal, 18).padding(.vertical, 11)
+                .foregroundStyle(primary ? Color.black : Color.ink)
+                .background {
+                    if primary { Capsule().fill(store.accentColor) }
+                }
+                .modifier(OptionalGlass(on: !primary))
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct OptionalGlass: ViewModifier {
+    var on: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if on { content.glass(30) } else { content }
+    }
+}
+
+struct ErrorBox: View {
+    var text: String
+    var retry: () -> Void
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Text(text).font(.footnote).foregroundStyle(Color.dim)
+            Spacer()
+            Button(L("Erneut"), action: retry).font(.footnote.weight(.semibold))
+        }
+        .padding(14)
+        .glass(14)
+        .padding(.horizontal, 18)
+    }
+}
+
+struct SkeletonCards: View {
+    var n = 4
+    var body: some View {
+        ForEach(0..<n, id: \.self) { _ in
+            VStack(alignment: .leading, spacing: 8) {
+                RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.06)).frame(width: 150, height: 150)
+                RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.06)).frame(width: 110, height: 10)
+                RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.04)).frame(width: 70, height: 9)
+            }
+        }
+    }
+}
+
+// MARK: async loading with cache, error state and retry (desktop: useQuery)
+
+enum LoadPhase<T> {
+    case loading
+    case failed(String)
+    case done(T)
+}
+
+struct Loadable<T, Content: View, Placeholder: View>: View {
+    var key: String
+    var load: () async throws -> T
+    @ViewBuilder var content: (T) -> Content
+    @ViewBuilder var placeholder: () -> Placeholder
+
+    @State private var phase: LoadPhase<T> = .loading
+    @State private var loadedKey = ""
+    @State private var nonce = 0
+
+    var body: some View {
+        Group {
+            switch phase {
+            case .loading: placeholder()
+            case .failed(let m): ErrorBox(text: m) { phase = .loading; nonce += 1 }
+            case .done(let v): content(v)
+            }
+        }
+        .task(id: "\(key)#\(nonce)") {
+            if loadedKey != key { phase = .loading }
+            do {
+                let v = try await load()
+                if Task.isCancelled { return }
+                phase = .done(v)
+                loadedKey = key
+            } catch {
+                if Task.isCancelled || (error as? URLError)?.code == .cancelled || error is CancellationError { return }
+                phase = .failed(error.localizedDescription)
+            }
+        }
+    }
+}
+
+extension Loadable where Placeholder == DefaultLoading {
+    init(key: String, load: @escaping () async throws -> T, @ViewBuilder content: @escaping (T) -> Content) {
+        self.key = key
+        self.load = load
+        self.content = content
+        self.placeholder = { DefaultLoading() }
+    }
+}
+
+struct DefaultLoading: View {
+    var body: some View {
+        ProgressView().tint(.white).frame(maxWidth: .infinity, minHeight: 90)
+    }
+}
+
+/** page title used at the top of every tab */
+struct PageTitle: View {
+    var title: String
+    var eyebrow: String? = nil
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let e = eyebrow {
+                Text(e.uppercased()).font(.system(size: 12, weight: .bold)).tracking(1.4).foregroundStyle(Color.faint)
+            }
+            HStack(spacing: 0) {
+                Text(title).font(.system(size: 34, weight: .heavy))
+                AccentDot().font(.system(size: 34, weight: .heavy))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 18)
+    }
+}
+
+/** space at the bottom of scroll views so the mini player doesn't cover content */
+struct BottomSpacer: View {
+    var body: some View { Color.clear.frame(height: 96) }
+}

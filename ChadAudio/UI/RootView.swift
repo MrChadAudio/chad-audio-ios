@@ -1,0 +1,177 @@
+import SwiftUI
+import WebKit
+
+struct RootView: View {
+    @EnvironmentObject var store: AppStore
+    @State private var promptText = ""
+
+    var body: some View {
+        ZStack {
+            AmbientBackground()
+
+            TabView(selection: $store.tab) {
+                tabStack(.home) { HomeView() }
+                    .tabItem { Label("Home", systemImage: "house.fill") }.tag(AppTab.home)
+                tabStack(.search) { SearchView() }
+                    .tabItem { Label("Search", systemImage: "magnifyingglass") }.tag(AppTab.search)
+                tabStack(.discover) { DiscoverView() }
+                    .tabItem { Label("Discover", systemImage: "square.grid.2x2.fill") }.tag(AppTab.discover)
+                tabStack(.library) { LibraryView() }
+                    .tabItem { Label("Library", systemImage: "books.vertical.fill") }.tag(AppTab.library)
+                tabStack(.settings) { SettingsView() }
+                    .tabItem { Label(L("Einstellungen"), systemImage: "gearshape.fill") }.tag(AppTab.settings)
+            }
+            .id(store.lang) // rebuild every text when the language changes
+
+            // mini player above the tab bar
+            if store.current != nil && !store.nowPlayingOpen {
+                VStack {
+                    Spacer()
+                    MiniPlayer()
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 54)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            if store.nowPlayingOpen {
+                NowPlayingView()
+                    .transition(.move(edge: .bottom))
+                    .zIndex(5)
+            }
+
+            // the one persistent YouTube player – glides to the video slot of the player screen
+            PlayerLayer()
+                .zIndex(6)
+
+            ToastStack().zIndex(10)
+        }
+        .animation(.spring(response: 0.45, dampingFraction: 0.86), value: store.nowPlayingOpen)
+        .animation(.easeInOut(duration: 0.25), value: store.current?.id)
+        .sheet(item: $store.sheet) { kind in
+            Group {
+                switch kind {
+                case .queue: QueueView()
+                case .lyrics: LyricsView()
+                }
+            }
+            .environmentObject(store)
+            .presentationDetents([.medium, .large])
+            .presentationBackground(.ultraThinMaterial)
+            .presentationCornerRadius(28)
+        }
+        .alert(store.prompt?.title ?? "", isPresented: Binding(get: { store.prompt != nil }, set: { if !$0 { store.prompt = nil } })) {
+            TextField(store.prompt?.placeholder ?? "", text: $promptText)
+            Button(store.prompt?.confirm ?? "OK") {
+                let p = store.prompt
+                store.prompt = nil
+                p?.onSubmit(promptText)
+            }
+            Button(L("Abbrechen"), role: .cancel) { store.prompt = nil }
+        }
+        .alert(store.confirm?.title ?? "", isPresented: Binding(get: { store.confirm != nil }, set: { if !$0 { store.confirm = nil } })) {
+            Button(store.confirm?.confirm ?? "OK", role: store.confirm?.danger == true ? .destructive : nil) {
+                let c = store.confirm
+                store.confirm = nil
+                c?.onConfirm()
+            }
+            Button(L("Abbrechen"), role: .cancel) { store.confirm = nil }
+        } message: {
+            Text(store.confirm?.text ?? "")
+        }
+        .onChange(of: store.prompt?.id) { _, _ in promptText = store.prompt?.initial ?? "" }
+    }
+
+    private func tabStack<V: View>(_ t: AppTab, @ViewBuilder _ content: () -> V) -> some View {
+        NavigationStack(path: store.pathBinding(t)) {
+            content()
+                .navigationDestination(for: Route.self) { RouteView(route: $0) }
+                .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+}
+
+struct RouteView: View {
+    var route: Route
+    var body: some View {
+        Group {
+            switch route {
+            case .artist(let id, let title): ArtistView(id: id, title: title)
+            case .collection(let id, let title): CollectionView(id: id, title: title)
+            case .playlist(let id): PlaylistDetailView(id: id)
+            case .genre(let id): GenreView(id: id)
+            case .favorites: FavoritesView()
+            case .recent: RecentView()
+            }
+        }
+        .toolbar(.visible, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
+    }
+}
+
+// MARK: player layer
+
+struct PlayerLayer: View {
+    @EnvironmentObject var store: AppStore
+
+    var body: some View {
+        let show = store.nowPlayingOpen && store.settings.showVideo && store.videoRect.width > 10
+        GeometryReader { geo in
+            let origin = geo.frame(in: .global).origin
+            // hidden: stays rendered (playback continues), just practically invisible
+            let r = show ? store.videoRect : CGRect(x: 0, y: 0, width: 64, height: 36)
+            PlayerWebView(webView: store.engine.webView)
+                .frame(width: r.width, height: r.height)
+                .clipShape(RoundedRectangle(cornerRadius: show ? 18 : 0, style: .continuous))
+                .position(x: r.midX - origin.x, y: r.midY - origin.y)
+                .opacity(show ? 1 : 0.011)
+                .allowsHitTesting(false)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+}
+
+struct PlayerWebView: UIViewRepresentable {
+    let webView: WKWebView
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.backgroundColor = .clear
+        v.clipsToBounds = true
+        webView.frame = v.bounds
+        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        v.addSubview(webView)
+        return v
+    }
+    func updateUIView(_ v: UIView, context: Context) {
+        if webView.superview !== v {
+            webView.removeFromSuperview()
+            webView.frame = v.bounds
+            v.addSubview(webView)
+        }
+    }
+}
+
+// MARK: toasts
+
+struct ToastStack: View {
+    @EnvironmentObject var store: AppStore
+    var body: some View {
+        VStack(spacing: 8) {
+            ForEach(store.toasts) { t in
+                HStack(spacing: 10) {
+                    Image(systemName: t.kind == .error ? "exclamationmark.circle.fill" : t.kind == .success ? "checkmark.circle.fill" : "info.circle.fill")
+                        .foregroundStyle(t.kind == .error ? Color.red : t.kind == .success ? store.accentColor : Color.dim)
+                    Text(t.text).font(.system(size: 14, weight: .medium)).lineLimit(2)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 11)
+                .glass(22, strong: true)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .onTapGesture { store.toasts.removeAll { $0.id == t.id } }
+            }
+            Spacer()
+        }
+        .padding(.top, 6)
+        .padding(.horizontal, 20)
+    }
+}

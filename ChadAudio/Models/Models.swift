@@ -1,0 +1,241 @@
+import Foundation
+
+// Data model – mirrors src/types.ts of the desktop app so the JSON shapes stay compatible.
+
+struct Track: Codable, Identifiable, Hashable {
+    var id: String          // YouTube video id
+    var title: String
+    var artist: String
+    var channelId: String?
+    var duration: Double    // seconds (0 = unknown)
+    var thumb: String?
+}
+
+struct YtPlaylistRef: Codable, Identifiable, Hashable {
+    var id: String
+    var title: String
+    var owner: String
+    var thumb: String
+    var count: String?
+}
+
+struct ArtistRef: Codable, Identifiable, Hashable {
+    var id: String
+    var name: String
+    var thumb: String
+    var subs: String?
+}
+
+struct SearchResult {
+    var tracks: [Track] = []
+    var playlists: [YtPlaylistRef] = []
+    var artists: [ArtistRef] = []
+}
+
+struct YtPlaylist {
+    var id: String
+    var title: String
+    var owner: String
+    var thumb: String
+    var tracks: [Track]
+}
+
+struct ArtistPage {
+    var id: String
+    var name: String
+    var avatar: String
+    var banner: String
+    var subs: String
+    var tracks: [Track]
+    var playlists: [YtPlaylistRef]
+}
+
+struct Lyrics {
+    var synced: String?
+    var plain: String?
+    var source: String
+    var match: String
+}
+
+enum PlayMode: String, Codable, CaseIterable, Identifiable {
+    case normal, slowed, speed
+    var id: String { rawValue }
+}
+
+enum RepeatMode: String, Codable {
+    case off, all, one
+}
+
+enum ThemeName: String, Codable, CaseIterable, Identifiable {
+    case deep, oled, space
+    var id: String { rawValue }
+}
+
+enum LanguageSetting: String, Codable, CaseIterable, Identifiable {
+    case auto, de, en
+    var id: String { rawValue }
+}
+
+struct Playlist: Codable, Identifiable, Hashable {
+    var id: String
+    var name: String
+    var tracks: [Track]
+    var createdAt: Double
+    var updatedAt: Double
+}
+
+struct HistoryEntry: Codable, Hashable {
+    var track: Track
+    var at: Double
+}
+
+struct Settings: Codable, Equatable {
+    var mode: PlayMode = .normal
+    var accent: String = "auto"          // "auto" = derived from the cover, else hex "#rrggbb"
+    var theme: ThemeName = .deep
+    var autoplay: Bool = true
+    var shuffle: Bool = false
+    var repeatMode: RepeatMode = .off
+    var slowedRate: Double = 0.85
+    var speedRate: Double = 1.2
+    /** reverb amount of Slowed + Reverb (desktop: 30 %) – 0 turns the reverb off */
+    var reverb: Double = 0.3
+    var showVideo: Bool = true
+    var language: LanguageSetting = .auto
+
+    init() {}
+
+    // tolerant decoding: unknown / missing keys fall back to the defaults
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Settings()
+        mode = (try? c.decodeIfPresent(PlayMode.self, forKey: .mode)) ?? d.mode
+        accent = (try? c.decodeIfPresent(String.self, forKey: .accent)) ?? d.accent
+        theme = (try? c.decodeIfPresent(ThemeName.self, forKey: .theme)) ?? d.theme
+        autoplay = (try? c.decodeIfPresent(Bool.self, forKey: .autoplay)) ?? d.autoplay
+        shuffle = (try? c.decodeIfPresent(Bool.self, forKey: .shuffle)) ?? d.shuffle
+        repeatMode = (try? c.decodeIfPresent(RepeatMode.self, forKey: .repeatMode)) ?? d.repeatMode
+        slowedRate = (try? c.decodeIfPresent(Double.self, forKey: .slowedRate)) ?? d.slowedRate
+        speedRate = (try? c.decodeIfPresent(Double.self, forKey: .speedRate)) ?? d.speedRate
+        reverb = (try? c.decodeIfPresent(Double.self, forKey: .reverb)) ?? d.reverb
+        showVideo = (try? c.decodeIfPresent(Bool.self, forKey: .showVideo)) ?? d.showVideo
+        language = (try? c.decodeIfPresent(LanguageSetting.self, forKey: .language)) ?? d.language
+    }
+}
+
+let RATE_RANGE: [PlayMode: ClosedRange<Double>] = [.slowed: 0.75...0.9, .speed: 1.1...1.4]
+
+/** Everything that is saved between app starts. */
+struct PersistedState: Codable {
+    var v: Int = 1
+    var settings: Settings = Settings()
+    var favorites: [Track] = []
+    var playlists: [Playlist] = []
+    var history: [HistoryEntry] = []
+    var queue: [Track] = []
+    var index: Int = -1
+    var unshuffled: [Track]? = nil
+    var position: Double = 0
+    var recentSearches: [String] = []
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        settings = (try? c.decodeIfPresent(Settings.self, forKey: .settings)) ?? Settings()
+        favorites = (try? c.decodeIfPresent([Track].self, forKey: .favorites)) ?? []
+        playlists = (try? c.decodeIfPresent([Playlist].self, forKey: .playlists)) ?? []
+        history = (try? c.decodeIfPresent([HistoryEntry].self, forKey: .history)) ?? []
+        queue = (try? c.decodeIfPresent([Track].self, forKey: .queue)) ?? []
+        index = (try? c.decodeIfPresent(Int.self, forKey: .index)) ?? -1
+        unshuffled = (try? c.decodeIfPresent([Track].self, forKey: .unshuffled)) ?? nil
+        position = (try? c.decodeIfPresent(Double.self, forKey: .position)) ?? 0
+        recentSearches = (try? c.decodeIfPresent([String].self, forKey: .recentSearches)) ?? []
+    }
+}
+
+// MARK: - helpers
+
+func uid() -> String {
+    let chars = Array("abcdefghijklmnopqrstuvwxyz0123456789")
+    return String((0..<10).map { _ in chars.randomElement()! })
+}
+
+func fmtTime(_ s: Double) -> String {
+    var t = s
+    if !t.isFinite || t < 0 { t = 0 }
+    let total = Int(t)
+    let h = total / 3600
+    let m = (total % 3600) / 60
+    let sec = total % 60
+    return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%d:%02d", m, sec)
+}
+
+func coverURL(_ id: String, big: Bool = false) -> URL? {
+    // mqdefault is 16:9 without black bars; hqdefault is sharper but letterboxed (4:3)
+    URL(string: "https://i.ytimg.com/vi/\(id)/\(big ? "hqdefault" : "mqdefault").jpg")
+}
+
+func ytWatchURL(_ id: String) -> URL {
+    URL(string: "https://www.youtube.com/watch?v=\(id)")!
+}
+
+extension String {
+    /** regex replace (case-insensitive by default) */
+    func re(_ pattern: String, _ template: String, caseInsensitive: Bool = true) -> String {
+        guard let rx = try? NSRegularExpression(pattern: pattern, options: caseInsensitive ? [.caseInsensitive] : []) else { return self }
+        return rx.stringByReplacingMatches(in: self, range: NSRange(startIndex..., in: self), withTemplate: template)
+    }
+
+    func matches(_ pattern: String, caseInsensitive: Bool = true) -> Bool {
+        range(of: pattern, options: caseInsensitive ? [.regularExpression, .caseInsensitive] : [.regularExpression]) != nil
+    }
+
+    /** capture groups of the first match (index 0 = whole match) */
+    func groups(_ pattern: String) -> [String]? {
+        guard let rx = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let m = rx.firstMatch(in: self, range: NSRange(startIndex..., in: self)) else { return nil }
+        return (0..<m.numberOfRanges).map { i in
+            guard let r = Range(m.range(at: i), in: self) else { return "" }
+            return String(self[r])
+        }
+    }
+
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+/** "Artist - Song (Official Video)" → (title: "Song", artist: "Artist") – port of prettify() */
+func prettify(_ t: Track) -> (title: String, artist: String) {
+    var artist = t.artist.re("\\s*-\\s*Topic$", "").re("VEVO$", "").trimmed
+    var title = t.title
+        .re("\\s*[\\[(](?:[^\\])]*?\\b(official|video|audio|lyrics?|visuali[sz]er|mv|hd|4k|clip|remaster(ed)?)\\b[^\\])]*)[\\])]", "")
+        .re("\\s*[|｜].*$", "")
+        .re("\\s{2,}", " ")
+        .trimmed
+    if let g = title.groups("^(.+?)\\s+[-–—]\\s+(.+)$") {
+        let a = g[1].trimmed
+        let firstWord = artist.lowercased().split(separator: " ").first.map(String.init) ?? ""
+        if artist.isEmpty || a.lowercased().contains(firstWord) || artist.count < 2 || artist.matches("records|music|official") || a.count < 40 {
+            artist = a
+            title = g[2].trimmed
+        }
+    }
+    return (title.isEmpty ? t.title : title, artist.isEmpty ? L("Unbekannt") : artist)
+}
+
+/** parse a pasted YouTube link (video and / or playlist) */
+func parseYouTubeURL(_ s: String) -> (video: String?, list: String?)? {
+    guard let u = URLComponents(string: s.trimmed), let host = u.host?.lowercased(),
+          host.hasSuffix("youtube.com") || host.hasSuffix("youtu.be") else { return nil }
+    let list = u.queryItems?.first(where: { $0.name == "list" })?.value
+    var video = u.queryItems?.first(where: { $0.name == "v" })?.value
+    if host.hasSuffix("youtu.be") {
+        let p = String(u.path.dropFirst())
+        video = p.isEmpty ? nil : p
+    }
+    if let g = u.path.groups("^/(?:shorts|embed|live)/([\\w-]{11})") { video = g[1] }
+    if video == nil && list == nil { return nil }
+    return (video, list)
+}
+
+func shuffled<T>(_ a: [T]) -> [T] { a.shuffled() }
