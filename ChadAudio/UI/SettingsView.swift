@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject var store: AppStore
+    @AppStorage("haptics") private var haptics = true
 
     var body: some View {
         ScrollView {
@@ -62,6 +63,9 @@ struct SettingsView: View {
                     Toggle(L("Autoplay – ähnliche Songs weiterspielen"), isOn: $store.settings.autoplay)
                         // a white switch track would hide the white knob
                         .tint(store.settings.accent == "auto" ? store.accentInk : Color(white: 0.42))
+                    Toggle(L("Haptisches Feedback"), isOn: $haptics)
+                        .tint(store.settings.accent == "auto" ? store.accentInk : Color(white: 0.42))
+                        .onChange(of: haptics) { _, on in if on { Haptics.tap() } }
                     rateSlider(L("Tempo Slowed"), value: $store.settings.slowedRate, range: RATE_RANGE[.slowed]!)
                     rateSlider(L("Tempo Speed Up"), value: $store.settings.speedRate, range: RATE_RANGE[.speed]!)
                 }

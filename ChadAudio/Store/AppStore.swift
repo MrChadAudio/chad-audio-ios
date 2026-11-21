@@ -186,12 +186,14 @@ final class AppStore: ObservableObject {
     func playNext(_ t: Track) {
         guard index >= 0 else { playList([t]); return }
         queue.insert(t, at: index + 1)
+        Haptics.soft()
         toast(L("„{title}“ wird als Nächstes gespielt", ["title": String(t.title.prefix(40))]), .success)
     }
 
     func addToQueue(_ list: [Track]) {
         guard index >= 0 else { playList(list); return }
         queue += list
+        Haptics.soft()
         toast(list.count == 1 ? L("Zur Warteschlange hinzugefügt") : L("{n} Songs zur Warteschlange hinzugefügt", ["n": list.count]), .success)
     }
 
@@ -224,6 +226,7 @@ final class AppStore: ObservableObject {
             engine.play()
             return
         }
+        if !auto { Haptics.soft() }
         if index + 1 < queue.count { playAt(index + 1); return }
         if settings.repeatMode == .all && !queue.isEmpty { playAt(0); return }
         if settings.autoplay, current != nil, !autoplayLoading {
@@ -253,6 +256,7 @@ final class AppStore: ObservableObject {
     }
 
     func prev() {
+        Haptics.soft()
         if position > 3 || index <= 0 {
             engine.seek(0)
             position = 0
@@ -263,6 +267,7 @@ final class AppStore: ObservableObject {
 
     func toggle() {
         guard index >= 0, !queue.isEmpty else { return }
+        Haptics.tap()
         if playing { pauseIt() } else { resume() }
     }
 
@@ -280,11 +285,13 @@ final class AppStore: ObservableObject {
     }
 
     func setMode(_ m: PlayMode) {
+        if settings.mode != m { Haptics.select() }
         settings.mode = m
     }
 
     func toggleShuffle() {
         let on = !settings.shuffle
+        Haptics.select()
         settings.shuffle = on
         guard index >= 0 else { return }
         let head = Array(queue.prefix(index + 1))
@@ -302,6 +309,7 @@ final class AppStore: ObservableObject {
     }
 
     func cycleRepeat() {
+        Haptics.select()
         switch settings.repeatMode {
         case .off: settings.repeatMode = .all
         case .all: settings.repeatMode = .one
@@ -387,9 +395,11 @@ final class AppStore: ObservableObject {
     func toggleFavorite(_ t: Track) {
         if isFav(t.id) {
             favorites.removeAll { $0.id == t.id }
+            Haptics.soft()
             toast(L("Aus Favoriten entfernt"))
         } else {
             favorites.insert(t, at: 0)
+            Haptics.like()
             toast(L("Zu Favoriten hinzugefügt"), .success)
         }
     }
@@ -400,6 +410,7 @@ final class AppStore: ObservableObject {
         let now = Date().timeIntervalSince1970 * 1000
         let n = name.trimmed
         playlists.append(Playlist(id: id, name: n.isEmpty ? L("Neue Playlist") : n, tracks: tracks, createdAt: now, updatedAt: now))
+        Haptics.success()
         return id
     }
 
@@ -420,6 +431,7 @@ final class AppStore: ObservableObject {
         playlists[i].tracks += add
         playlists[i].updatedAt = Date().timeIntervalSince1970 * 1000
         let name = playlists[i].name
+        if add.isEmpty { Haptics.soft() } else { Haptics.success() }
         toast(add.isEmpty ? L("Bereits in „{name}“", ["name": name]) : L("Zu „{name}“ hinzugefügt", ["name": name]), add.isEmpty ? .info : .success)
     }
 

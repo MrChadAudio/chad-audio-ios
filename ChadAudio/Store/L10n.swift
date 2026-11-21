@@ -123,6 +123,7 @@ private let EN: [String: String] = [
     "Tempo Slowed + Reverb": "Slowed + Reverb tempo",
     "Tempo Speed Up": "Speed Up tempo",
     "Tempo Slowed": "Slowed tempo",
+    "Haptisches Feedback": "Haptic feedback",
     "Gute Nacht, Chad": "Good night, Chad",
     "Guten Morgen, Chad": "Good morning, Chad",
     "Guten Tag, Chad": "Good afternoon, Chad",
