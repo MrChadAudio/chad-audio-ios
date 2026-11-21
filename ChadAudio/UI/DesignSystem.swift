@@ -93,5 +93,16 @@ struct PressScale: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.95 : 1)
             .opacity(configuration.isPressed ? 0.85 : 1)
             .animation(DS.A.quick, value: configuration.isPressed)
+            .onChange(of: configuration.isPressed) { _, down in if down { Haptics.touch() } }
+    }
+}
+
+/// like `.plain`, plus a very light haptic tick when pressed
+struct PlainPress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .onChange(of: configuration.isPressed) { _, down in if down { Haptics.touch() } }
     }
 }

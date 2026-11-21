@@ -77,6 +77,9 @@ struct RootView: View {
             Text(store.confirm?.text ?? "")
         }
         .onChange(of: store.prompt?.id) { _, _ in promptText = store.prompt?.initial ?? "" }
+        // light tick when switching tabs and opening / closing the player
+        .onChange(of: store.tab) { _, _ in Haptics.touch() }
+        .onChange(of: store.nowPlayingOpen) { _, _ in Haptics.touch() }
     }
 
     private func tabStack<V: View>(_ t: AppTab, @ViewBuilder _ content: () -> V) -> some View {
@@ -169,7 +172,7 @@ struct ToastStack: View {
                 .padding(.horizontal, 16).padding(.vertical, 11)
                 .glass(22, strong: true)
                 .transition(.move(edge: .top).combined(with: .opacity))
-                .onTapGesture { store.toasts.removeAll { $0.id == t.id } }
+                .onTapGesture { Haptics.touch(); store.toasts.removeAll { $0.id == t.id } }
             }
             Spacer()
         }

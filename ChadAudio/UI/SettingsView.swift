@@ -66,6 +66,9 @@ struct SettingsView: View {
                     Toggle(L("Haptisches Feedback"), isOn: $haptics)
                         .tint(store.settings.accent == "auto" ? store.accentInk : Color(white: 0.42))
                         .onChange(of: haptics) { _, on in if on { Haptics.tap() } }
+                        .onChange(of: store.settings.autoplay) { _, _ in Haptics.select() }
+                        .onChange(of: store.settings.theme) { _, _ in Haptics.select() }
+                        .onChange(of: store.settings.language) { _, _ in Haptics.select() }
                     rateSlider(L("Tempo Slowed"), value: $store.settings.slowedRate, range: RATE_RANGE[.slowed]!)
                     rateSlider(L("Tempo Speed Up"), value: $store.settings.speedRate, range: RATE_RANGE[.speed]!)
                 }
@@ -145,6 +148,7 @@ struct SettingsView: View {
                 Text(String(format: "%.2f×", value.wrappedValue)).font(.subheadline.monospacedDigit()).foregroundStyle(Color.dim)
             }
             Slider(value: value, in: range, step: 0.01)
+                .onChange(of: Int((value.wrappedValue * 20).rounded())) { _, _ in Haptics.tick() } // tick every 0.05×
         }
     }
 }

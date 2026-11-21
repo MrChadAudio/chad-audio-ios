@@ -89,7 +89,7 @@ struct PlaylistsContent: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PlainPress())
             smartRow(title: L("Lieblingssongs"), icon: "heart.fill", count: store.favorites.count, cover: store.favorites) {
                 store.open(.favorites)
             }
@@ -109,7 +109,7 @@ struct PlaylistsContent: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainPress())
                 .contextMenu {
                     Button { store.playList(p.tracks) } label: { Label(L("Abspielen"), systemImage: "play.fill") }
                     Button(role: .destructive) { confirmDelete(p) } label: { Label(L("Playlist löschen"), systemImage: "trash") }
@@ -143,7 +143,7 @@ struct PlaylistsContent: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlainPress())
     }
 
     private func confirmDelete(_ p: Playlist) {

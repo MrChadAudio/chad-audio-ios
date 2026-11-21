@@ -103,7 +103,7 @@ struct HomeView: View {
                             }
                             .frame(width: 116, alignment: .leading)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PlainPress())
                     }
                     Button { store.promptNewPlaylist(openAfter: true) } label: {
                         VStack(alignment: .leading, spacing: 8) {
@@ -118,7 +118,7 @@ struct HomeView: View {
                         }
                         .frame(width: 116, alignment: .leading)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PlainPress())
                 }
 
                 BottomSpacer()
@@ -210,7 +210,7 @@ struct SongListCard: View {
                     }
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .contentShape(Rectangle())
-                    .onTapGesture {
+                    .onTapGesture { Haptics.touch();
                         if isCur { store.toggle() }
                         else if let idx = list.firstIndex(where: { $0.id == t.id }) { store.playList(list, start: idx) }
                     }
@@ -275,7 +275,7 @@ struct QuickTile: View {
         .frame(height: 52)
         .glass(12)
         .contentShape(Rectangle())
-        .onTapGesture { isCur ? store.toggle() : store.playList(list, start: index) }
+        .onTapGesture { Haptics.touch(); isCur ? store.toggle() : store.playList(list, start: index) }
         .contextMenu { TrackMenuItems(track: track) }
     }
 }

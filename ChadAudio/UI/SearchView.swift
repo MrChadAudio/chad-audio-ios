@@ -50,7 +50,7 @@ struct SearchView: View {
                                         .modifier(OptionalGlass(on: filter != f.0))
                                         .clipShape(Capsule())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PlainPress())
                             }
                         }
                     }
@@ -108,7 +108,7 @@ struct SearchView: View {
                     .padding(.vertical, 12)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainPress())
                 Divider().overlay(Color.white.opacity(0.06))
             }
         }
@@ -232,7 +232,7 @@ struct FlowChips: View {
                         .padding(.horizontal, 14).padding(.vertical, 8)
                         .glass(18)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainPress())
             }
         }
     }

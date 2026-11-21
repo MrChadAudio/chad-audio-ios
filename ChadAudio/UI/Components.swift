@@ -188,7 +188,7 @@ struct TrackRow: View {
         }
         .opacity(dead ? 0.4 : 1)
         .contentShape(Rectangle())
-        .onTapGesture {
+        .onTapGesture { Haptics.touch();
             if isCur { store.toggle() } else { store.playList(list, start: index) }
         }
         .contextMenu { TrackMenuItems(track: track, playlistId: playlistId, playlistIndex: playlistId == nil ? nil : index) }
@@ -222,7 +222,7 @@ struct TrackCard: View {
         }
         .frame(width: size)
         .contentShape(Rectangle())
-        .onTapGesture { if isCur { store.toggle() } else { store.playList(list, start: index) } }
+        .onTapGesture { Haptics.touch(); if isCur { store.toggle() } else { store.playList(list, start: index) } }
         .contextMenu { TrackMenuItems(track: track) }
     }
 }
@@ -258,7 +258,7 @@ struct PlaylistCard: View {
             }
             .frame(width: size, alignment: .leading)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlainPress())
     }
 }
 
@@ -278,7 +278,7 @@ struct ArtistCircle: View {
             }
             .frame(width: 120)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlainPress())
     }
 }
 
@@ -354,7 +354,7 @@ struct PillButton: View {
                 .modifier(OptionalGlass(on: !primary))
                 .clipShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlainPress())
     }
 }
 

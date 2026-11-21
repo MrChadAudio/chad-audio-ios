@@ -155,6 +155,7 @@ final class AppStore: ObservableObject {
 
     func playList(_ tracks: [Track], start: Int = 0) {
         guard !tracks.isEmpty else { return }
+        Haptics.soft()
         let s = max(0, min(start, tracks.count - 1))
         if settings.shuffle {
             let first = tracks[s]

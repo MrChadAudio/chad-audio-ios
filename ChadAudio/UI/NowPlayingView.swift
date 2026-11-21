@@ -73,7 +73,7 @@ struct MiniPlayer: View {
             .glass(DS.R.lg, strong: true)
             .shadow(color: DS.Glass.shadow, radius: 18, y: 8)
             .contentShape(Rectangle())
-            .onTapGesture { store.nowPlayingOpen = true }
+            .onTapGesture { Haptics.touch(); store.nowPlayingOpen = true }
             .gesture(DragGesture(minimumDistance: 20).onEnded { v in
                 if v.translation.height < -30 { store.nowPlayingOpen = true }
                 else if v.translation.width < -60 { Task { await store.next() } }
@@ -201,7 +201,7 @@ struct NowPlayingView: View {
             .animation(DS.A.spring, value: store.playing)
             .animation(DS.A.smooth, value: t.id)
             .contentShape(Rectangle())
-            .onTapGesture { store.toggle() }
+            .onTapGesture { Haptics.touch(); store.toggle() }
     }
 
     private func titleRow(_ t: Track, _ p: (title: String, artist: String)) -> some View {
@@ -214,7 +214,7 @@ struct NowPlayingView: View {
                 } label: {
                     Text(p.artist).font(.system(size: 15)).foregroundStyle(DS.C.text2).lineLimit(1)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainPress())
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button { store.toggleFavorite(t) } label: {
@@ -257,6 +257,8 @@ struct NowPlayingView: View {
                     if let s = scrubbing { store.seek(s) }
                     scrubbing = nil
                 })
+                // light ticks while scrubbing: on grab and every 5 % of the song
+                .onChange(of: scrubbing.map { Int($0 / max(dur, 1) * 20) }) { _, b in if b != nil { Haptics.tick() } }
                 .animation(DS.A.quick, value: scrubbing == nil)
             }
             .frame(height: 22)
@@ -334,7 +336,7 @@ struct NowPlayingView: View {
                             }
                         }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainPress())
             }
         }
         .padding(4)
@@ -373,7 +375,7 @@ struct ModeButtons: View {
                         }
                         .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlainPress())
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
@@ -491,7 +493,7 @@ struct QueuePanel: View {
                 ForEach(Array(upcoming.enumerated()), id: \.offset) { i, t in
                     QueueLine(track: t, current: false)
                         .contentShape(Rectangle())
-                        .onTapGesture { store.playAt(start + i) }
+                        .onTapGesture { Haptics.touch(); store.playAt(start + i) }
                 }
                 .onMove { store.moveUpcoming(from: $0, to: $1) }
                 .onDelete { store.removeUpcoming(at: $0) }
@@ -624,7 +626,7 @@ struct LyricsPanel: View {
                             .shadow(color: i == cur ? store.accentInk.opacity(0.5) : .clear, radius: 10)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .id(i)
-                            .onTapGesture { store.seek(l.t) }
+                            .onTapGesture { Haptics.touch(); store.seek(l.t) }
                             .animation(DS.A.smooth, value: cur)
                     }
                     footer
