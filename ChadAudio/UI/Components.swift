@@ -186,6 +186,16 @@ struct TrackRow: View {
                     .frame(width: 32, height: 40).contentShape(Rectangle())
             }
         }
+        .padding(.horizontal, isCur ? 8 : 0).padding(.vertical, isCur ? 5 : 0)
+        // desktop .track.is-current: soft accent wash with a fine accent edge
+        .background {
+            if isCur {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(LinearGradient(colors: [store.accentColor.opacity(0.16), store.accentColor.opacity(0.03)], startPoint: .leading, endPoint: .trailing))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(store.accentColor.opacity(0.2), lineWidth: 1))
+            }
+        }
+        .padding(.horizontal, isCur ? -8 : 0).padding(.vertical, isCur ? -5 : 0)
         .opacity(dead ? 0.4 : 1)
         .contentShape(Rectangle())
         .onTapGesture { Haptics.touch();
@@ -210,13 +220,16 @@ struct TrackCard: View {
         let small = size < 140
         VStack(alignment: .leading, spacing: small ? 6 : 8) {
             ZStack(alignment: .bottomTrailing) {
-                CoverImage(id: track.id, radius: small ? 14 : 16).frame(width: size, height: size)
-                    .saturation(mono ? 0 : 1)
-                    .shadow(color: .black.opacity(0.35), radius: 10, y: 6)
+                CardArt(radius: small ? 14 : 16, glowId: isCur ? track.id : nil) {
+                    CoverImage(id: track.id, radius: small ? 14 : 16)
+                }
+                .frame(width: size, height: size)
+                .saturation(mono && !store.colorful ? 0 : 1)
                 PlayGlyph(playing: isCur && store.playing, size: small ? 28 : 34)
                     .padding(small ? 6 : 8)
             }
-            Text(p.title).font(.system(size: small ? 13 : 14, weight: .semibold)).lineLimit(1)
+            Text(p.title).font(.system(size: small ? 13 : 14, weight: .semibold)).lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(isCur ? store.accentInk : Color.ink)
             Text(p.artist).font(.system(size: small ? 11.5 : 12.5)).foregroundStyle(Color.dim).lineLimit(1)
         }
@@ -236,8 +249,34 @@ struct PlayGlyph: View {
             .font(.system(size: size * 0.4, weight: .bold))
             .foregroundStyle(.black)
             .frame(width: size, height: size)
-            .background(Circle().fill(.white))
-            .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+            .background(Circle().fill(LinearGradient(colors: [.white, Color(white: 0.91)], startPoint: .top, endPoint: .bottom)))
+            .shadow(color: .black.opacity(0.4), radius: 6, y: 3)
+            .shadow(color: store.accentColor.opacity(store.colorful ? 0.7 : 0.3), radius: 10)
+    }
+}
+
+/** desktop .card__art: cover with a hairline edge, a diagonal sheen, a deep shadow and – for the current
+ *  song – a coloured glow of the cover underneath */
+struct CardArt<Content: View>: View {
+    @EnvironmentObject var store: AppStore
+    var radius: CGFloat = 16
+    var glowId: String? = nil
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content()
+            .overlay(shape.fill(LinearGradient(stops: [.init(color: .white.opacity(0.16), location: 0), .init(color: .clear, location: 0.42)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing)).allowsHitTesting(false))
+            .overlay(shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+            .background {
+                if let id = glowId {
+                    CoverImage(id: id, radius: radius)
+                        .blur(radius: 18).saturation(1.8).opacity(store.colorful ? 0.6 : 0.25)
+                        .padding(8).offset(y: 8)
+                }
+            }
+            .shadow(color: .black.opacity(0.45), radius: 12, y: 8)
     }
 }
 
@@ -249,9 +288,11 @@ struct PlaylistCard: View {
     var body: some View {
         Button { store.open(.collection(id: pl.id, title: pl.title)) } label: {
             VStack(alignment: .leading, spacing: 8) {
-                CoverImage(url: URL(string: pl.thumb), radius: size < 140 ? 14 : 16).frame(width: size, height: size)
-                    .saturation(mono ? 0 : 1)
-                    .shadow(color: .black.opacity(0.35), radius: 10, y: 6)
+                CardArt(radius: size < 140 ? 14 : 16) {
+                    CoverImage(url: URL(string: pl.thumb), radius: size < 140 ? 14 : 16)
+                }
+                .frame(width: size, height: size)
+                .saturation(mono && !store.colorful ? 0 : 1)
                 Text(pl.title).font(.system(size: 14, weight: .semibold)).lineLimit(1).foregroundStyle(Color.ink)
                 Text([pl.owner, pl.count ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.system(size: 12.5)).foregroundStyle(Color.dim).lineLimit(1)
@@ -315,11 +356,14 @@ struct SectionHeader: View {
         HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 3) {
                 if let e = eyebrow {
-                    Text(e.uppercased()).font(.system(size: 11, weight: .bold)).tracking(1.2).foregroundStyle(Color.faint).lineLimit(1)
+                    Text(e.uppercased()).font(DS.F.eyebrow).tracking(1.5).foregroundStyle(store.accentInk.opacity(0.9)).lineLimit(1)
                 }
                 HStack(spacing: 8) {
-                    if let i = icon { Image(systemName: i).foregroundStyle(store.accentInk) }
-                    Text(title).font(DS.F.section).lineLimit(1)
+                    if let i = icon {
+                        Image(systemName: i).foregroundStyle(store.accentInk)
+                            .shadow(color: store.accentColor.opacity(store.colorful ? 0.6 : 0), radius: 6)
+                    }
+                    Text(title).font(DS.F.section).kerning(-0.5).lineLimit(1)
                 }
             }
             Spacer()
@@ -458,15 +502,47 @@ struct PageTitle: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let e = eyebrow {
-                Text(e.uppercased()).font(.system(size: 12, weight: .bold)).tracking(1.4).foregroundStyle(Color.faint)
+                EyebrowText(text: e)
             }
             HStack(spacing: 0) {
-                Text(title).font(DS.F.display)
+                Text(title).font(DS.F.display).kerning(-1.1)
                 AccentDot().font(DS.F.display)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 18)
+    }
+}
+
+/** desktop .eyebrow: small, wide-tracked caps in the accent ink */
+struct EyebrowText: View {
+    @EnvironmentObject var store: AppStore
+    var text: String
+    var body: some View {
+        Text(text.uppercased()).font(DS.F.eyebrow).tracking(1.6).foregroundStyle(store.accentInk.opacity(0.9)).lineLimit(1)
+    }
+}
+
+/** the desktop title bar brand: the Chad face in a white-rimmed tile with an accent glow + "Chad Audio" */
+struct BrandHeader: View {
+    @EnvironmentObject var store: AppStore
+    var body: some View {
+        HStack(spacing: 10) {
+            Image("ChadFace").resizable().scaledToFill()
+                .scaleEffect(1.38, anchor: UnitPoint(x: 0.42, y: 0.56))
+                .contrast(1.12).brightness(0.08)
+                .frame(width: 30, height: 30)
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(LinearGradient(stops: [.init(color: .white.opacity(0.28), location: 0), .init(color: .clear, location: 0.45)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.white.opacity(0.85), lineWidth: 1.5))
+                .shadow(color: store.accentColor.opacity(0.8), radius: 10)
+                .shadow(color: .black.opacity(0.45), radius: 5, y: 3)
+            (Text("Chad ").fontWeight(.bold) + Text("Audio").fontWeight(.light).foregroundColor(.white.opacity(0.86)))
+                .font(.system(size: 17))
+                .kerning(-0.3)
+                .shadow(color: .white.opacity(0.35), radius: 9)
+        }
     }
 }
 

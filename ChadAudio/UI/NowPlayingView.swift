@@ -19,14 +19,18 @@ struct MiniPlayer: View {
                 GeometryReader { g in
                     Rectangle().fill(DS.C.hairline)
                         .overlay(alignment: .leading) {
-                            Rectangle().fill(store.accentInk)
+                            Rectangle().fill(LinearGradient(colors: [store.accentColor.opacity(0.75), store.accentInk], startPoint: .leading, endPoint: .trailing))
                                 .frame(width: g.size.width * CGFloat(store.duration > 0 ? min(1, store.position / store.duration) : 0))
+                                .shadow(color: store.accentColor.opacity(0.8), radius: 4)
                         }
                 }
                 .frame(height: 2)
 
                 HStack(spacing: 12) {
                     CoverImage(id: t.id, radius: 10).frame(width: 44, height: 44)
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.1)))
+                        // desktop .pb-art: the cover glows in the accent colour
+                        .shadow(color: store.accentColor.opacity(store.colorful ? 0.6 : 0.25), radius: 9, y: 4)
                         .id(t.id).transition(.opacity)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(p.title).font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
@@ -141,9 +145,11 @@ struct NowPlayingView: View {
         ZStack {
             Color.black
             CoverImage(id: t.id, radius: 0)
-                .blur(radius: 70).saturation(store.settings.accent == "auto" ? 1.1 : 0).opacity(0.38)
                 .scaleEffect(1.3)
-            LinearGradient(colors: [store.accentInk.opacity(0.10), .black.opacity(0.45), .black.opacity(0.9)], startPoint: .top, endPoint: .bottom)
+                .blur(radius: 70).saturation(store.colorful ? 1.5 : 0).opacity(store.colorful ? 0.6 : 0.38)
+            RadialGradient(colors: [store.accentColor.opacity(store.colorful ? 0.22 : 0.06), .clear], center: UnitPoint(x: 0.5, y: 0.25), startRadius: 0, endRadius: 420)
+            RadialGradient(colors: [.white.opacity(0.08), .clear], center: UnitPoint(x: 0.3, y: 0), startRadius: 0, endRadius: 480)
+            LinearGradient(colors: [.clear, .black.opacity(0.35), .black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
             PlaybackGlow(strength: 1.4)
             if store.settings.theme == .space { StarField().opacity(0.6) }
         }
@@ -158,8 +164,8 @@ struct NowPlayingView: View {
             }
             Spacer()
             VStack(spacing: 2) {
-                Text(L("Läuft gerade").uppercased()).font(DS.F.eyebrow).tracking(1.4).foregroundStyle(DS.C.text3)
-                Text(modeLabel).font(.system(size: 13, weight: .semibold)).foregroundStyle(store.accentInk)
+                EyebrowText(text: L("Läuft gerade"))
+                Text(modeLabel).font(.system(size: 13, weight: .semibold)).foregroundStyle(DS.C.text2)
                     .contentTransition(.opacity)
             }
             Spacer()
@@ -195,8 +201,13 @@ struct NowPlayingView: View {
                 .id(t.id).transition(.opacity)
             }
             .overlay(RoundedRectangle(cornerRadius: DS.R.lg, style: .continuous)
+                .fill(LinearGradient(stops: [.init(color: .white.opacity(0.16), location: 0), .init(color: .clear, location: 0.4)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .allowsHitTesting(false))
+            .overlay(RoundedRectangle(cornerRadius: DS.R.lg, style: .continuous)
                 .strokeBorder(LinearGradient(colors: [DS.Glass.rimTop, DS.Glass.rimMid], startPoint: .top, endPoint: .bottom), lineWidth: 0.9))
-            .shadow(color: .black.opacity(0.55), radius: 26, y: 14)
+            // like the desktop video frame: a deep shadow plus light in the accent colour
+            .shadow(color: store.accentColor.opacity(store.colorful ? 0.5 : 0.18), radius: 34, y: 18)
+            .shadow(color: .black.opacity(0.5), radius: 22, y: 12)
             .scaleEffect(store.playing ? 1 : 0.94)
             .animation(DS.A.spring, value: store.playing)
             .animation(DS.A.smooth, value: t.id)
@@ -208,7 +219,7 @@ struct NowPlayingView: View {
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
                 StatusPill(text: store.playing ? L("Wird abgespielt") : L("Pausiert"), live: store.playing)
-                Text(p.title).font(DS.F.title).lineLimit(1)
+                Text(p.title).font(DS.F.title).kerning(-0.6).lineLimit(1)
                 Button {
                     if let cid = t.channelId, !cid.isEmpty { store.open(.artist(id: cid, title: p.artist)) }
                 } label: {
@@ -243,11 +254,15 @@ struct NowPlayingView: View {
                 let frac = CGFloat(min(1, max(0, shown / dur)))
                 let h: CGFloat = scrubbing == nil ? 4 : 7
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.14)).frame(height: h)
-                    Capsule().fill(store.accentInk).frame(width: max(h, g.size.width * frac), height: h)
+                    Capsule().fill(Color.white.opacity(0.12)).frame(height: h)
+                    // desktop .slider__fill: accent gradient that glows
+                    Capsule().fill(LinearGradient(colors: [store.accentColor.opacity(0.75), store.accentInk], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: max(h, g.size.width * frac), height: h)
+                        .shadow(color: store.accentColor.opacity(0.8), radius: 6)
                     Circle().fill(.white).frame(width: scrubbing == nil ? 10 : 16, height: scrubbing == nil ? 10 : 16)
+                        .background(Circle().fill(store.accentColor.opacity(0.25)).padding(-4))
                         .offset(x: g.size.width * frac - (scrubbing == nil ? 5 : 8))
-                        .shadow(color: store.accentInk.opacity(0.6), radius: 6)
+                        .shadow(color: .black.opacity(0.5), radius: 4, y: 2)
                 }
                 .frame(height: 22)
                 .contentShape(Rectangle())
@@ -287,8 +302,10 @@ struct NowPlayingView: View {
             Spacer(minLength: 0)
             Button { store.toggle() } label: {
                 ZStack {
-                    Circle().fill(.white).frame(width: 68, height: 68)
-                        .shadow(color: store.accentInk.opacity(0.45), radius: 16)
+                    // desktop .play-btn--lg: white disc with a halo and light in the accent colour
+                    Circle().fill(store.accentColor.opacity(store.playing ? 0.16 : 0.08)).frame(width: 82, height: 82)
+                    Circle().fill(LinearGradient(colors: [.white, Color(white: 0.9)], startPoint: .top, endPoint: .bottom)).frame(width: 68, height: 68)
+                        .shadow(color: store.accentColor.opacity(store.colorful ? 0.8 : 0.45), radius: 18, y: 6)
                     if store.buffering && !store.playing {
                         ProgressView().tint(.black)
                     } else {
@@ -330,8 +347,10 @@ struct NowPlayingView: View {
                         .padding(.vertical, 8)
                         .background {
                             if on {
-                                Capsule().fill(Color.white.opacity(0.12))
-                                    .overlay(Capsule().strokeBorder(store.accentInk.opacity(0.45), lineWidth: 0.8))
+                                // desktop .seg__pill
+                                Capsule().fill(LinearGradient(colors: [.white.opacity(0.17), .white.opacity(0.07)], startPoint: .top, endPoint: .bottom))
+                                    .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.3), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
+                                    .shadow(color: .black.opacity(0.3), radius: 4, y: 2)
                                     .matchedGeometryEffect(id: "nptab", in: ns)
                             }
                         }
@@ -362,16 +381,11 @@ struct ModeButtons: View {
                 } label: {
                     Text(m == .normal ? "Normal" : m == .slowed ? "Slowed" : "Speed Up")
                         .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(on ? store.onAccent : DS.C.text2)
+                        .foregroundStyle(on ? (store.colorful ? .white : store.onAccent) : DS.C.text2)
                         .frame(maxWidth: .infinity)
                         .frame(height: 30)
                         .background {
-                            if on {
-                                Capsule().fill(store.accentColor)
-                                    .overlay(Capsule().strokeBorder(Color.white.opacity(store.accentIsDark ? 0.45 : 0), lineWidth: 1))
-                                    .shadow(color: store.accentInk.opacity(0.25), radius: 10)
-                                    .matchedGeometryEffect(id: "mode", in: ns)
-                            }
+                            if on { pill.matchedGeometryEffect(id: "mode", in: ns) }
                         }
                         .contentShape(Capsule())
                 }
@@ -381,6 +395,24 @@ struct ModeButtons: View {
         }
         .padding(3)
         .glass(19)
+    }
+
+    /** desktop .modes__pill: liquid accent glass with a glossy top, a fine white rim and a glow */
+    @ViewBuilder private var pill: some View {
+        if store.colorful {
+            Capsule()
+                .fill(LinearGradient(colors: [store.accentColor.opacity(0.6), store.accentColor.opacity(0.28)], startPoint: .top, endPoint: .bottom))
+                .overlay(alignment: .top) {
+                    Capsule().fill(LinearGradient(colors: [.white.opacity(0.35), .clear], startPoint: .top, endPoint: .bottom))
+                        .frame(height: 13).padding(.horizontal, 10).padding(.top, 1)
+                }
+                .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.4), .white.opacity(0.12)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
+                .shadow(color: store.accentColor.opacity(0.75), radius: 11)
+        } else {
+            Capsule().fill(store.accentColor)
+                .overlay(Capsule().strokeBorder(Color.white.opacity(store.accentIsDark ? 0.45 : 0), lineWidth: 1))
+                .shadow(color: store.accentInk.opacity(0.25), radius: 10)
+        }
     }
 }
 

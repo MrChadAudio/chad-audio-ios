@@ -127,7 +127,7 @@ struct PlaylistsContent: View {
                     if cover.isEmpty {
                         RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.08))
                     } else {
-                        PlaylistArt(tracks: Array(cover.prefix(8)), radius: 12).saturation(0).opacity(0.55)
+                        PlaylistArt(tracks: Array(cover.prefix(8)), radius: 12).saturation(store.coverSaturation).opacity(0.55)
                     }
                     Image(systemName: icon).font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.5), radius: 4)

@@ -26,14 +26,14 @@ struct SettingsView: View {
                                 Button { withAnimation(DS.A.smooth) { store.settings.accent = opt } } label: {
                                     HStack(spacing: 8) {
                                         if opt == "auto" {
-                                            Circle().fill(AngularGradient(colors: [.white, .gray, .black, .gray, .white], center: .center))
+                                            Circle().fill(AngularGradient(colors: [Color(hex: "#8a9aff"), Color(hex: "#be8cff"), Color(hex: "#ff7a9a"), Color(hex: "#ffc46b"), Color(hex: "#6bffc4"), Color(hex: "#8a9aff")], center: .center))
                                                 .frame(width: 18, height: 18)
                                                 .overlay(Image(systemName: "photo").font(.system(size: 8, weight: .bold)).foregroundStyle(.white))
                                         } else {
                                             Circle().fill(Color(hex: opt)).frame(width: 18, height: 18)
                                                 .overlay(Circle().strokeBorder(Color.white.opacity(0.5), lineWidth: 1))
                                         }
-                                        Text(opt == "auto" ? "Auto" : opt == "#ffffff" ? L("Weiß") : L("Schwarz"))
+                                        Text(opt == "auto" ? "Cover" : opt == "#ffffff" ? L("Weiß") : L("Schwarz"))
                                             .font(.system(size: 14, weight: .semibold))
                                     }
                                     .frame(maxWidth: .infinity).frame(height: 40)

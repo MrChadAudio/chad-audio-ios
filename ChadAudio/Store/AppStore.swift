@@ -89,7 +89,17 @@ final class AppStore: ObservableObject {
         return (0.2126 * accent[0] + 0.7152 * accent[1] + 0.0722 * accent[2]) / 255
     }
     /** accent for text, icons, progress and glows – never invisible on the dark UI (black → white) */
-    var accentInk: Color { accentLuma < 0.3 ? .white : accentColor }
+    /// like --accent-ink on the desktop: the colour lifted towards white so it stays readable on frosted glass
+    var accentInk: Color {
+        if accentLuma < 0.3 { return .white }
+        let c = accent.count >= 3 ? accent : [255, 255, 255]
+        return Color(rgb: c.map { $0 * 0.55 + 255 * 0.45 })
+    }
+    /** second accent (hue-shifted, like --accent-2) for gradients and the ambient nebula */
+    var accent2Color: Color { Color(rgb: accent2(accent)) }
+    /** desktop look: covers and backdrop in colour when the accent follows the cover, monochrome otherwise */
+    var colorful: Bool { settings.accent == "auto" }
+    var coverSaturation: Double { colorful ? 1 : 0 }
     /** text / icon colour on top of an accent fill */
     var onAccent: Color { accentLuma > 0.6 ? .black : .white }
     /** black accent: filled elements get a white rim so they stay visible */
@@ -519,6 +529,8 @@ final class AppStore: ObservableObject {
         settings = s.settings
         // → v3: clean black & white look; only white, black or auto remain as accent options
         if s.v < 3 && !ACCENT_OPTIONS.contains(settings.accent) { settings.accent = DS.C.defaultAccent }
+        // → v4: desktop look – the accent follows the cover by default (white / black stay selectable)
+        if s.v < 4 { settings.accent = "auto" }
         favorites = s.favorites
         playlists = s.playlists
         history = s.history

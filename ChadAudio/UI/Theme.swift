@@ -27,28 +27,45 @@ struct GlassModifier: ViewModifier {
     var strong = false
     @EnvironmentObject var store: AppStore
 
+    // Desktop .glass: frosted white body (light at the top, fading down), a faint tint in the accent colours,
+    // a specular highlight in the top-left corner and a refractive rim that is brightest top-left and bottom-right.
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let oled = store.settings.theme == .oled
         content
             .background {
                 ZStack {
-                    // real backdrop blur, darkened so text stays readable
-                    if store.settings.theme == .oled {
-                        shape.fill(Color.white.opacity(strong ? 0.072 : 0.05))
+                    if oled {
+                        shape.fill(Color.black.opacity(0.35))
+                        shape.fill(Material.ultraThinMaterial).opacity(0.55)
                     } else {
-                        // clear glass: thin blur at 90 %, only lightly tinted so the backdrop shines through
-                        shape.fill(Material.ultraThinMaterial).opacity(0.9)
+                        shape.fill(Material.ultraThinMaterial).opacity(0.92)
                         shape.fill(strong ? DS.Glass.tintStrong : DS.Glass.tint)
                     }
-                    // light reflection across the upper half
-                    shape.fill(LinearGradient(colors: [DS.Glass.sheen, .clear], startPoint: .top, endPoint: .center))
+                    // frosted white body
+                    shape.fill(LinearGradient(stops: [
+                        .init(color: .white.opacity(oled ? 0.06 : 0.13), location: 0),
+                        .init(color: .white.opacity(oled ? 0.02 : 0.06), location: 0.4),
+                        .init(color: .white.opacity(oled ? 0.012 : 0.045), location: 1),
+                    ], startPoint: .top, endPoint: .bottom))
+                    // tinted in the accent colours (only when the accent follows the cover)
+                    if store.colorful {
+                        shape.fill(LinearGradient(colors: [store.accentColor.opacity(0.10), store.accent2Color.opacity(0.05), store.accentColor.opacity(0.08)],
+                                                  startPoint: .topLeading, endPoint: .bottomTrailing))
+                    }
+                    // specular highlight, like light catching curved glass
+                    shape.fill(RadialGradient(colors: [.white.opacity(oled ? 0.06 : 0.12), .clear], center: .topLeading, startRadius: 0, endRadius: 240))
                 }
             }
-            // crisp light-catching edge: bright top, faint sides, soft bottom bounce
-            .overlay(shape.strokeBorder(LinearGradient(colors: [DS.Glass.rimTop, DS.Glass.rimMid, DS.Glass.rimBottom],
-                                                       startPoint: .top, endPoint: .bottom), lineWidth: 0.9))
+            .overlay(shape.strokeBorder(LinearGradient(stops: [
+                .init(color: .white.opacity(0.55), location: 0),
+                .init(color: .white.opacity(0.12), location: 0.28),
+                .init(color: .white.opacity(0.04), location: 0.55),
+                .init(color: .white.opacity(0.10), location: 0.8),
+                .init(color: .white.opacity(0.28), location: 1),
+            ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
             .clipShape(shape)
-            .shadow(color: Color.black.opacity(0.22), radius: 14, y: 6)
+            .shadow(color: Color.black.opacity(0.3), radius: 18, y: 10)
     }
 }
 
@@ -68,20 +85,29 @@ struct AmbientBackground: View {
         ZStack {
             base
             if let id = store.current?.id, store.settings.theme != .space {
+                // desktop .ambient__cover: the cover, heavily blurred and saturated, washing the whole screen
                 Color.clear
                     .overlay { RemoteImage(url: coverURL(id)) }
                     .clipped()
-                    .blur(radius: 80)
-                    // black & white look: the backdrop stays monochrome unless the accent follows the cover
-                    .saturation(store.settings.accent == "auto" ? 1.1 : 0)
-                    .opacity(store.settings.theme == .oled ? 0.18 : 0.26)
+                    .scaleEffect(1.2)
+                    .blur(radius: 70)
+                    // the backdrop stays monochrome unless the accent follows the cover
+                    .saturation(store.colorful ? 1.5 : 0)
+                    .brightness(-0.05)
+                    .opacity(store.settings.theme == .oled ? 0.25 : (store.colorful ? 0.55 : 0.3))
                     .id(id)
                     .transition(.opacity)
             }
-            RadialGradient(colors: [store.accentInk.opacity(0.07), .clear], center: .topLeading, startRadius: 0, endRadius: 460)
+            // nebula haze in the accent colours for depth
+            RadialGradient(colors: [store.accentColor.opacity(store.colorful ? 0.16 : 0.05), .clear], center: UnitPoint(x: 0.85, y: 0.12), startRadius: 0, endRadius: 380)
+            RadialGradient(colors: [store.accent2Color.opacity(store.colorful ? 0.12 : 0), .clear], center: UnitPoint(x: 0.1, y: 0.85), startRadius: 0, endRadius: 360)
             PlaybackGlow()
             if store.settings.theme == .space { StarField() }
-            LinearGradient(colors: [.clear, Color.black.opacity(0.5)], startPoint: .center, endPoint: .bottom)
+            // frosted white haze at the top (desktop .ambient__vignette), fading into a darker bottom
+            if store.settings.theme == .deep {
+                RadialGradient(colors: [.white.opacity(0.10), .clear], center: UnitPoint(x: 0.3, y: 0), startRadius: 0, endRadius: 520)
+            }
+            LinearGradient(colors: [.clear, Color.black.opacity(0.45)], startPoint: .center, endPoint: .bottom)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
@@ -130,5 +156,5 @@ struct AccentDot: View {
     }
 }
 
-/** the only accent options: white, black, or derived from the cover */
-let ACCENT_OPTIONS = ["#ffffff", "#000000", "auto"]
+/** the only accent options: derived from the cover (default, like the desktop), white or black */
+let ACCENT_OPTIONS = ["auto", "#ffffff", "#000000"]

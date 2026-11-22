@@ -26,16 +26,19 @@ struct HomeView: View {
         let featured = store.current ?? seed
         ScrollView {
             VStack(alignment: .leading, spacing: DS.S.section) {
+                BrandHeader()
+                    .padding(.horizontal, DS.S.page)
+                    .padding(.top, 8)
+                    .padding(.bottom, -10)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(todayString().uppercased()).font(DS.F.eyebrow).tracking(1.4).foregroundStyle(DS.C.text3)
+                    EyebrowText(text: todayString())
                     HStack(spacing: 0) {
-                        Text(greeting()).font(DS.F.display)
+                        Text(greeting()).font(DS.F.display).kerning(-1.1)
                         AccentDot().font(DS.F.display)
                     }
                     .lineLimit(1).minimumScaleFactor(0.6)
                 }
                 .padding(.horizontal, DS.S.page)
-                .padding(.top, 12)
 
                 if let s = featured { HeroCard(track: s) } else { WelcomeCard() }
 
@@ -97,7 +100,8 @@ struct HomeView: View {
                     ForEach(store.playlists) { p in
                         Button { store.open(.playlist(id: p.id)) } label: {
                             VStack(alignment: .leading, spacing: 8) {
-                                PlaylistArt(tracks: p.tracks, radius: 14).frame(width: 116, height: 116).saturation(0)
+                                CardArt(radius: 14) { PlaylistArt(tracks: p.tracks, radius: 14) }
+                                    .frame(width: 116, height: 116).saturation(store.coverSaturation)
                                 Text(p.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).foregroundStyle(Color.ink)
                                 Text("\(p.tracks.count) Songs").font(.system(size: 12.5)).foregroundStyle(Color.dim)
                             }
@@ -137,13 +141,15 @@ struct HeroCard: View {
         let isCur = store.current?.id == track.id
         let p = prettify(track)
         HStack(alignment: .center, spacing: 16) {
-            CoverImage(id: track.id, radius: DS.R.md).frame(width: 128, height: 128).saturation(0)
-                .shadow(color: .black.opacity(0.45), radius: 14, y: 8)
+            CardArt(radius: DS.R.md) { CoverImage(id: track.id, radius: DS.R.md) }
+                .frame(width: 128, height: 128).saturation(store.coverSaturation)
+                // desktop .hero__art: the cover throws light in the accent colour
+                .shadow(color: store.accentColor.opacity(store.colorful ? 0.55 : 0.2), radius: 22, y: 12)
                 .id(track.id).transition(.opacity)
             VStack(alignment: .leading, spacing: 6) {
                 StatusPill(text: isCur ? (store.playing ? L("Wird abgespielt") : L("Pausiert")) : L("Weiterhören"),
                            live: isCur && store.playing)
-                Text(p.title).font(.system(size: 19, weight: .bold)).lineLimit(2)
+                Text(p.title).font(.system(size: 20, weight: .heavy)).kerning(-0.5).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(p.artist).font(.system(size: 14)).foregroundStyle(DS.C.text2).lineLimit(1)
                 HStack(spacing: 8) {
@@ -152,8 +158,8 @@ struct HeroCard: View {
                             .font(.system(size: 15, weight: .bold)).foregroundStyle(.black)
                             .contentTransition(.symbolEffect(.replace))
                             .frame(width: 40, height: 40)
-                            .background(Circle().fill(.white))
-                            .shadow(color: store.accentInk.opacity(0.45), radius: 10)
+                            .background(Circle().fill(LinearGradient(colors: [.white, Color(white: 0.91)], startPoint: .top, endPoint: .bottom)))
+                            .shadow(color: store.accentColor.opacity(store.colorful ? 0.75 : 0.45), radius: 12, y: 4)
                     }
                     .accessibilityLabel(isCur && store.playing ? L("Pause") : L("Abspielen"))
                     Button { Task { await store.songRadio(track) } } label: {
@@ -171,7 +177,8 @@ struct HeroCard: View {
         }
         .padding(14)
         .background {
-            CoverImage(id: track.id, radius: 0).blur(radius: 50).opacity(0.30).saturation(0)
+            CoverImage(id: track.id, radius: 0).scaleEffect(1.3).blur(radius: 50)
+                .saturation(store.colorful ? 1.6 : 0).opacity(0.35)
         }
         .glass(DS.R.xl)
         .shadow(color: DS.Glass.shadow, radius: 20, y: 10)
@@ -195,7 +202,8 @@ struct SongListCard: View {
                     let p = prettify(t)
                     let isCur = store.current?.id == t.id
                     HStack(spacing: 12) {
-                        CoverImage(id: t.id, radius: DS.R.xs).frame(width: 46, height: 46).saturation(0)
+                        CoverImage(id: t.id, radius: DS.R.xs).frame(width: 46, height: 46).saturation(store.coverSaturation)
+                            .overlay(RoundedRectangle(cornerRadius: DS.R.xs, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.title).font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
                                 .foregroundStyle(isCur ? store.accentInk : DS.C.text)
