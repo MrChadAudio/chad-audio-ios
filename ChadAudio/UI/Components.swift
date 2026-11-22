@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import CoreImage
 
 // Shared building blocks (desktop: Cover, Cards, TrackList, Shelf …)
 
@@ -54,18 +56,110 @@ struct RemoteImage: View {
         if let hit = ImageMemoryCache.shared.object(forKey: url as NSURL) { image = hit; failed = false; return }
         image = nil
         failed = false
+        if let img = await ImageLoader.load(url) {
+            if !Task.isCancelled { image = img }
+        } else if !Task.isCancelled {
+            failed = true
+        }
+    }
+}
+
+/** downloads + decodes covers off the main thread (a plain UIImage(data:) decodes lazily on the
+ *  main thread during the first draw, which made scrolling stutter) */
+enum ImageLoader {
+    static func load(_ url: URL) async -> UIImage? {
+        if let hit = ImageMemoryCache.shared.object(forKey: url as NSURL) { return hit }
         for attempt in 0..<3 {
-            if Task.isCancelled { return }
+            if Task.isCancelled { return nil }
             if let (data, resp) = try? await URLSession.shared.data(from: url),
                (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
-               let img = UIImage(data: data) {
+               let raw = UIImage(data: data) {
+                let img = await raw.byPreparingForDisplay() ?? raw
                 ImageMemoryCache.shared.setObject(img, forKey: url as NSURL)
-                if !Task.isCancelled { image = img }
-                return
+                return img
             }
             try? await Task.sleep(nanoseconds: UInt64(400_000_000 * (attempt + 1)))
         }
-        if !Task.isCancelled { failed = true }
+        return nil
+    }
+}
+
+/** A heavily blurred, colour-boosted cover rendered ONCE into a tiny bitmap and cached.
+ *  Replaces live `.blur(radius: 50…70)` backgrounds, which the GPU had to recompute on every frame
+ *  (every scroll step, every animation tick) and were the main reason the app felt laggy. */
+struct BlurredCover: View {
+    var id: String
+    /** blur strength relative to the image width (0.18 ≈ the old blur 70 on a full-screen cover) */
+    var amount: CGFloat = 0.18
+    var saturation: Double = 1.5
+    var brightness: Double = 0
+    /** soft = the blur fades out to transparent at the edges (glows behind cards); otherwise it fills edge to edge */
+    var soft = false
+    @State private var image: UIImage?
+
+    var body: some View {
+        Color.clear
+            .overlay {
+                if let image {
+                    Image(uiImage: image).resizable().interpolation(.medium).scaledToFill()
+                        .transition(.opacity)
+                }
+            }
+            .clipped()
+            .task(id: "\(id)|\(amount)|\(saturation)|\(brightness)|\(soft)") {
+                let img = await BlurRenderer.make(id: id, amount: amount, saturation: saturation, brightness: brightness, soft: soft)
+                if !Task.isCancelled { withAnimation(.easeOut(duration: 0.35)) { image = img } }
+            }
+    }
+}
+
+/** renders the BlurredCover bitmaps (kept outside the View so it isn't main-actor bound) */
+enum BlurRenderer {
+    private static let cache: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.countLimit = 60; return c }()
+    private static let context = CIContext(options: [.cacheIntermediates: false])
+
+    static func make(id: String, amount: CGFloat, saturation: Double, brightness: Double, soft: Bool = false) async -> UIImage? {
+        let key = "\(id)|\(amount)|\(saturation)|\(brightness)|\(soft)" as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        guard let url = coverURL(id), let src = await ImageLoader.load(url) else { return nil }
+        let out = await Task.detached(priority: .userInitiated) {
+            render(src, amount: amount, saturation: saturation, brightness: brightness, soft: soft)
+        }.value
+        if let out { cache.setObject(out, forKey: key) }
+        return out
+    }
+
+    private static func render(_ src: UIImage, amount: CGFloat, saturation: Double, brightness: Double, soft: Bool) -> UIImage? {
+        let w: CGFloat = 72
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1
+        let small: UIImage
+        if soft {
+            // square cover, centred in a transparent margin so the blur can fade out on every side
+            let pad = (w * 0.3).rounded()
+            fmt.opaque = false
+            let side = w + pad * 2
+            small = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: fmt).image { _ in
+                let scale = max(w / max(1, src.size.width), w / max(1, src.size.height))
+                let dw = src.size.width * scale, dh = src.size.height * scale
+                UIBezierPath(rect: CGRect(x: pad, y: pad, width: w, height: w)).addClip()
+                src.draw(in: CGRect(x: pad + (w - dw) / 2, y: pad + (w - dh) / 2, width: dw, height: dh))
+            }
+        } else {
+            let h = max(1, (w * src.size.height / max(1, src.size.width)).rounded())
+            fmt.opaque = true
+            small = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: fmt).image { _ in
+                src.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
+            }
+        }
+        guard let ci = CIImage(image: small) else { return nil }
+        let base = soft ? ci : ci.clampedToExtent()
+        let out = base
+            .applyingGaussianBlur(sigma: Double(w * amount) * 0.6)
+            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: saturation, kCIInputBrightnessKey: brightness])
+            .cropped(to: ci.extent)
+        guard let cg = context.createCGImage(out, from: ci.extent) else { return nil }
+        return UIImage(cgImage: cg)
     }
 }
 
@@ -270,13 +364,17 @@ struct CardArt<Content: View>: View {
                                                startPoint: .topLeading, endPoint: .bottomTrailing)).allowsHitTesting(false))
             .overlay(shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
             .background {
-                if let id = glowId {
-                    CoverImage(id: id, radius: radius)
-                        .blur(radius: 18).saturation(1.8).opacity(store.colorful ? 0.6 : 0.25)
-                        .padding(8).offset(y: 8)
+                ZStack {
+                    if let id = glowId {
+                        // pre-blurred bitmap instead of a live blur
+                        BlurredCover(id: id, amount: 0.14, saturation: 1.8, soft: true)
+                            .opacity(store.colorful ? 0.8 : 0.3)
+                            .padding(-24).offset(y: 10)
+                    }
+                    // shadow cast by a plain shape (cheap) instead of by the whole image content
+                    shape.fill(Color.black).shadow(color: .black.opacity(0.45), radius: 12, y: 8)
                 }
             }
-            .shadow(color: .black.opacity(0.45), radius: 12, y: 8)
     }
 }
 

@@ -40,6 +40,12 @@ enum Route: Hashable {
 }
 
 @MainActor
+final class PlaybackClock: ObservableObject {
+    @Published var position: Double = 0
+    @Published var duration: Double = 0
+}
+
+@MainActor
 final class AppStore: ObservableObject {
     // persisted
     @Published var settings = Settings() { didSet { if settings != oldValue { settingsChanged(oldValue) } } }
@@ -54,8 +60,11 @@ final class AppStore: ObservableObject {
     // playback
     @Published var playing = false
     @Published var buffering = false
-    @Published var position: Double = 0
-    @Published var duration: Double = 0
+    /// position/duration tick every 0.5 s – they live in their own object so only the progress bars
+    /// and lyrics re-render, not every view that observes the store
+    let clock = PlaybackClock()
+    var position: Double { get { clock.position } set { if clock.position != newValue { clock.position = newValue } } }
+    var duration: Double { get { clock.duration } set { if clock.duration != newValue { clock.duration = newValue } } }
     @Published var autoplayLoading = false
 
     // ui

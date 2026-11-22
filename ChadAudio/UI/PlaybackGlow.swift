@@ -1,40 +1,45 @@
 import SwiftUI
 
 /** Clean light glow in the background that pulses while music plays and fades out on pause.
- *  Note: it follows the play state, not the actual audio – iOS gives the app no access to the
- *  YouTube player's sound (WebKit bug 180696), so a real audio-reactive equalizer isn't possible. */
+ *  Note: it follows the play state, not the actual audio. iOS gives the app no access to the
+ *  YouTube player's sound (WebKit bug 180696), so a real audio-reactive equalizer isn't possible.
+ *  Drawn in one Canvas at 24 fps and paused while off screen (it used to be three full-screen
+ *  blended views redrawn at 30 fps on every page at once). */
 struct PlaybackGlow: View {
     @EnvironmentObject var store: AppStore
     var strength: Double = 1
+    @State private var visible = false
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !store.playing)) { tl in
+        let ink = store.accentInk
+        let k = strength
+        TimelineView(.animation(minimumInterval: 1 / 24, paused: !store.playing || !visible)) { tl in
             let t = tl.date.timeIntervalSinceReferenceDate
-            // soft "beat": a quick swell every ~0.95 s on top of a slow breath
-            let beat = pow(max(0, sin(t * .pi * 2 / 0.95)), 6)
-            let breath = 0.5 + 0.5 * sin(t * 0.7)
-            let level = (0.55 * breath + 0.45 * beat) * strength
-            GeometryReader { g in
-                let w = g.size.width, h = g.size.height
-                ZStack {
-                    glow(size: w * (1.05 + 0.10 * level), opacity: 0.05 + 0.07 * level)
-                        .position(x: w * (0.5 + 0.08 * sin(t * 0.23)), y: h * 0.18)
-                    glow(size: w * (0.85 + 0.12 * beat * strength), opacity: 0.03 + 0.06 * beat * strength)
-                        .position(x: w * (0.25 + 0.06 * cos(t * 0.31)), y: h * 0.62)
-                    glow(size: w * (0.75 + 0.08 * breath), opacity: 0.025 + 0.05 * breath * strength)
-                        .position(x: w * (0.82 + 0.05 * sin(t * 0.41)), y: h * 0.82)
+            Canvas { ctx, size in
+                let w = Double(size.width), h = Double(size.height)
+                // soft "beat": a quick swell every ~0.95 s on top of a slow breath
+                let beat = pow(max(0, sin(t * .pi * 2 / 0.95)), 6)
+                let breath = 0.5 + 0.5 * sin(t * 0.7)
+                let level = (0.55 * breath + 0.45 * beat) * k
+                let glows: [(d: Double, op: Double, x: Double, y: Double)] = [
+                    (w * (1.05 + 0.10 * level), 0.05 + 0.07 * level, w * (0.5 + 0.08 * sin(t * 0.23)), h * 0.18),
+                    (w * (0.85 + 0.12 * beat * k), 0.03 + 0.06 * beat * k, w * (0.25 + 0.06 * cos(t * 0.31)), h * 0.62),
+                    (w * (0.75 + 0.08 * breath), 0.025 + 0.05 * breath * k, w * (0.82 + 0.05 * sin(t * 0.41)), h * 0.82),
+                ]
+                ctx.blendMode = .plusLighter
+                for g in glows {
+                    let rect = CGRect(x: g.x - g.d / 2, y: g.y - g.d / 2, width: g.d, height: g.d)
+                    ctx.fill(Path(ellipseIn: rect),
+                             with: .radialGradient(Gradient(colors: [ink.opacity(g.op), ink.opacity(0)]),
+                                                   center: CGPoint(x: g.x, y: g.y), startRadius: 0, endRadius: CGFloat(g.d / 2)))
                 }
             }
         }
+        .blendMode(.plusLighter)
         .opacity(store.playing ? 1 : 0)
         .animation(.easeInOut(duration: 1.2), value: store.playing)
         .allowsHitTesting(false)
-    }
-
-    private func glow(size: CGFloat, opacity: Double) -> some View {
-        Circle()
-            .fill(RadialGradient(colors: [store.accentInk.opacity(opacity), .clear], center: .center, startRadius: 0, endRadius: size / 2))
-            .frame(width: size, height: size)
-            .blendMode(.plusLighter)
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
     }
 }

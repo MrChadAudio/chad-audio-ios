@@ -6,6 +6,71 @@ import MediaPlayer
 // Desktop mapping: bottom player bar → MiniPlayer above the tab bar; right "Now playing" panel with
 // tabs (Now playing / Queue / Lyrics), mode cards and up-next → NowPlayingView.
 
+// MARK: - progress (observes only the playback clock, so the 0.5 s ticks don't re-render whole screens)
+
+struct MiniProgressLine: View {
+    @EnvironmentObject var store: AppStore
+    @EnvironmentObject var clock: PlaybackClock
+    var body: some View {
+        GeometryReader { g in
+            Rectangle().fill(DS.C.hairline)
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(LinearGradient(colors: [store.accentColor.opacity(0.75), store.accentInk], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: g.size.width * CGFloat(clock.duration > 0 ? min(1, clock.position / clock.duration) : 0))
+                        .shadow(color: store.accentColor.opacity(0.8), radius: 4)
+                }
+        }
+    }
+}
+
+struct PlayerProgress: View {
+    @EnvironmentObject var store: AppStore
+    @EnvironmentObject var clock: PlaybackClock
+    @State private var scrubbing: Double? = nil
+
+    var body: some View {
+        let dur = max(clock.duration, 1)
+        let shown = scrubbing ?? clock.position
+        return VStack(spacing: 4) {
+            GeometryReader { g in
+                let frac = CGFloat(min(1, max(0, shown / dur)))
+                let h: CGFloat = scrubbing == nil ? 4 : 7
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.12)).frame(height: h)
+                    // desktop .slider__fill: accent gradient that glows
+                    Capsule().fill(LinearGradient(colors: [store.accentColor.opacity(0.75), store.accentInk], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: max(h, g.size.width * frac), height: h)
+                        .shadow(color: store.accentColor.opacity(0.8), radius: 6)
+                    Circle().fill(.white).frame(width: scrubbing == nil ? 10 : 16, height: scrubbing == nil ? 10 : 16)
+                        .background(Circle().fill(store.accentColor.opacity(0.25)).padding(-4))
+                        .offset(x: g.size.width * frac - (scrubbing == nil ? 5 : 8))
+                        .shadow(color: .black.opacity(0.5), radius: 4, y: 2)
+                }
+                .frame(height: 22)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { v in
+                    scrubbing = Double(min(1, max(0, v.location.x / g.size.width))) * dur
+                }.onEnded { _ in
+                    if let s = scrubbing { store.seek(s) }
+                    scrubbing = nil
+                })
+                // light ticks while scrubbing: on grab and every 5 % of the song
+                .onChange(of: scrubbing.map { Int($0 / max(dur, 1) * 20) }) { _, b in if b != nil { Haptics.tick() } }
+                .animation(DS.A.quick, value: scrubbing == nil)
+            }
+            .frame(height: 22)
+            HStack {
+                Text(fmtTime(shown))
+                Spacer()
+                Text(clock.duration > 0 ? fmtTime(clock.duration) : "--:--")
+            }
+            .font(DS.F.caption.monospacedDigit())
+            .foregroundStyle(DS.C.text3)
+        }
+    }
+
+}
+
 // MARK: - bottom player
 
 struct MiniPlayer: View {
@@ -16,15 +81,7 @@ struct MiniPlayer: View {
             let p = prettify(t)
             VStack(spacing: 0) {
                 // progress hairline along the top edge
-                GeometryReader { g in
-                    Rectangle().fill(DS.C.hairline)
-                        .overlay(alignment: .leading) {
-                            Rectangle().fill(LinearGradient(colors: [store.accentColor.opacity(0.75), store.accentInk], startPoint: .leading, endPoint: .trailing))
-                                .frame(width: g.size.width * CGFloat(store.duration > 0 ? min(1, store.position / store.duration) : 0))
-                                .shadow(color: store.accentColor.opacity(0.8), radius: 4)
-                        }
-                }
-                .frame(height: 2)
+                MiniProgressLine().frame(height: 2)
 
                 HStack(spacing: 12) {
                     CoverImage(id: t.id, radius: 10).frame(width: 44, height: 44)
@@ -74,8 +131,7 @@ struct MiniPlayer: View {
                 .foregroundStyle(DS.C.text)
                 .padding(.leading, 8).padding(.trailing, 6).padding(.vertical, 7)
             }
-            .glass(DS.R.lg, strong: true)
-            .shadow(color: DS.Glass.shadow, radius: 18, y: 8)
+            .glass(DS.R.lg, strong: true, lifted: true)
             .contentShape(Rectangle())
             .onTapGesture { Haptics.touch(); store.nowPlayingOpen = true }
             .gesture(DragGesture(minimumDistance: 20).onEnded { v in
@@ -95,7 +151,6 @@ enum NPTab: CaseIterable { case queue, lyrics }
 struct NowPlayingView: View {
     @EnvironmentObject var store: AppStore
     @State private var drag: CGFloat = 0
-    @State private var scrubbing: Double? = nil
     @State private var tab: NPTab = .queue
     @Namespace private var ns
 
@@ -144,9 +199,9 @@ struct NowPlayingView: View {
     private func backdrop(_ t: Track) -> some View {
         ZStack {
             Color.black
-            CoverImage(id: t.id, radius: 0)
+            BlurredCover(id: t.id, amount: 0.2, saturation: store.colorful ? 1.5 : 0)
                 .scaleEffect(1.3)
-                .blur(radius: 70).saturation(store.colorful ? 1.5 : 0).opacity(store.colorful ? 0.6 : 0.38)
+                .opacity(store.colorful ? 0.6 : 0.38)
             RadialGradient(colors: [store.accentColor.opacity(store.colorful ? 0.22 : 0.06), .clear], center: UnitPoint(x: 0.5, y: 0.25), startRadius: 0, endRadius: 420)
             RadialGradient(colors: [.white.opacity(0.08), .clear], center: UnitPoint(x: 0.3, y: 0), startRadius: 0, endRadius: 480)
             LinearGradient(colors: [.clear, .black.opacity(0.35), .black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
@@ -246,46 +301,7 @@ struct NowPlayingView: View {
         }
     }
 
-    private var progress: some View {
-        let dur = max(store.duration, 1)
-        let shown = scrubbing ?? store.position
-        return VStack(spacing: 4) {
-            GeometryReader { g in
-                let frac = CGFloat(min(1, max(0, shown / dur)))
-                let h: CGFloat = scrubbing == nil ? 4 : 7
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.12)).frame(height: h)
-                    // desktop .slider__fill: accent gradient that glows
-                    Capsule().fill(LinearGradient(colors: [store.accentColor.opacity(0.75), store.accentInk], startPoint: .leading, endPoint: .trailing))
-                        .frame(width: max(h, g.size.width * frac), height: h)
-                        .shadow(color: store.accentColor.opacity(0.8), radius: 6)
-                    Circle().fill(.white).frame(width: scrubbing == nil ? 10 : 16, height: scrubbing == nil ? 10 : 16)
-                        .background(Circle().fill(store.accentColor.opacity(0.25)).padding(-4))
-                        .offset(x: g.size.width * frac - (scrubbing == nil ? 5 : 8))
-                        .shadow(color: .black.opacity(0.5), radius: 4, y: 2)
-                }
-                .frame(height: 22)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-                    scrubbing = Double(min(1, max(0, v.location.x / g.size.width))) * dur
-                }.onEnded { _ in
-                    if let s = scrubbing { store.seek(s) }
-                    scrubbing = nil
-                })
-                // light ticks while scrubbing: on grab and every 5 % of the song
-                .onChange(of: scrubbing.map { Int($0 / max(dur, 1) * 20) }) { _, b in if b != nil { Haptics.tick() } }
-                .animation(DS.A.quick, value: scrubbing == nil)
-            }
-            .frame(height: 22)
-            HStack {
-                Text(fmtTime(shown))
-                Spacer()
-                Text(store.duration > 0 ? fmtTime(store.duration) : "--:--")
-            }
-            .font(DS.F.caption.monospacedDigit())
-            .foregroundStyle(DS.C.text3)
-        }
-    }
+    private var progress: some View { PlayerProgress() }
 
     private var transport: some View {
         HStack(spacing: 0) {
@@ -603,6 +619,7 @@ struct LyricsPanel: View {
     @State private var state = 0 // 0 loading, 1 done, 2 none, 3 error
     @State private var error = ""
     @State private var userScrolled = Date.distantPast
+    @EnvironmentObject var clock: PlaybackClock
 
     var body: some View {
         Group {
@@ -645,7 +662,7 @@ struct LyricsPanel: View {
     }
 
     private var synced: some View {
-        let pos = store.position + 0.25
+        let pos = clock.position + 0.25
         let cur = lines.lastIndex { $0.t <= pos } ?? -1
         return ScrollViewReader { proxy in
             ScrollView {

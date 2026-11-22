@@ -177,11 +177,10 @@ struct HeroCard: View {
         }
         .padding(14)
         .background {
-            CoverImage(id: track.id, radius: 0).scaleEffect(1.3).blur(radius: 50)
-                .saturation(store.colorful ? 1.6 : 0).opacity(0.35)
+            BlurredCover(id: track.id, amount: 0.16, saturation: store.colorful ? 1.6 : 0)
+                .scaleEffect(1.3).opacity(0.35)
         }
-        .glass(DS.R.xl)
-        .shadow(color: DS.Glass.shadow, radius: 20, y: 10)
+        .glass(DS.R.xl, lifted: true)
         .padding(.horizontal, DS.S.page)
         .animation(DS.A.smooth, value: track.id)
     }

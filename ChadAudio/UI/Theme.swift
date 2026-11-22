@@ -25,6 +25,8 @@ func accent2(_ c: [Double]) -> [Double] {
 struct GlassModifier: ViewModifier {
     var radius: CGFloat = 20
     var strong = false
+    /** floating panels (mini player, hero) cast a deeper shadow */
+    var lifted = false
     @EnvironmentObject var store: AppStore
 
     // Desktop .glass: frosted white body (light at the top, fading down), a faint tint in the accent colours,
@@ -65,13 +67,18 @@ struct GlassModifier: ViewModifier {
                 .init(color: .white.opacity(0.28), location: 1),
             ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
             .clipShape(shape)
-            .shadow(color: Color.black.opacity(0.3), radius: 18, y: 10)
+            // the shadow is cast by a plain shape behind the panel: a .shadow on the panel itself made
+            // SwiftUI re-render the whole content (lists, text, covers) offscreen on every change
+            .background {
+                shape.fill(Color.black.opacity(lifted ? 0.24 : 0.16))
+                    .shadow(color: .black, radius: lifted ? 18 : 12, y: lifted ? 10 : 7)
+            }
     }
 }
 
 extension View {
-    func glass(_ radius: CGFloat = 20, strong: Bool = false) -> some View {
-        modifier(GlassModifier(radius: radius, strong: strong))
+    func glass(_ radius: CGFloat = 20, strong: Bool = false, lifted: Bool = false) -> some View {
+        modifier(GlassModifier(radius: radius, strong: strong, lifted: lifted))
     }
 }
 
@@ -80,20 +87,17 @@ extension View {
  *  flexible frame – an unconstrained scaledToFill image here once stretched the whole UI to ~4× screen width. */
 struct AmbientBackground: View {
     @EnvironmentObject var store: AppStore
+    @State private var visible = false
 
     var body: some View {
         ZStack {
             base
             if let id = store.current?.id, store.settings.theme != .space {
                 // desktop .ambient__cover: the cover, heavily blurred and saturated, washing the whole screen
-                Color.clear
-                    .overlay { RemoteImage(url: coverURL(id)) }
-                    .clipped()
+                // pre-blurred cached bitmap (a live blur 70 here was the biggest GPU cost of the app);
+                // the backdrop stays monochrome unless the accent follows the cover
+                BlurredCover(id: id, amount: 0.2, saturation: store.colorful ? 1.5 : 0, brightness: -0.05)
                     .scaleEffect(1.2)
-                    .blur(radius: 70)
-                    // the backdrop stays monochrome unless the accent follows the cover
-                    .saturation(store.colorful ? 1.5 : 0)
-                    .brightness(-0.05)
                     .opacity(store.settings.theme == .oled ? 0.25 : (store.colorful ? 0.55 : 0.3))
                     .id(id)
                     .transition(.opacity)
@@ -101,8 +105,11 @@ struct AmbientBackground: View {
             // nebula haze in the accent colours for depth
             RadialGradient(colors: [store.accentColor.opacity(store.colorful ? 0.16 : 0.05), .clear], center: UnitPoint(x: 0.85, y: 0.12), startRadius: 0, endRadius: 380)
             RadialGradient(colors: [store.accent2Color.opacity(store.colorful ? 0.12 : 0), .clear], center: UnitPoint(x: 0.1, y: 0.85), startRadius: 0, endRadius: 360)
-            PlaybackGlow()
-            if store.settings.theme == .space { StarField() }
+            if visible {
+                // animated layers only run while this page is on screen (every tab / pushed page has its own background)
+                PlaybackGlow()
+                if store.settings.theme == .space { StarField() }
+            }
             // frosted white haze at the top (desktop .ambient__vignette), fading into a darker bottom
             if store.settings.theme == .deep {
                 RadialGradient(colors: [.white.opacity(0.10), .clear], center: UnitPoint(x: 0.3, y: 0), startRadius: 0, endRadius: 520)
@@ -114,6 +121,8 @@ struct AmbientBackground: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .animation(.easeInOut(duration: 0.8), value: store.current?.id)
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
     }
 
     @ViewBuilder fileprivate var base: some View {
@@ -128,12 +137,13 @@ struct AmbientBackground: View {
 
 struct StarField: View {
     private struct Star { var x, y, r, a, speed: Double }
+    @State private var visible = false
     private static let stars: [Star] = (0..<160).map { _ in
         Star(x: .random(in: 0...1), y: .random(in: 0...1), r: .random(in: 0.4...1.6), a: .random(in: 0.25...0.9), speed: .random(in: 0.002...0.012))
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { tl in
+        TimelineView(.animation(minimumInterval: 1 / 24, paused: !visible)) { tl in
             Canvas { ctx, size in
                 let t = tl.date.timeIntervalSinceReferenceDate
                 for s in StarField.stars {
@@ -145,6 +155,8 @@ struct StarField: View {
             }
         }
         .allowsHitTesting(false)
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
     }
 }
 

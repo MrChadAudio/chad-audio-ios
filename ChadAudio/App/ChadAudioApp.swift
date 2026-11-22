@@ -26,6 +26,7 @@ struct ChadAudioApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(store)
+                .environmentObject(store.clock)
                 .preferredColorScheme(.dark)
                 .tint(store.accentInk)
         }

@@ -42,7 +42,7 @@ struct RootView: View {
             try? await Task.sleep(nanoseconds: 2_100_000_000)
             withAnimation(.easeOut(duration: 0.45)) { showSplash = false }
         }
-        .background { AmbientBackground() }
+        .background { Color.black.ignoresSafeArea() }
         .animation(.spring(response: 0.45, dampingFraction: 0.86), value: store.nowPlayingOpen)
         .animation(.easeInOut(duration: 0.25), value: store.current?.id)
         .sheet(item: $store.sheet) { kind in
@@ -53,6 +53,7 @@ struct RootView: View {
                 }
             }
             .environmentObject(store)
+            .environmentObject(store.clock)
             .presentationDetents([.medium, .large])
             .presentationBackground(.ultraThinMaterial)
             .presentationCornerRadius(28)
