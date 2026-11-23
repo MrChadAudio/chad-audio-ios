@@ -12,7 +12,7 @@ struct PlaybackGlow: View {
 
     var body: some View {
         let ink = store.accentInk
-        let k = strength
+        let k = strength * max(0, min(100, store.settings.bgReact)) / 50
         TimelineView(.animation(minimumInterval: 1 / 24, paused: !store.playing || !visible)) { tl in
             let t = tl.date.timeIntervalSinceReferenceDate
             Canvas { ctx, size in

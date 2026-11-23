@@ -104,6 +104,8 @@ struct Settings: Codable, Equatable {
     var language: LanguageSetting = .auto
     /** lyrics cinema mode (like the desktop): the lyrics tab gets a button for full-screen live lyrics */
     var lyricsCinema: Bool = true
+    /** how strongly the background glow pulses (0 = calm, 100 = strongest; 50 = the original look) */
+    var bgReact: Double = 50
 
     init() {}
 
@@ -123,6 +125,7 @@ struct Settings: Codable, Equatable {
         showVideo = (try? c.decodeIfPresent(Bool.self, forKey: .showVideo)) ?? d.showVideo
         language = (try? c.decodeIfPresent(LanguageSetting.self, forKey: .language)) ?? d.language
         lyricsCinema = (try? c.decodeIfPresent(Bool.self, forKey: .lyricsCinema)) ?? d.lyricsCinema
+        bgReact = (try? c.decodeIfPresent(Double.self, forKey: .bgReact)) ?? d.bgReact
     }
 }
 

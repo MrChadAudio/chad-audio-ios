@@ -45,6 +45,16 @@ struct SettingsView: View {
                         }
                         Text(L("„Auto“ übernimmt die Farbe des aktuellen Covers.")).font(.caption).foregroundStyle(Color.dim)
                     }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(L("Hintergrund-Reaktion")).font(.subheadline)
+                            Spacer()
+                            Text("\(Int(store.settings.bgReact.rounded())) %").font(.subheadline.monospacedDigit()).foregroundStyle(Color.dim)
+                        }
+                        Slider(value: $store.settings.bgReact, in: 0...100, step: 1)
+                            .onChange(of: Int(store.settings.bgReact / 10)) { _, _ in Haptics.tick() }
+                        Text(L("Wie stark das Licht im Hintergrund pulsiert, während Musik läuft. Ganz links = ruhig.")).font(.caption).foregroundStyle(Color.dim)
+                    }
                 }
 
                 group(store.lang == .de ? "Sprache · Language" : "Language · Sprache", icon: "globe") {

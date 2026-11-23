@@ -141,6 +141,8 @@ private let EN: [String: String] = [
     "Grindset aktiviert.": "Grindset activated.",
     "Erst Musik, dann Weltherrschaft.": "First music, then world domination.",
     "Kino-Modus": "Cinema mode",
+    "Hintergrund-Reaktion": "Background reaction",
+    "Wie stark das Licht im Hintergrund pulsiert, während Musik läuft. Ganz links = ruhig.": "How strongly the background light pulses while music plays. Far left = calm.",
     "Kino": "Cinema",
     "Live-Lyrics im Vollbild: Cover als Hintergrund, Sternenstaub und jedes Wort leuchtet auf, sobald es gesungen wird. Öffnen über den Kino-Knopf im Lyrics-Tab.": "Full-screen live lyrics: the cover as backdrop, star dust, and every word lights up the moment it is sung. Open it with the Cinema button in the lyrics tab.",
     "Tippe beim Abspielen auf das Herz, um Songs hier zu sammeln.": "Tap the heart while playing to collect songs here.",
