@@ -21,7 +21,10 @@ final class NowPlayingCenter {
                   let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
             let opts = (info[AVAudioSessionInterruptionOptionKey] as? UInt).map { AVAudioSession.InterruptionOptions(rawValue: $0) } ?? []
             Task { @MainActor in
-                if type == .began { self?.store?.engine.interrupted() }
+                if type == .began {
+                    let reason = (info[AVAudioSessionInterruptionReasonKey] as? UInt).flatMap(AVAudioSession.InterruptionReason.init(rawValue:))
+                    if reason != .appWasSuspended { self?.store?.engine.interrupted() }
+                }
                 if type == .ended && opts.contains(.shouldResume) {
                     try? AVAudioSession.sharedInstance().setActive(true)
                     self?.store?.engine.play()

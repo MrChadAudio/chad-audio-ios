@@ -70,6 +70,39 @@ final class AppStore: ObservableObject {
     // ui
     @Published var accent: [Double] = [255, 255, 255]
     @Published var toasts: [Toast] = []
+    /** result of the reverb test in Settings */
+    @Published var diagResult: String = ""
+    @Published var diagRunning = false
+
+    func runDiagnostics() {
+        guard current != nil else { diagResult = L("Starte zuerst einen Song."); return }
+        diagRunning = true
+        diagResult = ""
+        engine.runDiagnostics()
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard let self, self.diagRunning else { return }
+            self.diagRunning = false
+            self.diagResult = L("Keine Antwort vom Player. Läuft gerade ein Song?")
+        }
+    }
+
+    func diagnosticsDone(_ b: [String: Any]) {
+        diagRunning = false
+        func v(_ k: String) -> String { b[k].map { "\($0)" } ?? "–" }
+        let signal = (b["signal"] as? Bool) == true
+        var lines = [
+            "Modus: \(v("ua") == "desktop" ? "Desktop" : "iPhone")",
+            "Stream: \(v("kind"))",
+            "MediaSource: \(v("ms")) · ManagedMediaSource: \(v("mms"))",
+            "AudioContext: \(v("ctx")) · Pegel: \(v("rms"))",
+            "Läuft: \(v("playing"))",
+        ]
+        if let e = b["err"] as? String { lines.append("Fehler: \(e)") }
+        lines.append(signal ? "✅ Web Audio bekommt ein Signal – echter Reverb ist möglich."
+                            : "❌ Kein Signal – Web Audio hört diesen Stream nicht.")
+        diagResult = lines.joined(separator: "\n")
+    }
     @Published var unplayable: Set<String> = []
     @Published var nowPlayingOpen = false
     @Published var videoRect: CGRect = .zero
@@ -128,7 +161,8 @@ final class AppStore: ObservableObject {
         case .normal: return FxConfig(rate: 1, pitch: true, wet: 0)
         // no reverb: on iPhone YouTube streams HLS, and WebKit gives Web Audio no access to HLS audio
         // (WebKit bug 180696) – the reverb chain stayed silent, so it is switched off instead of faked
-        case .slowed: return FxConfig(rate: settings.slowedRate, pitch: false, wet: 0)
+        // experimental (Settings → Reverb-Test): real Web Audio reverb, only if the test found a signal
+        case .slowed: return FxConfig(rate: settings.slowedRate, pitch: false, wet: UserDefaults.standard.bool(forKey: "expReverb") ? settings.reverb : 0)
         case .speed: return FxConfig(rate: settings.speedRate, pitch: false, wet: 0)
         }
     }
