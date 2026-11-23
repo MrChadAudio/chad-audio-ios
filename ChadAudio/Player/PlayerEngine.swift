@@ -1,7 +1,6 @@
 import Foundation
 import UIKit
 import WebKit
-import AVFoundation
 
 // The player: one persistent WKWebView that hosts the official YouTube IFrame player (like the
 // desktop app's VideoHost). The playback modes (Slowed + Reverb / Speed Up) work the same way as
@@ -33,14 +32,6 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
     private var fx = FxConfig()
     private var wantPlaying = false
     private var loadedId = ""
-    /** true from the moment the app starts leaving the foreground (lock button, swipe up) */
-    private var inBackground = false
-    private var bgTask: UIBackgroundTaskIdentifier = .invalid
-    private var resumeTimes: [Date] = []
-    /** iOS forces its pause in the first seconds after leaving the app. Only pauses inside this window
-     *  are undone; a pause after it (lock screen, Control Center, AirPods) is the user's and stays. */
-    private var resumeUntil = Date.distantPast
-    private var resumeWindowOpen: Bool { inBackground && Date() < resumeUntil }
 
     /** fake https origin – YouTube requires a referrer / origin for embedded playback */
     static let origin = "https://com.chadaudio.ios"
@@ -64,31 +55,12 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         webView.scrollView.isScrollEnabled = false
         webView.scrollView.bounces = false
         webView.isUserInteractionEnabled = false
-        webView.customUserAgent = PlayerEngine.userAgent
+        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
         webView.loadHTMLString(PlayerEngine.html, baseURL: URL(string: PlayerEngine.origin))
 
-        let nc = NotificationCenter.default
-        nc.addObserver(self, selector: #selector(willResignActive), name: UIApplication.willResignActiveNotification, object: nil)
-        nc.addObserver(self, selector: #selector(didEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
-        nc.addObserver(self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
-        nc.addObserver(self, selector: #selector(didBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(didEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
     }
-
-    static let iPhoneUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-    static let desktopUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15"
-    /** reverb test: "Desktop-Modus" makes YouTube believe it runs in Safari on a Mac */
-    static var userAgent: String { UserDefaults.standard.bool(forKey: "diagDesktopUA") ? desktopUA : iPhoneUA }
-
-    /** rebuilds the player (after switching the user agent) and continues the current song */
-    func reloadPlayer() {
-        webView.customUserAgent = PlayerEngine.userAgent
-        ready = false
-        if let s = store, let cur = s.current { pending = (cur, wantPlaying, s.position) }
-        webView.loadHTMLString(PlayerEngine.html, baseURL: URL(string: PlayerEngine.origin))
-    }
-
-    /** reverb test: asks the YouTube frame what kind of stream it plays and whether Web Audio hears it */
-    func runDiagnostics() { js("diag()") }
 
     // MARK: commands
 
@@ -105,17 +77,8 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
     /** title / artist / artwork for the lock screen (set through the web Media Session) */
     private var meta: (title: String, artist: String, art: String) = ("", "", "")
 
-    func play() { wantPlaying = true; sendFx(); js("play()") }
-    // the "don't want to play" flag reaches the frame before the pause command (same postMessage queue),
-    // so the frame never mistakes a user pause for a pause forced by iOS
-    func pause() { wantPlaying = false; sendFx(); js("pause()") }
-
-    /** a phone call / Siri / alarm took the audio: stop fighting for it until the system says resume */
-    func interrupted() {
-        // leaving the app can itself raise an interruption; those first seconds belong to the resume logic
-        guard !resumeWindowOpen else { return }
-        wantPlaying = false; sendFx()
-    }
+    func play() { wantPlaying = true; js("play()") }
+    func pause() { wantPlaying = false; js("pause()") }
     func seek(_ s: Double) { js("seek(\(max(0, s)))") }
 
     func setFx(_ f: FxConfig) {
@@ -124,7 +87,7 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
     }
 
     private func sendFx() {
-        js("setFx({rate: \(fx.rate), pitch: \(fx.pitch ? "true" : "false"), wet: \(fx.wet), want: \(wantPlaying ? "true" : "false"), bg: \(resumeWindowOpen ? "true" : "false"), title: \(jsString(meta.title)), artist: \(jsString(meta.artist)), art: \(jsString(meta.art))})")
+        js("setFx({rate: \(fx.rate), pitch: \(fx.pitch ? "true" : "false"), wet: \(fx.wet), title: \(jsString(meta.title)), artist: \(jsString(meta.artist)), art: \(jsString(meta.art))})")
     }
 
     private func js(_ s: String) {
@@ -138,95 +101,22 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
     }
 
     // MARK: background playback
-    // Cause of the "pauses for a second, then continues" / "stops when locked right after Play":
-    // when the app leaves the foreground WebKit pauses every <video> element that is playing (the
-    // YouTube player is a video, not an audio element). The old fix fired play() three times within
-    // 1.1 s after didEnterBackground. If the song was still loading at that moment (Play, then lock
-    // button at once), all three attempts hit a player that wasn't playing yet; WebKit paused it again
-    // once it started and nothing resumed it any more. Now:
-    //  • the frame script resumes the <video> right inside its own `pause` event while the app is in
-    //    the background (no round trip, so the gap is a few ms instead of ~1 s)
-    //  • every pause reported while we want to play and are in the background triggers play() again
-    //    (event-driven, no fixed delays), limited so it can never loop
-    //  • a background task keeps the app alive while playback restarts, and the audio session is
-    //    re-activated before WebKit gets to pause anything (willResignActive comes first)
-
-    @objc private func willResignActive() {
-        inBackground = true
-        resumeTimes = []
-        openResumeWindow()
-        try? AVAudioSession.sharedInstance().setActive(true)
-        if wantPlaying { holdBackgroundTime() }
-        sendFx()
-    }
-
-    private func openResumeWindow() {
-        let until = Date().addingTimeInterval(7)
-        resumeUntil = until
-        // close the window again (tells the frame to stop undoing pauses)
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 7_200_000_000)
-            guard let self, self.resumeUntil == until else { return }
-            self.sendFx()
-        }
-    }
+    // iOS pauses web media when the app leaves the foreground; the frame script hides the
+    // visibility change from YouTube, and here we resume once more in case WebKit paused anyway.
 
     @objc private func didEnterBackground() {
-        if !inBackground { inBackground = true; resumeTimes = []; openResumeWindow() }
-        sendFx()
         guard wantPlaying else { return }
-        holdBackgroundTime()
-        // safety net for a pause that is never reported (no state event)
         Task { @MainActor [weak self] in
-            for delay in [0.25, 0.65, 1.1, 2.0, 3.5, 5.5] {
+            for delay in [0.25, 0.65, 1.1] {
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                guard let self, self.wantPlaying, self.resumeWindowOpen else { return }
-                // unconditional like the original fix: the player's state message may be throttled in the
-                // background, so "playing" in the app can be stale; playVideo() on a playing video is harmless
-                self.resumeAfterSystemPause()
+                guard let self, self.wantPlaying else { return }
+                self.js("play()")
             }
         }
     }
 
     @objc private func willEnterForeground() {
         sendFx()
-    }
-
-    @objc private func didBecomeActive() {
-        inBackground = false
-        resumeUntil = .distantPast
-        endBackgroundTime()
-        sendFx()
-    }
-
-    /** called for every pause the player reports */
-    private func resumeAfterSystemPause() {
-        guard wantPlaying, resumeWindowOpen else { return }
-        let now = Date()
-        resumeTimes = resumeTimes.filter { now.timeIntervalSince($0) < 30 }
-        guard resumeTimes.count < 14 else { return } // never fight the system endlessly
-        resumeTimes.append(now)
-        holdBackgroundTime()
-        js("play()")
-    }
-
-    private func holdBackgroundTime() {
-        guard bgTask == .invalid else { return }
-        bgTask = UIApplication.shared.beginBackgroundTask(withName: "chad-resume") { [weak self] in
-            // the expiration handler runs on the main thread; end the task synchronously
-            MainActor.assumeIsolated { self?.endBackgroundTime() }
-        }
-        // once the music runs again the audio background mode keeps the app alive on its own
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 12_000_000_000)
-            self?.endBackgroundTime()
-        }
-    }
-
-    private func endBackgroundTime() {
-        guard bgTask != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(bgTask)
-        bgTask = .invalid
     }
 
     // MARK: messages from the page
@@ -245,8 +135,6 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         case "state":
             let s = (body["s"] as? Int) ?? -2
             store?.engineState(s)
-            // 2 paused, 5 cued: in the background while we want music this was iOS, not the user
-            if (s == 2 || s == 5) && wantPlaying && resumeWindowOpen { resumeAfterSystemPause() }
         case "time":
             let pos = (body["pos"] as? Double) ?? 0
             let dur = (body["dur"] as? Double) ?? 0
@@ -255,8 +143,6 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
             store?.engineError((body["code"] as? Int) ?? 0)
         case "fxhello":
             sendFx()
-        case "diag":
-            store?.diagnosticsDone(body)
         case "fxerr":
             NSLog("[ChadAudio] fx error: \((body["m"] as? String) ?? "")")
         case "remote":
@@ -317,7 +203,6 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
     function pause(){if(ready)player.pauseVideo();}
     function seek(s){if(ready)player.seekTo(s,true);}
     function setFx(c){fx=c;sendFx();}
-    function diag(){var f=document.getElementById('p');if(f&&f.contentWindow){try{f.contentWindow.postMessage({chadDiag:1},'*')}catch(e){}}}
     function sendFx(){
       var f=document.getElementById('p');
       if(f&&f.contentWindow){try{f.contentWindow.postMessage({chadFx:fx},'*')}catch(e){}}
@@ -361,7 +246,7 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
         document.addEventListener('DOMContentLoaded',add);
       })();
 
-      var cfg={rate:1,pitch:true,wet:0}, video=null, ctx=null, dry=null, wetG=null, hooked=null, adMuted=false, an=null;
+      var cfg={rate:1,pitch:true,wet:0}, video=null, ctx=null, dry=null, wetG=null, hooked=null, adMuted=false;
       function post(o){try{window.webkit.messageHandlers.chad.postMessage(o)}catch(e){}}
 
       // lush stereo hall (~3.4 s), generated procedurally – same impulse as the desktop app
@@ -393,7 +278,6 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
           var hp=ctx.createBiquadFilter(); hp.type='highpass'; hp.frequency.value=180;
           var conv=ctx.createConvolver(); conv.normalize=true; conv.buffer=impulse(ctx);
           var hc=ctx.createBiquadFilter(); hc.type='lowpass'; hc.frequency.value=7200;
-          an=ctx.createAnalyser(); an.fftSize=2048; src.connect(an);
           src.connect(dry).connect(ctx.destination);
           src.connect(pre).connect(hp).connect(conv).connect(hc).connect(wetG).connect(ctx.destination);
         }catch(e){post({t:'fxerr',m:String(e&&e.message||e)});}
@@ -445,47 +329,7 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
 
       window.addEventListener('message',function(e){
         if(e.data&&typeof e.data==='object'&&e.data.chadFx){cfg=e.data.chadFx;apply();}
-        if(e.data&&typeof e.data==='object'&&e.data.chadDiag){runDiag();}
       });
-
-      // reverb test: which stream type does YouTube use here, and does Web Audio receive a signal?
-      function runDiag(){
-        var v=document.querySelector('video'), r={t:'diag'};
-        r.video=!!v;
-        r.ua=navigator.userAgent.indexOf('Macintosh')>=0?'desktop':'iphone';
-        r.ms=!!window.MediaSource; r.mms=!!window.ManagedMediaSource;
-        if(!v){post(r);return;}
-        var src=String(v.currentSrc||v.src||'');
-        r.src=src.slice(0,48);
-        r.kind=/^blob:/.test(src)?'blob (MediaSource)':(/m3u8|manifest|hls/i.test(src)?'HLS':(src?'direkt':'leer'));
-        r.playing=!v.paused;
-        try{ graph(v); }catch(e){ r.err=String(e&&e.message||e); }
-        if(!ctx||!an){ r.err=r.err||'kein AudioContext'; post(r); return; }
-        try{ if(ctx.state!=='running') ctx.resume(); }catch(e){}
-        var buf=new Float32Array(an.fftSize), peak=0, n=0;
-        var iv=setInterval(function(){
-          an.getFloatTimeDomainData(buf);
-          var s=0; for(var i=0;i<buf.length;i++) s+=buf[i]*buf[i];
-          peak=Math.max(peak,Math.sqrt(s/buf.length));
-          if(++n>=25){
-            clearInterval(iv);
-            r.ctx=ctx.state; r.rms=Math.round(peak*10000)/10000; r.signal=peak>0.001;
-            post(r);
-          }
-        },100);
-      }
-      // iOS pauses the <video> when the app goes to the background (lock button / swipe up).
-      // While the app wants music and is in the background, undo that pause immediately.
-      var bgResumes=[];
-      document.addEventListener('pause',function(e){
-        var v=e.target;
-        if(!v||v.tagName!=='VIDEO'||!cfg.want||!cfg.bg||v.ended||isAd()) return;
-        var now=Date.now(); bgResumes=bgResumes.filter(function(t){return now-t<30000});
-        if(bgResumes.length>=8) return;
-        bgResumes.push(now);
-        // short grace period: a pause the app asked for (headphones unplugged, call) arrives as want=false first
-        setTimeout(function(){ if(cfg.want&&cfg.bg&&v.paused&&!v.ended){ var p=v.play(); if(p&&p.catch)p.catch(function(){}); } },200);
-      },true);
       document.addEventListener('play',function(){setTimeout(apply,0)},true);
       document.addEventListener('ratechange',function(){ if(video&&!isAd()&&Math.abs(video.playbackRate-cfg.rate)>0.001) setTimeout(apply,0); },true);
       setInterval(apply,400);

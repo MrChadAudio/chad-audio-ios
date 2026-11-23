@@ -3,8 +3,6 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject var store: AppStore
     @AppStorage("haptics") private var haptics = true
-    @AppStorage("diagDesktopUA") private var desktopUA = false
-    @AppStorage("expReverb") private var expReverb = false
 
     var body: some View {
         ScrollView {
@@ -73,34 +71,6 @@ struct SettingsView: View {
                         .onChange(of: store.settings.language) { _, _ in Haptics.select() }
                     rateSlider(L("Tempo Slowed"), value: $store.settings.slowedRate, range: RATE_RANGE[.slowed]!)
                     rateSlider(L("Tempo Speed Up"), value: $store.settings.speedRate, range: RATE_RANGE[.speed]!)
-                }
-
-                group("Reverb-Test", icon: "waveform.badge.magnifyingglass") {
-                    Text("Prüft, ob iOS echten Hall auf das YouTube-Audio erlaubt. Starte einen Song, dann „Test starten“. Achtung: Wenn kein Signal da ist, wird der Song stumm – einfach den nächsten Song starten.")
-                        .font(.caption).foregroundStyle(Color.dim)
-                    Toggle("Desktop-Modus (Test)", isOn: $desktopUA)
-                        .tint(Color(white: 0.42))
-                        .onChange(of: desktopUA) { _, _ in store.engine.reloadPlayer() }
-                    Button {
-                        Haptics.tap(); store.runDiagnostics()
-                    } label: {
-                        HStack {
-                            if store.diagRunning { ProgressView().tint(.white) }
-                            Text(store.diagRunning ? "Messe …" : "Test starten").font(.subheadline.weight(.semibold))
-                        }
-                        .frame(maxWidth: .infinity).frame(height: 40)
-                        .glass(20, strong: true)
-                    }
-                    .buttonStyle(PressScale())
-                    .disabled(store.diagRunning)
-                    if !store.diagResult.isEmpty {
-                        Text(store.diagResult).font(.caption.monospaced()).textSelection(.enabled)
-                    }
-                    Toggle("Echter Reverb bei Slowed (experimentell)", isOn: $expReverb)
-                        .tint(Color(white: 0.42))
-                        .onChange(of: expReverb) { _, _ in store.engine.setFx(store.fxConfig) }
-                    Text("Nur einschalten, wenn der Test ✅ zeigt. Im Hintergrund kann iOS den Hall-Ton anhalten.")
-                        .font(.caption).foregroundStyle(Color.dim)
                 }
 
                 group(L("Bibliothek"), icon: "books.vertical.fill") {
