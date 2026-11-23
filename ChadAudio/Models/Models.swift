@@ -102,6 +102,8 @@ struct Settings: Codable, Equatable {
     var reverb: Double = 0.3
     var showVideo: Bool = true
     var language: LanguageSetting = .auto
+    /** lyrics cinema mode (like the desktop): the lyrics tab gets a button for full-screen live lyrics */
+    var lyricsCinema: Bool = true
 
     init() {}
 
@@ -120,6 +122,7 @@ struct Settings: Codable, Equatable {
         reverb = (try? c.decodeIfPresent(Double.self, forKey: .reverb)) ?? d.reverb
         showVideo = (try? c.decodeIfPresent(Bool.self, forKey: .showVideo)) ?? d.showVideo
         language = (try? c.decodeIfPresent(LanguageSetting.self, forKey: .language)) ?? d.language
+        lyricsCinema = (try? c.decodeIfPresent(Bool.self, forKey: .lyricsCinema)) ?? d.lyricsCinema
     }
 }
 

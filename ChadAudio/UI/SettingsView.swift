@@ -73,6 +73,14 @@ struct SettingsView: View {
                     rateSlider(L("Tempo Speed Up"), value: $store.settings.speedRate, range: RATE_RANGE[.speed]!)
                 }
 
+                group("Lyrics", icon: "quote.bubble.fill") {
+                    Toggle(L("Kino-Modus"), isOn: $store.settings.lyricsCinema)
+                        .tint(store.settings.accent == "auto" ? store.accentInk : Color(white: 0.42))
+                        .onChange(of: store.settings.lyricsCinema) { _, _ in Haptics.select() }
+                    Text(L("Live-Lyrics im Vollbild: Cover als Hintergrund, Sternenstaub und jedes Wort leuchtet auf, sobald es gesungen wird. Öffnen über den Kino-Knopf im Lyrics-Tab."))
+                        .font(.caption).foregroundStyle(Color.dim)
+                }
+
                 group(L("Bibliothek"), icon: "books.vertical.fill") {
                     infoRow(L("Lieblingssongs"), "\(store.favorites.count)")
                     infoRow("Playlists", "\(store.playlists.count)")

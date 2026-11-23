@@ -623,6 +623,7 @@ struct LyricsPanel: View {
     @State private var state = 0 // 0 loading, 1 done, 2 none, 3 error
     @State private var error = ""
     @State private var userScrolled = Date.distantPast
+    @State private var cinema = false
     @EnvironmentObject var clock: PlaybackClock
 
     var body: some View {
@@ -650,6 +651,25 @@ struct LyricsPanel: View {
         default:
             if !lines.isEmpty {
                 synced
+                    .overlay(alignment: .topTrailing) {
+                        if store.settings.lyricsCinema {
+                            Button { Haptics.touch(); cinema = true } label: {
+                                Label(L("Kino"), systemImage: "film")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .padding(.horizontal, 12).padding(.vertical, 7)
+                                    .background(Capsule().fill(.white.opacity(0.14)))
+                                    .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
+                            }
+                            .buttonStyle(PlainPress())
+                            .foregroundStyle(.white)
+                            .padding(.top, 4)
+                        }
+                    }
+                    .fullScreenCover(isPresented: $cinema) {
+                        CinemaLyricsView(lines: lines)
+                            .environmentObject(store)
+                            .environmentObject(clock)
+                    }
             } else {
                 ScrollView {
                     Text(lyrics?.plain ?? "").font(.system(size: 18, weight: .semibold)).lineSpacing(8)

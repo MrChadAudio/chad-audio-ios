@@ -9,6 +9,14 @@ func greeting() -> String {
     return L("Gute Nacht, Chad")
 }
 
+/** a random Chad line, picked once per app start */
+let CHAD_QUOTES = [
+    "Geboren zum Gewinnen.", "Skill Issue.", "Macher machen.", "Heute wieder Legende.",
+    "Unbesiegbar seit Geburt.", "Chad bleibt Chad.", "Einfach überlegen.", "Main Character.",
+    "Stärker als gestern.", "Kein Plan B nötig.", "Grindset aktiviert.", "Erst Musik, dann Weltherrschaft.",
+]
+let chadQuoteOfLaunch = CHAD_QUOTES.randomElement()!
+
 func todayString() -> String {
     let f = DateFormatter()
     f.locale = Locale(identifier: Lang.current == .de ? "de_DE" : "en_US")
@@ -37,6 +45,11 @@ struct HomeView: View {
                         AccentDot().font(DS.F.display)
                     }
                     .lineLimit(1).minimumScaleFactor(0.6)
+                    Text("„\(L(chadQuoteOfLaunch))“")
+                        .font(.system(size: 16, weight: .semibold))
+                        .italic()
+                        .foregroundStyle(DS.C.text2)
+                        .padding(.top, 2)
                 }
                 .padding(.horizontal, DS.S.page)
 
