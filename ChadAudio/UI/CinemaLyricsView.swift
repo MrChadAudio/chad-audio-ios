@@ -108,6 +108,7 @@ struct CinemaLyricsView: View {
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
                         .scaleEffect(i == cur ? 1.06 : 1)
+                        .modifier(FloatWave(index: i))
                         .id(i)
                         .contentShape(Rectangle())
                         .onTapGesture { Haptics.touch(); store.seek(l.t) }
@@ -182,6 +183,23 @@ struct CinemaLyricsView: View {
             .padding(.top, 8)
             Spacer()
         }
+    }
+}
+
+/** every line floats gently up and down; each line starts a little later than the one above,
+ *  so a slow wave runs through the lyrics. Pure Core Animation (repeatForever), no per-frame redraw. */
+private struct FloatWave: ViewModifier {
+    let index: Int
+    @State private var up = false
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: up ? 1.5 : -1.5, y: up ? -5 : 5)
+            .rotationEffect(.degrees(up ? 0.35 : -0.35))
+            .onAppear {
+                let delay = Double(index % 12) * 0.28
+                withAnimation(.easeInOut(duration: 3.4).repeatForever(autoreverses: true).delay(delay)) { up = true }
+            }
     }
 }
 
