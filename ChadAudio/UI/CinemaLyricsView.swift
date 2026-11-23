@@ -91,12 +91,17 @@ struct CinemaLyricsView: View {
         let cur = lines.lastIndex { $0.t <= clock.position + 0.25 } ?? -1
         return ScrollViewReader { proxy in
             ScrollView {
+                // one clock drives both the word light and the floating wave, so the sung line keeps
+                // floating too (a separate repeatForever animation froze while that line redrew every frame)
+                TimelineView(.animation(minimumInterval: 1 / 30)) { tl in
+                let now = tl.date
+                let t = now.timeIntervalSinceReferenceDate
                 VStack(spacing: 26) {
                     Color.clear.frame(height: 280)
                     ForEach(Array(lines.enumerated()), id: \.element.id) { i, l in
                         Group {
                             if i == cur {
-                                activeLine(l, next: i + 1 < lines.count ? lines[i + 1].t : nil)
+                                activeLine(l, next: i + 1 < lines.count ? lines[i + 1].t : nil, now: now)
                             } else {
                                 Text(l.text.isEmpty ? "♪" : l.text)
                                     .foregroundStyle(Color.white.opacity(i < cur ? max(0.12, 0.45 - Double(cur - i) * 0.07) : 0.4))
@@ -108,7 +113,8 @@ struct CinemaLyricsView: View {
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
                         .scaleEffect(i == cur ? 1.06 : 1)
-                        .modifier(FloatWave(index: i))
+                        .offset(floatOffset(i, t))
+                        .rotationEffect(.degrees(0.35 * sin(t * 2 * .pi / 6.8 - Double(i) * 0.55 + 1.2)))
                         .id(i)
                         .contentShape(Rectangle())
                         .onTapGesture { Haptics.touch(); store.seek(l.t) }
@@ -117,6 +123,7 @@ struct CinemaLyricsView: View {
                     Color.clear.frame(height: 340)
                 }
                 .padding(.horizontal, 26)
+                }
             }
             .scrollIndicators(.hidden)
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.24),
@@ -131,11 +138,17 @@ struct CinemaLyricsView: View {
         }
     }
 
+    /** gentle wave: each line floats up and down a little later than the one above */
+    private func floatOffset(_ i: Int, _ t: Double) -> CGSize {
+        let ph = t * 2 * .pi / 6.8 - Double(i) * 0.55
+        return CGSize(width: 1.5 * sin(ph + 1.2), height: 5 * sin(ph))
+    }
+
     /** the sung line: every word fills with light the moment it is sung */
-    private func activeLine(_ l: LyricLine, next: Double?) -> some View {
+    private func activeLine(_ l: LyricLine, next: Double?, now: Date) -> some View {
         let words = wordTimes(l, next: next)
-        return TimelineView(.animation(minimumInterval: 1 / 30, paused: !store.playing)) { tl in
-            let pos = livePos(tl.date)
+        return Group {
+            let pos = livePos(now)
             if words.isEmpty {
                 Text("♪").foregroundStyle(.white)
             } else {
@@ -183,23 +196,6 @@ struct CinemaLyricsView: View {
             .padding(.top, 8)
             Spacer()
         }
-    }
-}
-
-/** every line floats gently up and down; each line starts a little later than the one above,
- *  so a slow wave runs through the lyrics. Pure Core Animation (repeatForever), no per-frame redraw. */
-private struct FloatWave: ViewModifier {
-    let index: Int
-    @State private var up = false
-
-    func body(content: Content) -> some View {
-        content
-            .offset(x: up ? 1.5 : -1.5, y: up ? -5 : 5)
-            .rotationEffect(.degrees(up ? 0.35 : -0.35))
-            .onAppear {
-                let delay = Double(index % 12) * 0.28
-                withAnimation(.easeInOut(duration: 3.4).repeatForever(autoreverses: true).delay(delay)) { up = true }
-            }
     }
 }
 
