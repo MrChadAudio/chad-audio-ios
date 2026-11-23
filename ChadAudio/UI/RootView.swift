@@ -22,6 +22,8 @@ struct RootView: View {
 
             if store.nowPlayingOpen {
                 NowPlayingView()
+                    // the full player is never squeezed above a keyboard
+                    .ignoresSafeArea(.keyboard)
                     .transition(.move(edge: .bottom))
                     .zIndex(5)
             }
@@ -79,8 +81,16 @@ struct RootView: View {
         }
         .onChange(of: store.prompt?.id) { _, _ in promptText = store.prompt?.initial ?? "" }
         // light tick when switching tabs and opening / closing the player
-        .onChange(of: store.tab) { _, _ in Haptics.touch() }
-        .onChange(of: store.nowPlayingOpen) { _, _ in Haptics.touch() }
+        .onChange(of: store.tab) { _, _ in Haptics.touch(); dismissKeyboard() }
+        .onChange(of: store.nowPlayingOpen) { _, open in
+            Haptics.touch()
+            // opening the player from Search (mini player tap) left the search keyboard on top of it
+            if open { dismissKeyboard() }
+        }
+    }
+
+    private func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     private func tabStack<V: View>(_ t: AppTab, @ViewBuilder _ content: () -> V) -> some View {

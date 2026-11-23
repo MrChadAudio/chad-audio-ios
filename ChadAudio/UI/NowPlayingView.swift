@@ -150,7 +150,9 @@ enum NPTab: CaseIterable { case queue, lyrics }
 
 struct NowPlayingView: View {
     @EnvironmentObject var store: AppStore
-    @State private var drag: CGFloat = 0
+    // @GestureState resets itself when the gesture is cancelled (keyboard, interruption, view update);
+    // with @State a cancelled drag never got its onEnded and the player stayed pushed down at the bottom
+    @GestureState(resetTransaction: Transaction(animation: DS.A.spring)) private var drag: CGFloat = 0
     @State private var tab: NPTab = .queue
     @Namespace private var ns
 
@@ -184,16 +186,18 @@ struct NowPlayingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { backdrop(t) }
             .offset(y: max(0, drag))
-            .simultaneousGesture(DragGesture().onChanged { v in
+            .simultaneousGesture(DragGesture().updating($drag) { v, state, _ in
                 // pull down from the upper part of the screen to close
-                if v.startLocation.y < (tab == .lyrics ? 110 : 420) && v.translation.height > 0 && abs(v.translation.height) > abs(v.translation.width) {
-                    drag = v.translation.height
-                }
+                if closesPlayer(v) { state = v.translation.height }
             }.onEnded { v in
-                if drag > 140 || (drag > 0 && v.predictedEndTranslation.height > 380) { store.nowPlayingOpen = false }
-                withAnimation(DS.A.spring) { drag = 0 }
+                let d = closesPlayer(v) ? v.translation.height : 0
+                if d > 140 || (d > 0 && v.predictedEndTranslation.height > 380) { store.nowPlayingOpen = false }
             })
         }
+    }
+
+    private func closesPlayer(_ v: DragGesture.Value) -> Bool {
+        v.startLocation.y < (tab == .lyrics ? 110 : 420) && v.translation.height > 0 && abs(v.translation.height) > abs(v.translation.width)
     }
 
     private func backdrop(_ t: Track) -> some View {
