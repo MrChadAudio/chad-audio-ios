@@ -384,6 +384,8 @@ final class LyricsGameModel: ObservableObject {
     private var flowOn = false
     private var expOn = false
     private var flowSec = 0.0
+    /** seconds the current flow state has been held (actively playing) – a long flow unlocks heaven, then expert */
+    private var flowHeld = 0.0
     private(set) var mul = 1.0
     private var fx = (rv: 0.0, hv: 0.0)
     private var popSeq = 0
@@ -510,6 +512,7 @@ final class LyricsGameModel: ObservableObject {
         cd = 4
         goAt = 0; steadySince = 0
         flowSec = 0
+        flowHeld = 0
         mul = 1
         flowOn = false; expOn = false
         count = nil
@@ -646,10 +649,11 @@ final class LyricsGameModel: ObservableObject {
         }
         // a flow state held for long slows the song down, slowly, up to 10 % (from 8 s in, all of it after ~50 s)
         if flowOn {
-            if !idle { flowSec += step }
+            if !idle { flowSec += step; flowHeld += step }
             let want = 1 - 0.1 * min(1, max(0, flowSec - 8) / 42)
             if abs(want - mul) >= 0.004 { mul = want; gameTempo(want, 0.9) }
         } else if mul != 1 {
+            flowHeld = 0
             flowSec = 0
             mul = 1
             gameTempo(1, 1.6)
@@ -724,15 +728,21 @@ final class LyricsGameModel: ObservableObject {
         func early(_ v: Double) -> Double { fast ? v * 0.8 : v }
         let flowN = n(FLOW), heavenN = n(60)
         let rv = cmb >= 16 && a >= 0.6 ? min(0.0766, 0.036 + Double(cmb - 16) * 0.0018) : 0
-        let hv = diff != .easy && cmb >= heavenN && a >= acc(0.7) && prog >= early(0.4) ? min(0.0396, 0.018 + Double(cmb - heavenN) * 0.00108) : 0
-        quiet = 0
-        if idle { withAnimation(.easeInOut(duration: 0.6)) { idle = false } }
-        fx = (rv, hv)
         // the longer a clean streak runs, the easier the flow: 70 % at 20 in a row, down to 60 % at 60 in a row,
         // and never before a third of the song part
         let inFlow = prog >= early(1.0 / 3) && cmb >= flowN && a >= acc(max(0.6, 0.7 - Double(cmb - flowN) * 0.0025))
+        if !inFlow { flowHeld = 0 }
+        // a long flow: heaven after 40 s at 70 % accuracy down to 30 s at 90 %+, expert after 60 s down to 45 s
+        let good = max(0, min(1, (a - 0.7) / 0.2))
+        let heldHeaven = inFlow && diff != .easy && flowHeld >= 40 - 10 * good
+        let heldExpert = inFlow && flowHeld >= 60 - 15 * good
+        var hv = diff != .easy && cmb >= heavenN && a >= acc(0.7) && prog >= early(0.4) ? min(0.0396, 0.018 + Double(cmb - heavenN) * 0.00108) : 0
+        if heldHeaven { hv = max(hv, min(0.0396, 0.018 + (flowHeld - (40 - 10 * good)) * 0.0006)) }
+        quiet = 0
+        if idle { withAnimation(.easeInOut(duration: 0.6)) { idle = false } }
+        fx = (rv, hv)
         streakFx(inFlow ? max(rv, 0.128) : rv, hv, 1.2)
-        let ex = inFlow && prog >= early(0.4) && cmb >= n(48) && a >= acc(0.76)
+        let ex = inFlow && ((prog >= early(0.4) && cmb >= n(48) && a >= acc(0.76)) || heldExpert)
         if ex && !expOn { GameSfx.shared.say("expert") }
         else if inFlow && !flowOn { GameSfx.shared.say("flow") }
         else if hv > 0 && !hvOn { GameSfx.shared.say("heaven") }
