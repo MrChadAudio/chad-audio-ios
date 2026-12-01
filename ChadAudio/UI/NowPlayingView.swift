@@ -307,7 +307,6 @@ struct NowPlayingView: View {
                     .padding(-70)
                     .allowsHitTesting(false)
             }
-            .mixPulse(DS.R.lg)
             .scaleEffect(store.playing ? 1 : 0.94)
             .animation(DS.A.spring, value: store.playing)
             .animation(DS.A.smooth, value: t.id)

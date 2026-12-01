@@ -496,15 +496,20 @@ struct MixFxOverlay: View {
             let steps = 24
             for i in 0...steps {
                 let y = h * Double(i) / Double(steps)
-                let x = x0 + bw * 0.9 + (variant == .full ? 10 : 4) * sin(Double(i) / Double(steps) * 2 * .pi * 1.3 + t * 2)
+                let x = x0 + bw * 0.9 + (variant == .full ? 5 : 4) * sin(Double(i) / Double(steps) * 2 * .pi * 1.3 + t * 2)
                 if i == 0 { edge.move(to: CGPoint(x: x, y: y)) } else { edge.addLine(to: CGPoint(x: x, y: y)) }
             }
-            c.stroke(edge, with: .color(ac.opacity(0.3)), lineWidth: variant == .full ? 14 : 7)
-            c.stroke(edge, with: .color(.white.opacity(0.85)), lineWidth: variant == .full ? 2 : 1.5)
+            if variant == .full {
+                c.stroke(edge, with: .color(ac.opacity(0.14)), lineWidth: 6)
+                c.stroke(edge, with: .color(.white.opacity(0.55)), lineWidth: 1.2)
+            } else {
+                c.stroke(edge, with: .color(ac.opacity(0.3)), lineWidth: 7)
+                c.stroke(edge, with: .color(.white.opacity(0.85)), lineWidth: 1.5)
+            }
         }
 
         // beat ripples from the cover, in the song's tempo
-        if variant == .bar || variant == .full || variant == .card {
+        if variant == .bar {
             let period = beat * 2
             let cx = w * rippleAt.x, cy = h * rippleAt.y
             for i in 0..<3 {
@@ -536,7 +541,7 @@ struct MixFxOverlay: View {
         }
 
         // a light rim racing around the edge
-        let a = Angle.degrees((t / (variant == .full ? 3.4 : 2.6)).truncatingRemainder(dividingBy: 1) * 360)
+        let a = Angle.degrees((t / (variant == .full ? 4.2 : 2.6)).truncatingRemainder(dividingBy: 1) * 360)
         let rim = Gradient(stops: [
             .init(color: .clear, location: 0), .init(color: ac.opacity(0), location: 0.11), .init(color: ac.opacity(0.95), location: 0.26),
             .init(color: .white, location: 0.305), .init(color: ac2.opacity(0.9), location: 0.36), .init(color: .clear, location: 0.53),
@@ -544,9 +549,18 @@ struct MixFxOverlay: View {
             .init(color: ac.opacity(0.6), location: 0.875), .init(color: .clear, location: 1),
         ])
         let center = CGPoint(x: w / 2, y: h / 2)
-        ctx.stroke(shape, with: .conicGradient(rim, center: center, angle: a), lineWidth: lw * (variant == .full ? 5 : 3.5))
-        ctx.blendMode = .normal
-        ctx.stroke(shape, with: .conicGradient(rim, center: center, angle: a), lineWidth: lw)
+        if variant == .full {
+            // a wide, faint halo and a crisp line – reads as light running along the glass
+            var halo = ctx
+            halo.opacity = fade * 0.55
+            halo.stroke(shape, with: .conicGradient(rim, center: center, angle: a), lineWidth: lw * 6)
+            ctx.blendMode = .normal
+            ctx.stroke(shape, with: .conicGradient(rim, center: center, angle: a), lineWidth: 1.6)
+        } else {
+            ctx.stroke(shape, with: .conicGradient(rim, center: center, angle: a), lineWidth: lw * 3.5)
+            ctx.blendMode = .normal
+            ctx.stroke(shape, with: .conicGradient(rim, center: center, angle: a), lineWidth: lw)
+        }
     }
 }
 

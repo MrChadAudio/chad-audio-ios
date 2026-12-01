@@ -157,7 +157,6 @@ struct HeroCard: View {
         HStack(alignment: .center, spacing: 16) {
             CardArt(radius: DS.R.md) { CoverImage(id: track.id, radius: DS.R.md) }
                 .frame(width: 128, height: 128).saturation(store.coverSaturation)
-                .mixPulse(DS.R.md)
                 // desktop .hero__art: the cover throws light in the accent colour (a shape in a texture, not a live shadow)
                 .background {
                     RoundedRectangle(cornerRadius: DS.R.md, style: .continuous).fill(Color.black.opacity(0.4))
