@@ -170,7 +170,7 @@ private struct GSRow: View {
                     }
                     Text(p.artist).font(DS.F.sub).foregroundStyle(DS.C.text2).lineLimit(1)
                 }
-                FlowChips(runs: song.runs, best: song.best)
+                GSChips(runs: song.runs, best: song.best)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button {
@@ -190,7 +190,7 @@ private struct GSRow: View {
 }
 
 /** the difficulty chips: cleared runs get a bright rim, the best run is filled */
-private struct FlowChips: View {
+private struct GSChips: View {
     @EnvironmentObject var store: AppStore
     let runs: [GSRun]
     let best: GSRun
