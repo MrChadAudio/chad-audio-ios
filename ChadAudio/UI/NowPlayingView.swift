@@ -161,6 +161,10 @@ struct NowPlayingView: View {
     @GestureState(resetTransaction: Transaction(animation: DS.A.spring)) private var drag: CGFloat = 0
     @State private var tab: NPTab = .queue
     @Namespace private var ns
+    // closing: the player slides down from where the finger left it in one short ease-out and only then
+    // goes away (the removal spring after a drag used to settle slowly at the bottom – a visible hang)
+    @State private var shut: CGFloat = 0
+    @State private var closing = false
 
     var body: some View {
         if let t = store.current {
@@ -199,14 +203,26 @@ struct NowPlayingView: View {
                         .transition(.opacity)
                 }
             }
-            .offset(y: max(0, drag))
+            .offset(y: max(0, drag) + shut)
             .simultaneousGesture(DragGesture().updating($drag) { v, state, _ in
                 // pull down from the upper part of the screen to close
                 if closesPlayer(v) { state = v.translation.height }
             }.onEnded { v in
                 let d = closesPlayer(v) ? v.translation.height : 0
-                if d > 140 || (d > 0 && v.predictedEndTranslation.height > 380) { store.nowPlayingOpen = false }
+                if d > 140 || (d > 0 && v.predictedEndTranslation.height > 380) { close(from: d) }
             })
+        }
+    }
+
+    private func close(from d: CGFloat = 0) {
+        guard !closing else { return }
+        closing = true
+        let h = UIScreen.main.bounds.height
+        // the rest of the way, faster the further the finger already pulled it
+        let dur = 0.28 * Double(max(0.4, 1 - d / h))
+        withAnimation(.timingCurve(0.25, 0.5, 0.35, 1, duration: dur)) { shut = h }
+        DispatchQueue.main.asyncAfter(deadline: .now() + dur) {
+            store.nowPlayingOpen = false
         }
     }
 
@@ -235,7 +251,7 @@ struct NowPlayingView: View {
 
     private func header(_ t: Track) -> some View {
         HStack {
-            Button { store.nowPlayingOpen = false } label: {
+            Button { close() } label: {
                 Image(systemName: "chevron.down").font(.system(size: 16, weight: .bold)).frame(width: 38, height: 38).glass(19)
             }
             Spacer()

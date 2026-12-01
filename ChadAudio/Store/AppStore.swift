@@ -790,6 +790,8 @@ final class AppStore: ObservableObject {
         lastSavedPos = s.position
     }
 
+    private static let saveQueue = DispatchQueue(label: "chad.save", qos: .utility)
+
     private func scheduleSave() {
         guard !loading else { return }
         saveTask?.cancel()
@@ -813,7 +815,8 @@ final class AppStore: ObservableObject {
         s.recentSearches = recentSearches
         let url = fileURL
         if let data = try? JSONEncoder().encode(s) {
-            DispatchQueue.global(qos: .utility).async { try? data.write(to: url, options: .atomic) }
+            // one serial queue: two saves close together can't land in the wrong order (older state last)
+            Self.saveQueue.async { try? data.write(to: url, options: .atomic) }
         }
     }
 }

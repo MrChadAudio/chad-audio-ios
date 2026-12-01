@@ -46,7 +46,8 @@ struct RootView: View {
         }
         .background { Color.black.ignoresSafeArea() }
         .environment(\.coverTint, store.design.map { CoverTint(a: $0.a, b: $0.b) })
-        .animation(.spring(response: 0.45, dampingFraction: 0.86), value: store.nowPlayingOpen)
+        // opening springs up; closing has no spring tail (it hung a moment at the bottom)
+        .animation(store.nowPlayingOpen ? .spring(response: 0.42, dampingFraction: 0.88) : .easeOut(duration: 0.2), value: store.nowPlayingOpen)
         .animation(.easeInOut(duration: 0.25), value: store.current?.id)
         .sheet(item: $store.sheet) { kind in
             Group {

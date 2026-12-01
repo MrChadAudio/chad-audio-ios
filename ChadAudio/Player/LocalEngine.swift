@@ -91,7 +91,8 @@ final class Deck {
     var segStart: Double = 0
     var gen = 0
     var scheduled = false
-    var pausedPos: Double = 0
+    // a seek sets this: until the first render after it, `position` must not report the spot before the jump
+    var pausedPos: Double = 0 { didSet { lastPos = pausedPos } }
     private var lastPos: Double = 0
     var values: [FxKey: Double] = [.gain: 1, .cut: 0, .lo: 0, .mid: 0, .hi: 0, .vox: 0, .rev: 0, .rate: 1, .bridge: 1, .nudge: 1, .smart: 0, .game: 1]
     /** playback mode (same on both decks): varispeed rate and reverb amount */
