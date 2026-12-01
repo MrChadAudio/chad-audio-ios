@@ -105,6 +105,14 @@ struct GameBest: Codable, Hashable {
     var a: Double
 }
 
+/** every run of the lyrics game counted together (desktop gameTotals) */
+struct GameTotals: Codable, Hashable {
+    var runs = 0
+    var done = 0
+    var judged = 0
+    var points = 0
+}
+
 struct Settings: Codable, Equatable {
     var mode: PlayMode = .normal
     var accent: String = "auto"          // "#ffffff" white, "#000000" black, "auto" = derived from the cover
@@ -136,6 +144,10 @@ struct Settings: Codable, Equatable {
     var gameDiff: String = "normal"
     /** lyrics game: best run per song + difficulty (key "id:diff"), p = progress 0...1, a = accuracy */
     var gameBest: [String: GameBest] = [:]
+    /** lyrics game: the songs played (so the statistics can show them later), all runs counted, the song ranks */
+    var gameTracks: [String: Track] = [:]
+    var gameTotals = GameTotals()
+    var gameRank: [String: String] = [:]
 
     init() {}
 
@@ -163,6 +175,9 @@ struct Settings: Codable, Equatable {
         smartEq = (try? c.decodeIfPresent(Bool.self, forKey: .smartEq)) ?? d.smartEq
         gameDiff = (try? c.decodeIfPresent(String.self, forKey: .gameDiff)) ?? d.gameDiff
         gameBest = (try? c.decodeIfPresent([String: GameBest].self, forKey: .gameBest)) ?? d.gameBest
+        gameTracks = (try? c.decodeIfPresent([String: Track].self, forKey: .gameTracks)) ?? d.gameTracks
+        gameTotals = (try? c.decodeIfPresent(GameTotals.self, forKey: .gameTotals)) ?? d.gameTotals
+        gameRank = (try? c.decodeIfPresent([String: String].self, forKey: .gameRank)) ?? d.gameRank
     }
 }
 

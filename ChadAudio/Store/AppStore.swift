@@ -36,7 +36,7 @@ struct ConfirmState: Identifiable {
     var onConfirm: () -> Void
 }
 
-enum AppTab: Hashable { case home, search, discover, library, settings }
+enum AppTab: Hashable { case home, search, discover, library, games, settings }
 
 enum Route: Hashable {
     case artist(id: String, title: String)

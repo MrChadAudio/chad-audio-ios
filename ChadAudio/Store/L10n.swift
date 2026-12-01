@@ -23,6 +23,19 @@ func L(_ de: String, _ vars: [String: Any] = [:]) -> String {
 }
 
 private let EN: [String: String] = [
+    "Game-Statistik": "Game stats",
+    "Deine Genauigkeit, alle gespielten Songs und deine besten Läufe.": "Your accuracy, every song you played and your best runs.",
+    "Gesamt-Genauigkeit": "Overall accuracy",
+    "{n} Wörter gewertet": "{n} words judged",
+    "Über alle besten Läufe": "Across all best runs",
+    "Läufe": "Runs",
+    "{n} geschafft": "{n} cleared",
+    "Songs probiert": "Songs tried",
+    "{n} durchgespielt": "{n} finished",
+    "Bester Song": "Best song",
+    "Noch keine Daten": "No data yet",
+    "Deine Songs": "Your songs",
+    "Spiel das Lyrics Game im Player unter Lyrics → Game, dann erscheinen hier deine Songs und Ergebnisse.": "Play the Lyrics Game in the player under Lyrics → Game, then your songs and results show up here.",
     "Keine gespeicherten Songs": "No saved songs",
     "Nichts gefunden": "Nothing found",
     "Gespeicherte Songs durchsuchen": "Search saved songs",

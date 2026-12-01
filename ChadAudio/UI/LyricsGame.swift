@@ -548,6 +548,17 @@ final class LyricsGameModel: ObservableObject {
         let better = p > 0.005 && (old == nil || p > old!.p + 0.0001 || (abs(p - old!.p) <= 0.0001 && a > old!.a))
         record = better && old != nil
         if better { s.settings.gameBest[key] = GameBest(p: p, a: a) }
+        // statistics: every run counts (a run that never reached a word doesn't)
+        if stats.judged > 0 {
+            var t = s.settings.gameTotals
+            t.runs += 1
+            if how == .done { t.done += 1 }
+            t.judged += stats.judged
+            t.points += stats.points
+            s.settings.gameTotals = t
+            if let cur = s.current, cur.id == trackId, s.settings.gameTracks[trackId] != cur { s.settings.gameTracks[trackId] = cur }
+            if let r = rank?.rank.rawValue, s.settings.gameRank[trackId] != r { s.settings.gameRank[trackId] = r }
+        }
         if how == .done { Haptics.success() }
         withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) { phase = how }
     }
