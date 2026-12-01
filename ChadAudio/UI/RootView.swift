@@ -58,7 +58,7 @@ struct RootView: View {
             .environmentObject(store)
             .environmentObject(store.clock)
             .presentationDetents([.medium, .large])
-            .presentationBackground(.ultraThinMaterial)
+            .sheetGlass()
             .presentationCornerRadius(28)
         }
         .alert(store.prompt?.title ?? "", isPresented: Binding(get: { store.prompt != nil }, set: { if !$0 { store.prompt = nil } })) {

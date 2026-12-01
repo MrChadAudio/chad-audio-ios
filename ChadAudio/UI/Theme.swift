@@ -32,7 +32,40 @@ struct GlassModifier: ViewModifier {
 
     // Desktop .glass: frosted white body (light at the top, fading down), a faint tint in the accent colours,
     // a specular highlight in the top-left corner and a refractive rim that is brightest top-left and bottom-right.
-    func body(content: Content) -> some View {
+    @ViewBuilder func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) {
+            liquid(content)
+        } else {
+            classic(content)
+        }
+        #else
+        classic(content)
+        #endif
+    }
+
+    #if compiler(>=6.2)
+    /** iOS 26: Apple's real Liquid Glass (refraction, light on the edges), tinted in the design / cover colour */
+    @available(iOS 26, *)
+    private func liquid(_ content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let oled = store.settings.theme == .oled
+        let tint: Color
+        if let d = store.design {
+            tint = Color(rgb: d.a, opacity: d.id == "stars" ? 0.12 : 0.22)
+        } else if store.colorful {
+            tint = store.accentColor.opacity(0.14)
+        } else {
+            tint = Color.black.opacity(oled ? 0.35 : 0.12)
+        }
+        return content
+            // a faint dark film keeps text readable on bright covers
+            .background { shape.fill(Color.black.opacity(oled ? 0.3 : strong ? 0.16 : 0.08)).allowsHitTesting(false) }
+            .glassEffect(.regular.tint(tint), in: shape)
+    }
+    #endif
+
+    @ViewBuilder private func classic(_ content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let oled = store.settings.theme == .oled
         let design = store.design
@@ -117,6 +150,15 @@ extension EnvironmentValues {
 }
 
 extension View {
+    /** sheets: the system's Liquid Glass on iOS 26, a frosted material before */
+    @ViewBuilder func sheetGlass() -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) { self } else { presentationBackground(.ultraThinMaterial) }
+        #else
+        presentationBackground(.ultraThinMaterial)
+        #endif
+    }
+
     func glass(_ radius: CGFloat = 20, strong: Bool = false, lifted: Bool = false) -> some View {
         modifier(GlassModifier(radius: radius, strong: strong, lifted: lifted))
     }

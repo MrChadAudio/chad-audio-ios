@@ -660,7 +660,9 @@ final class LyricsGameModel: ObservableObject {
         let after = max(0, (songPos() - live[idx].target.t) / rate())
         let kind: GameHit = after < c.late * 0.42 ? .perfect : after < c.late * 0.72 ? .good : .ok
         // accuracy grows the faster the word is tapped (~0.15 s still counts as full; a slow tap loses ≤ 72.3 %)
-        let pts = Int((300 * (1 - 0.723 * min(1, max(0, after - 0.15) / (c.late - 0.15)))).rounded())
+        let slow: Double = min(1.0, max(0.0, after - 0.15) / (c.late - 0.15))
+        let score: Double = 300.0 * (1.0 - 0.723 * slow)
+        let pts = Int(score.rounded())
         live[idx].hit = kind
         live[idx].at = Date()
         stats.judged += 1
