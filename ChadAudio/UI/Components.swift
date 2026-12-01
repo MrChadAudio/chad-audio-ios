@@ -385,7 +385,9 @@ struct PlayGlyph: View {
             .font(.system(size: size * 0.4, weight: .bold))
             .foregroundStyle(.black)
             .frame(width: size, height: size)
-            .background(Circle().fill(LinearGradient(colors: [.white, Color(white: 0.91)], startPoint: .top, endPoint: .bottom)))
+            .glassButton(Circle(), tint: .white.opacity(0.92)) {
+                Circle().fill(LinearGradient(colors: [.white, Color(white: 0.91)], startPoint: .top, endPoint: .bottom))
+            }
             .shadow(color: .black.opacity(0.4), radius: 6, y: 3)
             .shadow(color: store.accentColor.opacity(store.colorful ? 0.7 : 0.3), radius: 10)
     }

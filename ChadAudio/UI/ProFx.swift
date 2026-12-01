@@ -133,6 +133,7 @@ private extension View {
     /** one burst every time `trigger` changes */
     func burst<T: Equatable>(_ trigger: T, color: Color, radius: CGFloat, sparks: Bool = true, duration: Double = 0.75) -> some View {
         overlay {
+            if !Self.liquidGlass {
             Color.clear
                 .keyframeAnimator(initialValue: 1.0, trigger: trigger) { _, e in
                     BurstCanvas(e: e, color: color, radius: radius, sparks: sparks).padding(-40)
@@ -140,6 +141,7 @@ private extension View {
                     LinearKeyframe(0.0, duration: 0.001)
                     CubicKeyframe(1.0, duration: duration)
                 }
+            }
         }
     }
 }
@@ -213,11 +215,12 @@ struct ModeButton: View {
                         .foregroundStyle(m == .normal ? DS.C.text2 : Color.white)
                         .lineLimit(1)
                         .id(m)
-                        .transition(.asymmetric(insertion: .offset(y: 14).combined(with: .opacity),
-                                                removal: .offset(y: -14).combined(with: .opacity)))
+                        .transition(.asymmetric(insertion: .offset(y: 10).combined(with: .opacity),
+                                                removal: .offset(y: -10).combined(with: .opacity)))
                 }
                 .padding(.leading, 12)
                 .frame(height: 36)
+                .clipped()
                 .contentShape(Rectangle())
             }
             .buttonStyle(PlainPress())
@@ -234,21 +237,17 @@ struct ModeButton: View {
             .accessibilityLabel(L("Alle Modi"))
         }
         .frame(minWidth: 122, alignment: .leading)
-        .background {
+        .glassButton(Capsule(), tint: m == .normal ? nil : mc.opacity(0.55)) {
             ZStack {
                 Capsule().fill(Color.white.opacity(0.07))
                 if m != .normal {
                     Capsule().fill(LinearGradient(colors: [mc.opacity(0.58), mc.opacity(0.26)], startPoint: .top, endPoint: .bottom))
-                        .overlay(alignment: .top) {
-                            Capsule().fill(LinearGradient(colors: [.white.opacity(0.32), .clear], startPoint: .top, endPoint: .bottom))
-                                .frame(height: 15).padding(.horizontal, 10).padding(.top, 1)
-                        }
                         .shadow(color: mc.opacity(0.6), radius: 12)
                         .transition(.opacity)
                 }
+                Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(m == .normal ? 0.2 : 0.45), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
             }
         }
-        .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(m == .normal ? 0.2 : 0.45), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
         .burst(m, color: mc, radius: 18)
         .animation(.spring(response: 0.45, dampingFraction: 0.75), value: m)
         .popover(isPresented: $open, arrowEdge: .bottom) {
@@ -363,11 +362,7 @@ struct EightDButton: View {
             withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { store.settings.eightD.toggle() }
         } label: {
             ZStack {
-                Circle().fill(Color.white.opacity(0.07))
                 if on {
-                    Circle().fill(LinearGradient(colors: [ac.opacity(0.55), ac.opacity(0.25)], startPoint: .top, endPoint: .bottom))
-                        .shadow(color: ac.opacity(0.55), radius: 10)
-                        .transition(.opacity)
                     Circle().strokeBorder(Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
                         .padding(4)
                         .transition(.scale(scale: 0.4).combined(with: .opacity))
@@ -382,7 +377,17 @@ struct EightDButton: View {
                 Text("8D").font(.system(size: 11.5, weight: .heavy)).foregroundStyle(on ? Color.white : DS.C.text2)
             }
             .frame(width: 36, height: 36)
-            .overlay(Circle().strokeBorder(LinearGradient(colors: [.white.opacity(on ? 0.45 : 0.2), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
+            .glassButton(Circle(), tint: on ? ac.opacity(0.55) : nil) {
+                ZStack {
+                    Circle().fill(Color.white.opacity(0.07))
+                    if on {
+                        Circle().fill(LinearGradient(colors: [ac.opacity(0.55), ac.opacity(0.25)], startPoint: .top, endPoint: .bottom))
+                            .shadow(color: ac.opacity(0.55), radius: 10)
+                            .transition(.opacity)
+                    }
+                    Circle().strokeBorder(LinearGradient(colors: [.white.opacity(on ? 0.45 : 0.2), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                }
+            }
             .burst(on, color: store.accentInk, radius: 18, sparks: false, duration: 0.65)
             .contentShape(Circle())
         }
@@ -415,7 +420,7 @@ struct AiMixButton: View {
             .foregroundStyle(on ? Color.white : DS.C.text2)
             .padding(.horizontal, 13)
             .frame(height: 36)
-            .background {
+            .glassButton(Capsule(), tint: on ? ac.opacity(mixing ? 0.7 : 0.55) : nil) {
                 ZStack {
                     Capsule().fill(Color.white.opacity(0.07))
                     if on {
@@ -423,9 +428,9 @@ struct AiMixButton: View {
                             .shadow(color: ac.opacity(mixing ? 0.85 : 0.45), radius: mixing ? 16 : 11)
                             .transition(.opacity)
                     }
+                    Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(on ? 0.45 : 0.2), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
                 }
             }
-            .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(on ? 0.45 : 0.2), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
             .overlay { if mixing { MixFxOverlay(radius: 18, variant: .chip).transition(.opacity) } }
             .burst(on, color: store.accentInk, radius: 18)
             .contentShape(Capsule())

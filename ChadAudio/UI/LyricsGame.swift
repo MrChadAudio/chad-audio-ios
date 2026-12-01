@@ -24,10 +24,11 @@ enum GameDiff: String, CaseIterable, Identifiable {
         rate = a fixed speed for the run (Nightcore 1.1×, Extreme 1.3×) */
     var cfg: (mode: PlayMode, gap: Double, late: Double, rate: Double?) {
         switch self {
-        case .easy: return (.slowed, 0.45, 1.6, nil)
-        case .normal: return (.normal, 0.27, 1.35, nil)
-        case .nightcore: return (.speed, 0.21, 1.1, 1.1)
-        case .extreme: return (.speed, 0.18, 0.85, 1.3)
+        // shorter than the desktop's 1.6 / 1.35 / 1.1 / 0.85 s: on a phone the finger is right on the word
+        case .easy: return (.slowed, 0.42, 1.3, nil)
+        case .normal: return (.normal, 0.25, 1.05, nil)
+        case .nightcore: return (.speed, 0.2, 0.88, 1.1)
+        case .extreme: return (.speed, 0.17, 0.7, 1.3)
         }
     }
     var sub: String {
@@ -158,8 +159,9 @@ private struct SeededRandom {
 let GAME_FONT: CGFloat = 21
 private func boxSize(_ text: String) -> CGSize {
     // short words (I, a, so …) get a 40 % bigger hit area
-    let grow: CGFloat = text.count <= 3 ? 1.4 : 1
-    return CGSize(width: (CGFloat(text.count) * GAME_FONT * 0.6 + 40) * grow, height: (GAME_FONT + 30) * grow)
+    // short words (I, a, so …) a little bigger; all hit areas tighter than the desktop
+    let grow: CGFloat = text.count <= 3 ? 1.18 : 1
+    return CGSize(width: (CGFloat(text.count) * GAME_FONT * 0.6 + 28) * grow, height: (GAME_FONT + 22) * grow)
 }
 
 /** places the targets in the field (W × H): a target never overlaps one that is on screen at the same time
@@ -174,7 +176,7 @@ private func placeTargets(_ groups: [WordGroup], W: Double, H: Double, vis: Doub
         let bw = Double(b.width), bh = Double(b.height)
         let minX = bw / 2 + 6, maxX = max(minX, W - bw / 2 - 6)
         // top: the score line; bottom: a strip for the messages above the progress bar
-        let minY = bh / 2 + 64, maxY = max(minY, H - bh / 2 - 92)
+        let minY = bh / 2 + 168, maxY = max(minY, H - bh / 2 - 92)
         let others = out.filter { g.t - $0.t < vis }.map { o -> (x: Double, y: Double, w: Double, h: Double) in
             let s = boxSize(o.text)
             return (o.x * W, o.y * H, Double(s.width), Double(s.height))
@@ -188,7 +190,7 @@ private func placeTargets(_ groups: [WordGroup], W: Double, H: Double, vis: Doub
         for k in 0..<60 {
             let near = k < 30
             let a = rnd.next() * .pi * 2
-            let d = (g.n == 1 ? 0.3 : 0.2) * W + rnd.next() * 0.14 * W
+            let d = (g.n == 1 ? 0.38 : 0.27) * W + rnd.next() * 0.16 * W
             let x = near ? px + cos(a) * d : minX + rnd.next() * (maxX - minX)
             let y = near ? py + sin(a) * d * 0.9 : minY + rnd.next() * (maxY - minY)
             let cx = min(maxX, max(minX, x)), cy = min(maxY, max(minY, y))
@@ -658,9 +660,9 @@ final class LyricsGameModel: ObservableObject {
         let c = cfg
         // how long after it appeared: quick is perfect, only being too late costs
         let after = max(0, (songPos() - live[idx].target.t) / rate())
-        let kind: GameHit = after < c.late * 0.42 ? .perfect : after < c.late * 0.72 ? .good : .ok
+        let kind: GameHit = after < c.late * 0.36 ? .perfect : after < c.late * 0.66 ? .good : .ok
         // accuracy grows the faster the word is tapped (~0.15 s still counts as full; a slow tap loses ≤ 72.3 %)
-        let slow: Double = min(1.0, max(0.0, after - 0.15) / (c.late - 0.15))
+        let slow: Double = min(1.0, max(0.0, after - 0.1) / (c.late - 0.1))
         let score: Double = 300.0 * (1.0 - 0.723 * slow)
         let pts = Int(score.rounded())
         live[idx].hit = kind
@@ -737,6 +739,7 @@ struct LyricsGameView: View {
             GeometryReader { g in
                 ZStack {
                     if m.phase == .play {
+                        SungLine(lines: m.lines, pos: { m.songPos() }, glow: store.glowA)
                         words
                         pops
                         hud
@@ -1102,8 +1105,9 @@ private struct GameWord: View {
                     .frame(width: max(2, (sz.width * 0.6) * k), height: 3)
                     .frame(width: sz.width * 0.6)
             }
-            .padding(.horizontal, 14).padding(.vertical, 8)
-            .background {
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .frame(width: sz.width * 0.9, height: sz.height * 0.82)
+            .glassButton(Capsule(), tint: t.first ? glow.opacity(0.3) : glow.opacity(0.12)) {
                 Capsule().fill(Color.white.opacity(hit == nil ? 0.08 : 0))
                     .overlay(Capsule().strokeBorder(Color.white.opacity(hit == nil && t.first ? 0.3 : 0.12), lineWidth: 1))
             }
@@ -1116,6 +1120,47 @@ private struct GameWord: View {
         .animation(.spring(response: 0.28, dampingFraction: 0.7), value: shown)
         .animation(hit == .miss ? .easeIn(duration: 0.45) : .easeOut(duration: 0.35), value: hit)
         .onAppear { shown = true }
+    }
+}
+
+/** the line being sung right now, big at the top (cinema style), in a glass card; the next one faint under it */
+private struct SungLine: View {
+    let lines: [LyricLine]
+    let pos: () -> Double
+    let glow: Color
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+            let p = pos()
+            let i = lines.lastIndex { $0.t <= p } ?? -1
+            let cur = i >= 0 ? lines[i].text.trimmingCharacters(in: .whitespaces) : ""
+            let nxt = i + 1 < lines.count ? lines[i + 1].text : ""
+            VStack {
+                VStack(spacing: 4) {
+                    Text(cur.isEmpty ? "♪" : cur)
+                        .font(.system(size: 22, weight: .heavy))
+                        .foregroundStyle(.white)
+                        .shadow(color: glow.opacity(0.7), radius: 12)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2).minimumScaleFactor(0.7)
+                        .id(i)
+                        .transition(.asymmetric(insertion: .offset(y: 12).combined(with: .opacity), removal: .opacity))
+                    Text(nxt)
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.35))
+                        .lineLimit(1)
+                        .blur(radius: 0.6)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .glass(24)
+                .animation(.spring(response: 0.4, dampingFraction: 0.85), value: i)
+                .padding(.top, 58)
+                .padding(.horizontal, 6)
+                Spacer()
+            }
+        }
+        .allowsHitTesting(false)
     }
 }
 

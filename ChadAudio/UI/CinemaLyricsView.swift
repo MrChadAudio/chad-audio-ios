@@ -172,7 +172,7 @@ struct CinemaLyricsView: View {
                 Button { Haptics.touch(); dismiss() } label: {
                     Image(systemName: "chevron.down").font(.system(size: 18, weight: .bold))
                         .frame(width: 40, height: 40)
-                        .background(Circle().fill(.white.opacity(0.1)))
+                        .glassButton(Circle()) { Circle().fill(.white.opacity(0.1)) }
                 }
                 .buttonStyle(PlainPress())
                 if let t = store.current {
@@ -186,7 +186,7 @@ struct CinemaLyricsView: View {
                 Button { Haptics.touch(); store.toggle() } label: {
                     Image(systemName: store.playing ? "pause.fill" : "play.fill").font(.system(size: 18, weight: .bold))
                         .frame(width: 40, height: 40)
-                        .background(Circle().fill(.white.opacity(0.1)))
+                        .glassButton(Circle()) { Circle().fill(.white.opacity(0.1)) }
                 }
                 .buttonStyle(PlainPress())
             }

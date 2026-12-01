@@ -632,8 +632,10 @@ struct LyricsPanel: View {
             Label(title, systemImage: icon)
                 .font(.system(size: 13, weight: .bold))
                 .padding(.horizontal, 12).padding(.vertical, 7)
-                .background(Capsule().fill(.white.opacity(0.14)))
-                .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
+                .glassButton(Capsule()) {
+                    Capsule().fill(.white.opacity(0.14))
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
+                }
         }
         .buttonStyle(PlainPress())
         .foregroundStyle(.white)

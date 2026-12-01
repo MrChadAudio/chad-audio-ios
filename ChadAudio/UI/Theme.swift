@@ -150,6 +150,28 @@ extension EnvironmentValues {
 }
 
 extension View {
+    /** a button in Liquid Glass: iOS 26 real glass that reacts to the finger (tinted when on);
+        before iOS 26 the given background */
+    @ViewBuilder func glassButton<S: Shape, B: View>(_ shape: S, tint: Color? = nil, @ViewBuilder fallback: () -> B) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) {
+            self.glassEffect(tint.map { Glass.regular.tint($0).interactive() } ?? Glass.regular.interactive(), in: shape)
+        } else {
+            self.background { fallback() }
+        }
+        #else
+        self.background { fallback() }
+        #endif
+    }
+
+    /** true when the system draws real Liquid Glass */
+    static var liquidGlass: Bool {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) { return true }
+        #endif
+        return false
+    }
+
     /** sheets: the system's Liquid Glass on iOS 26, a frosted material before */
     @ViewBuilder func sheetGlass() -> some View {
         #if compiler(>=6.2)
