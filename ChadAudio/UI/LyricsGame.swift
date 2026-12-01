@@ -721,18 +721,18 @@ final class LyricsGameModel: ObservableObject {
         let fast = diff == .nightcore || diff == .extreme
         func n(_ v: Int) -> Int { fast ? Int((Double(v) * 0.8).rounded()) : v }
         func acc(_ v: Double) -> Double { fast ? 1 - (1 - v) * 1.2 : v }
-        func at(_ v: Double) -> Double { fast ? v * 0.8 : v }
+        func early(_ v: Double) -> Double { fast ? v * 0.8 : v }
         let flowN = n(FLOW), heavenN = n(60)
         let rv = cmb >= 16 && a >= 0.6 ? min(0.0766, 0.036 + Double(cmb - 16) * 0.0018) : 0
-        let hv = diff != .easy && cmb >= heavenN && a >= acc(0.7) && prog >= at(0.4) ? min(0.0396, 0.018 + Double(cmb - heavenN) * 0.00108) : 0
+        let hv = diff != .easy && cmb >= heavenN && a >= acc(0.7) && prog >= early(0.4) ? min(0.0396, 0.018 + Double(cmb - heavenN) * 0.00108) : 0
         quiet = 0
         if idle { withAnimation(.easeInOut(duration: 0.6)) { idle = false } }
         fx = (rv, hv)
         // the longer a clean streak runs, the easier the flow: 70 % at 20 in a row, down to 60 % at 60 in a row,
         // and never before a third of the song part
-        let inFlow = prog >= at(1.0 / 3) && cmb >= flowN && a >= acc(max(0.6, 0.7 - Double(cmb - flowN) * 0.0025))
+        let inFlow = prog >= early(1.0 / 3) && cmb >= flowN && a >= acc(max(0.6, 0.7 - Double(cmb - flowN) * 0.0025))
         streakFx(inFlow ? max(rv, 0.128) : rv, hv, 1.2)
-        let ex = inFlow && prog >= at(0.4) && cmb >= n(48) && a >= acc(0.76)
+        let ex = inFlow && prog >= early(0.4) && cmb >= n(48) && a >= acc(0.76)
         if ex && !expOn { GameSfx.shared.say("expert") }
         else if inFlow && !flowOn { GameSfx.shared.say("flow") }
         else if hv > 0 && !hvOn { GameSfx.shared.say("heaven") }
