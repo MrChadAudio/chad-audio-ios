@@ -687,10 +687,9 @@ struct BrandHeader: View {
                 .shadow(color: .white.opacity(0.35), radius: 9)
             Text("PRO")
                 .font(.system(size: 9.5, weight: .heavy)).tracking(1.2)
-                .foregroundStyle(store.onAccent)
+                .foregroundStyle(.black)
                 .padding(.horizontal, 6).padding(.vertical, 2.5)
-                .background(Capsule().fill(store.accentColor))
-                .overlay(Capsule().strokeBorder(Color.white.opacity(store.accentIsDark ? 0.5 : 0.25), lineWidth: 1))
+                .background(Capsule().fill(Color.white))
         }
     }
 }

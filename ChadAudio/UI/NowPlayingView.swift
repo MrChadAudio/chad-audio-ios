@@ -409,9 +409,8 @@ struct NowPlayingView: View {
                         .background {
                             if on {
                                 // desktop .seg__pill
-                                Capsule().fill(LinearGradient(colors: [.white.opacity(0.1), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom))
-                                    .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.3), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
-                                    .shadow(color: .black.opacity(0.3), radius: 4, y: 2)
+                                Capsule().fill(Color.black.opacity(0.25))
+                                    .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.4), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
                                     .matchedGeometryEffect(id: "nptab", in: ns)
                             }
                         }
@@ -420,7 +419,10 @@ struct NowPlayingView: View {
             }
         }
         .padding(4)
-        .glass(22)
+        .background {
+            Capsule().fill(Color.black.opacity(0.25))
+                .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.2), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
+        }
     }
 
 }
