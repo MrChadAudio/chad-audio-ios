@@ -33,7 +33,7 @@ struct PlaybackGlow: View {
         let k = strength * max(0, min(100, store.settings.bgReact)) / 50
         TimelineView(.animation(minimumInterval: 1 / 24, paused: !store.playing || !visible || !active || scroll.scrolling)) { tl in
             let t = tl.date.timeIntervalSinceReferenceDate
-            Canvas { ctx, size in
+            Canvas(rendersAsynchronously: true) { ctx, size in
                 let w = Double(size.width), h = Double(size.height)
                 let meter = AudioMeter.shared
                 let live = meter.live

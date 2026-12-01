@@ -459,7 +459,7 @@ struct MixFxOverlay: View {
             let ac2 = store.colorful ? store.accent2Color : store.accentInk
             TimelineView(.animation(minimumInterval: 1 / 30)) { tl in
                 let now = tl.date
-                Canvas { ctx, size in
+                Canvas(rendersAsynchronously: true) { ctx, size in
                     draw(&ctx, size: size, fx: fx, now: now, ac: ac, ac2: ac2)
                 }
             }

@@ -209,7 +209,7 @@ private struct CinemaStarDust: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30)) { tl in
-            Canvas { ctx, size in
+            Canvas(rendersAsynchronously: true) { ctx, size in
                 let t = tl.date.timeIntervalSinceReferenceDate
                 for m in Self.motes {
                     var y = (m.y - t * m.vy).truncatingRemainder(dividingBy: 1.04)

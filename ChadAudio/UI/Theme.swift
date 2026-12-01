@@ -294,7 +294,7 @@ struct StarField: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 24, paused: !visible || scroll.scrolling)) { tl in
-            Canvas { ctx, size in
+            Canvas(rendersAsynchronously: true) { ctx, size in
                 let t = tl.date.timeIntervalSinceReferenceDate
                 for s in StarField.stars {
                     let y = (s.y + t * s.speed).truncatingRemainder(dividingBy: 1)

@@ -208,7 +208,7 @@ struct StarsSky: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 24, paused: !visible || !ready || !active || scroll.scrolling)) { tl in
-            Canvas { ctx, size in
+            Canvas(rendersAsynchronously: true) { ctx, size in
                 let t = tl.date.timeIntervalSinceReferenceDate
                 let art = SkyArt.shared
                 // star layers with a slow parallax drift

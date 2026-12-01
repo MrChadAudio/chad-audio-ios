@@ -354,7 +354,7 @@ struct NowPlayingView: View {
                 Image(systemName: "shuffle").font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(store.settings.shuffle ? store.accentInk : DS.C.text2)
                     .frame(width: 44, height: 44)
-                    .shadow(color: store.settings.shuffle ? store.accentInk.opacity(0.6) : .clear, radius: 8)
+                    .shadow(color: store.settings.shuffle ? store.accentInk.opacity(0.6) : .clear, radius: store.settings.shuffle ? 8 : 0)
             }
             Spacer(minLength: 0)
             Button { store.prev() } label: {
@@ -716,7 +716,7 @@ struct LyricsPanel: View {
                             .font(.system(size: 22, weight: .bold))
                             .foregroundStyle(i == cur ? DS.C.text : (i < cur ? Color.white.opacity(0.3) : Color.white.opacity(0.45)))
                             .scaleEffect(i == cur ? 1.04 : 1, anchor: .leading)
-                            .shadow(color: i == cur ? store.accentInk.opacity(0.5) : .clear, radius: 10)
+                            .shadow(color: i == cur ? store.accentInk.opacity(0.5) : .clear, radius: i == cur ? 10 : 0)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .id(i)
                             .onTapGesture { Haptics.touch(); store.seek(l.t) }
