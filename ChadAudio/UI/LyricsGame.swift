@@ -373,6 +373,10 @@ final class LyricsGameModel: ObservableObject {
     private var over = false
     private var revOn = false
     private var hvOn = false
+    /** when the streak / heaven message last showed – each comes at most once every 15 s (at the 60 % edge the
+     streak flickers on and off and would otherwise pop up on every other word) */
+    private var streakMsgAt = -100.0
+    private var heavenMsgAt = -100.0
     private var clean = 0.0
     private var tickAt = 0.0
     private var quiet = 0.0
@@ -505,6 +509,7 @@ final class LyricsGameModel: ObservableObject {
         stats = GameStats()
         prog = 0
         revOn = false; hvOn = false
+        streakMsgAt = -100; heavenMsgAt = -100
         clean = 0; tickAt = 0; quiet = 0
         idle = false
         streak = nil
@@ -743,16 +748,21 @@ final class LyricsGameModel: ObservableObject {
         fx = (rv, hv)
         streakFx(inFlow ? max(rv, 0.128) : rv, hv, 1.2)
         let ex = inFlow && ((prog >= early(0.4) && cmb >= n(48) && a >= acc(0.76)) || heldExpert)
+        let now = CACurrentMediaTime()
+        let newHeaven = hv > 0 && !hvOn && now - heavenMsgAt >= 15
+        let newStreak = rv > 0 && !revOn && now - streakMsgAt >= 15
         if ex && !expOn { GameSfx.shared.say("expert") }
         else if inFlow && !flowOn { GameSfx.shared.say("flow") }
-        else if hv > 0 && !hvOn { GameSfx.shared.say("heaven") }
-        else if rv > 0 && !revOn { GameSfx.shared.say("streak") }
+        else if newHeaven { GameSfx.shared.say("heaven") }
+        else if newStreak { GameSfx.shared.say("streak") }
         flowOn = inFlow
         expOn = ex
-        if (rv > 0 && !revOn) || (hv > 0 && !hvOn) {
+        if newHeaven || newStreak {
+            if newHeaven { heavenMsgAt = now }
+            if newStreak { streakMsgAt = now }
             popSeq += 1
             let id = popSeq
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { streak = (id, a, hv > 0 && !hvOn) }
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { streak = (id, a, newHeaven) }
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 1_800_000_000)
                 if self?.streak?.id == id { withAnimation(.easeOut(duration: 0.4)) { self?.streak = nil } }
