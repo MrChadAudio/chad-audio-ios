@@ -23,6 +23,10 @@ func L(_ de: String, _ vars: [String: Any] = [:]) -> String {
 }
 
 private let EN: [String: String] = [
+    "Keine gespeicherten Songs": "No saved songs",
+    "Nichts gefunden": "Nothing found",
+    "Gespeicherte Songs durchsuchen": "Search saved songs",
+    "Songs einzeln löschen": "Delete songs one by one",
     "Slowed, mehr Zeit pro Wort": "Slowed, more time per word",
     "1.1× Nightcore, schnell und knapp": "1.1× Nightcore, fast and tight",
     "1.3× Speed, kaum Zeit pro Wort": "1.3× speed, barely any time per word",

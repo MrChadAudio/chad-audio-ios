@@ -185,6 +185,7 @@ struct SettingsView: View {
     private struct StorageRow: View {
         @EnvironmentObject var store: AppStore
         @ObservedObject private var dl = Downloads.shared
+        @State private var manage = false
         var body: some View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -195,6 +196,17 @@ struct SettingsView: View {
                 }
                 if !dl.progress.isEmpty {
                     Text(L("{n} werden gerade geladen …", ["n": dl.progress.count])).font(.caption).foregroundStyle(Color.dim)
+                }
+                Button { Haptics.touch(); manage = true } label: {
+                    Label(L("Songs einzeln löschen"), systemImage: "magnifyingglass")
+                }
+                .font(.subheadline.weight(.semibold))
+                .disabled(dl.done.isEmpty)
+                .sheet(isPresented: $manage) {
+                    DownloadManagerView()
+                        .environmentObject(store)
+                        .presentationDetents([.large])
+                        .sheetGlass()
                 }
                 Button(L("Gespeicherte Songs löschen"), role: .destructive) {
                     store.confirm = ConfirmState(title: L("Gespeicherte Songs löschen?"),

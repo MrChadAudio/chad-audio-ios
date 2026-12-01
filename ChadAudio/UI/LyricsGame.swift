@@ -956,7 +956,7 @@ struct LyricsGameView: View {
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(store.onAccent)
                         .frame(maxWidth: .infinity).frame(height: 48)
-                        .background(Capsule().fill(store.accentColor))
+                        .glassButton(Capsule(), tint: store.accentColor.opacity(0.85)) { Capsule().fill(store.accentColor) }
                 }
                 .buttonStyle(PressScale())
                 .disabled(m.targets.isEmpty)
@@ -1039,12 +1039,12 @@ struct LyricsGameView: View {
                 Label(L("Nochmal"), systemImage: "arrow.counterclockwise")
                     .font(.system(size: 15, weight: .bold)).foregroundStyle(store.onAccent)
                     .frame(maxWidth: .infinity).frame(height: 44)
-                    .background(Capsule().fill(store.accentColor))
+                    .glassButton(Capsule(), tint: store.accentColor.opacity(0.85)) { Capsule().fill(store.accentColor) }
             }
             Button { Haptics.touch(); m.menu() } label: {
                 Text(L("Menü")).font(.system(size: 15, weight: .semibold)).foregroundStyle(DS.C.text)
                     .frame(maxWidth: .infinity).frame(height: 44)
-                    .background(Capsule().fill(Color.white.opacity(0.1)))
+                    .glassButton(Capsule()) { Capsule().fill(Color.white.opacity(0.1)) }
             }
         }
         .buttonStyle(PressScale())
@@ -1057,7 +1057,7 @@ struct LyricsGameView: View {
                 Button { Haptics.touch(); dismiss() } label: {
                     Image(systemName: "xmark").font(.system(size: 15, weight: .bold))
                         .frame(width: 38, height: 38)
-                        .background(Circle().fill(Color.white.opacity(0.1)))
+                        .glassButton(Circle()) { Circle().fill(Color.white.opacity(0.1)) }
                 }
                 .buttonStyle(PlainPress())
                 .foregroundStyle(.white.opacity(0.8))
