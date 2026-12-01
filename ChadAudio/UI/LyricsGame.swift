@@ -283,19 +283,27 @@ final class GameSfx {
                 return Float(tri * env * 0.4)
             }
         }
-        // countdown: a clean soft bell (3, 2, 1) and a brighter, fuller one at 0
-        func bell(_ go: Bool) -> [Float] {
-            let len = go ? 0.95 : 0.45
-            let notes: [(Double, Double)] = go ? [(1046.5, 1), (1568, 0.45), (2093, 0.45)] : [(784, 1), (1568, 0.22)]
+        // countdown: a dry clock tick (3, 2, 1) – a snap of noise and a tiny wooden ping –
+        // and a lower, fuller "tock" at 0
+        func tick(_ go: Bool) -> [Float] {
+            let len = go ? 0.12 : 0.06
             let n = Int(sr * len)
+            var rng = SeededRandom(go ? "tock" : "tick")
+            var prev = 0.0
+            let pings: [(Double, Double)] = go ? [(1250, 1), (2500, 0.35)] : [(3200, 1), (5400, 0.4)]
+            let dec = go ? 0.018 : 0.006
             return (0..<n).map { i in
                 let t = Double(i) / sr
-                let env = t < 0.006 ? t / 0.006 : exp(-(t - 0.006) / (len / 5))
-                return Float(notes.reduce(0) { $0 + sin(2 * .pi * $1.0 * t) * $1.1 } * env * 0.2)
+                let x = rng.next() * 2 - 1
+                let snap = (x - prev) * exp(-t / 0.0012) * 0.5   // high-passed noise, a millisecond long
+                prev = x
+                let env = t < 0.0004 ? t / 0.0004 : exp(-(t - 0.0004) / dec)
+                let ping = pings.reduce(0.0) { $0 + sin(2 * .pi * $1.0 * t) * $1.1 } * env
+                return Float((snap + ping * 0.32) * (go ? 0.9 : 0.75))
             }
         }
         let made: [(String, [Float], Int)] = [("c0", click(0), 4), ("c1", click(1), 4), ("c2", click(2), 4),
-                                               ("miss", thud(), 2), ("bell", bell(false), 2), ("go", bell(true), 1)]
+                                               ("miss", thud(), 2), ("bell", tick(false), 2), ("go", tick(true), 1)]
         for (k, s, count) in made {
             let d = wav(s)
             pool[k] = (0..<count).compactMap { _ in
@@ -316,7 +324,7 @@ final class GameSfx {
 
     /** -1 miss, 0 ok, 1 good, 2 perfect */
     func hit(_ level: Int) { level < 0 ? play("miss", volume: 0.9) : play("c\(level)", volume: 0.9) }
-    func cue(_ go: Bool) { play(go ? "go" : "bell", volume: 0.8) }
+    func cue(_ go: Bool) { play(go ? "go" : "bell", volume: 0.9) }
 
     /** announcer callouts: the newest one cuts off the one before */
     func say(_ name: String) {
@@ -764,6 +772,7 @@ struct LyricsGameView: View {
                         hud
                         progress
                         messages(flowOn: flowOn, expert: expertOn)
+                        countdown
                     }
                 }
                 .frame(width: g.size.width, height: g.size.height)
@@ -886,6 +895,24 @@ struct LyricsGameView: View {
         .allowsHitTesting(false)
     }
 
+    /** 3, 2, 1, 0 big in the middle of the field */
+    private var countdown: some View {
+        ZStack {
+            if let c = m.count {
+                Text("\(c)")
+                    .font(.system(size: 110, weight: .black).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .fixedSize()
+                    .shadow(color: store.glowA.opacity(0.8), radius: 24)
+                    .id(c)
+                    .transition(.asymmetric(insertion: .scale(scale: 1.6).combined(with: .opacity), removal: .scale(scale: 0.6).combined(with: .opacity)))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .allowsHitTesting(false)
+        .zIndex(3)
+    }
+
     @ViewBuilder private func messages(flowOn: Bool, expert: Bool) -> some View {
         VStack {
             Spacer()
@@ -915,17 +942,7 @@ struct LyricsGameView: View {
             .frame(height: 50)
             .padding(.bottom, 34)
         }
-        .overlay {
-            if let c = m.count {
-                Text("\(c)")
-                    .font(.system(size: 96, weight: .black).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .shadow(color: store.glowA.opacity(0.8), radius: 24)
-                    .id(c)
-                    .allowsHitTesting(false)
-                    .transition(.asymmetric(insertion: .scale(scale: 1.6).combined(with: .opacity), removal: .scale(scale: 0.6).combined(with: .opacity)))
-            }
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.spring(response: 0.4, dampingFraction: 0.75), value: m.streak?.id)
         .animation(.easeInOut(duration: 0.6), value: flowOn)
         .animation(.easeInOut(duration: 0.6), value: expert)
@@ -1150,27 +1167,26 @@ private struct SungLine: View {
     let glow: Color
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+        TimelineView(.animation(minimumInterval: 1 / 30)) { _ in
             let p = pos()
             let i = lines.lastIndex { $0.t <= p } ?? -1
-            let cur = i >= 0 ? lines[i].text.trimmingCharacters(in: .whitespaces) : ""
-            let nxt = i + 1 < lines.count ? lines[i + 1].text : ""
+            let words = i >= 0 ? wordTimes(lines[i], next: i + 1 < lines.count ? lines[i + 1].t : nil) : []
             VStack {
-                VStack(spacing: 4) {
-                    Text(cur.isEmpty ? "♪" : cur)
+                ZStack {
+                    if !words.isEmpty {
+                        words.enumerated().reduce(Text("")) { acc, item in
+                            let (k, w) = item
+                            let v = max(0, min(1, (p - w.s) / max(0.08, w.e - w.s)))
+                            let word = Text(w.text).foregroundColor(Color.white.opacity(0.3 + 0.7 * v))
+                            return k == 0 ? word : acc + Text(" ") + word
+                        }
                         .font(.system(size: 24, weight: .heavy))
-                        .foregroundStyle(.white)
-                        .shadow(color: .white.opacity(0.55), radius: 14)
-                        .shadow(color: glow.opacity(0.5), radius: 26)
+                        .shadow(color: glow.opacity(0.6), radius: 16)
                         .multilineTextAlignment(.center)
                         .lineLimit(2).minimumScaleFactor(0.7)
                         .id(i)
                         .transition(.asymmetric(insertion: .offset(y: 12).combined(with: .opacity), removal: .opacity))
-                    Text(nxt)
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.35))
-                        .lineLimit(1)
-                        .blur(radius: 0.6)
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 16).padding(.vertical, 6)

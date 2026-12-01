@@ -5,7 +5,7 @@ import SwiftUI
 // centered and big, and the sung line lights up word by word.
 // Switched on in Settings → Lyrics; then the lyrics tab of the player shows a "Kino" button.
 
-private struct CineWord { let text: String; let s: Double; let e: Double }
+struct CineWord { let text: String; let s: Double; let e: Double }
 
 private func syllables(_ w: String) -> Int {
     var n = 0, inVowel = false
@@ -19,7 +19,7 @@ private func syllables(_ w: String) -> Int {
 
 /** start / end of every word: the line is sung from its stamp for ~0.26 s per syllable
  *  (at most 90 % of the gap to the next line), split over the words by syllable count – same as desktop */
-private func wordTimes(_ line: LyricLine, next: Double?) -> [CineWord] {
+func wordTimes(_ line: LyricLine, next: Double?) -> [CineWord] {
     let end = next ?? line.t + 6
     let parts = line.text.split(whereSeparator: \.isWhitespace).map(String.init)
     guard !parts.isEmpty else { return [] }
