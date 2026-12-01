@@ -56,6 +56,7 @@ private let EN: [String: String] = [
     "Bester Versuch": "Best attempt",
     "Noch kein Versuch": "No attempt yet",
     "Für diesen Song gibt es keine synchronen Lyrics.": "There are no synced lyrics for this song.",
+    "Keine passenden synchronen Lyrics gefunden – sie passen nicht zur Songlänge.": "No matching synced lyrics found – they don't fit the song's length.",
     "Start": "Start",
     "Tape-Stop und Hall gibt es bei gespeicherten Songs.": "Tape stop and reverb work with saved songs.",
     "Neuer Rekord": "New record",

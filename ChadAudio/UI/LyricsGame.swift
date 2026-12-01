@@ -54,6 +54,20 @@ private let QUIET = 5.0
 
 enum GameHit { case perfect, good, ok, miss }
 
+/** true when the synced lyrics clearly don't fit the song: they run past its end, start too late, end far too
+ early or cover only a sliver of it (wrong version / wrong song on lrclib). Unknown length → no verdict. */
+func lyricsMismatch(_ lines: [LyricLine], duration: Double) -> Bool {
+    guard duration > 20 else { return false }
+    let sung = lines.filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }
+    guard let first = sung.first, let last = sung.last else { return true }
+    if sung.count < 4 { return true }
+    if last.t > duration + 3 { return true }
+    if first.t > duration * 0.6 { return true }
+    if last.t < duration * 0.35 { return true }
+    if duration > 60 && last.t - first.t < duration * 0.25 { return true }
+    return false
+}
+
 struct GameTarget {
     let i: Int
     let text: String
@@ -411,6 +425,12 @@ final class LyricsGameModel: ObservableObject {
     var cfg: (mode: PlayMode, gap: Double, late: Double, rate: Double?) { diff.cfg }
     var best: GameBest? { store?.settings.gameBest["\(trackId):\(diff.rawValue)"] }
     var noLyrics: Bool { targets.isEmpty && size.width > 50 }
+    /** the lyrics don't match the song's length – the game is not started on them */
+    @Published var badSync = false
+    func checkSync(_ duration: Double) {
+        let bad = lyricsMismatch(lines, duration: duration)
+        if bad != badSync { badSync = bad }
+    }
 
     func open(_ s: AppStore) {
         store = s
@@ -831,6 +851,7 @@ struct LyricsGameView: View {
         .onAppear { m.open(store) }
         .onDisappear { m.close() }
         .onChange(of: store.current?.id) { _, _ in m.songChanged() }
+        .onReceive(store.clock.$duration.removeDuplicates()) { d in m.checkSync(d) }
     }
 
     // MARK: backdrop – the cover, dark; the flow state darkens everything but the words
@@ -1025,6 +1046,9 @@ struct LyricsGameView: View {
             .font(.system(size: 13))
             if m.noLyrics {
                 Text(L("Für diesen Song gibt es keine synchronen Lyrics.")).font(.system(size: 13, weight: .semibold)).foregroundStyle(.orange)
+            } else if m.badSync {
+                Text(L("Keine passenden synchronen Lyrics gefunden – sie passen nicht zur Songlänge."))
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(.orange).multilineTextAlignment(.center)
             } else {
                 Button { Haptics.tap(); m.start() } label: {
                     Label(L("Start"), systemImage: "play.fill")
@@ -1160,32 +1184,36 @@ private struct GameWord: View {
         let hit = word.hit
         let sz = boxSize(t.text)
         ZStack {
-            // the closing ring
+            // a soft glow in the cover colour behind the word – it swells as the moment to tap comes closer
             if hit == nil {
+                Circle()
+                    .fill(RadialGradient(colors: [glow.opacity((t.first ? 0.5 : 0.38) * (0.35 + 0.65 * (1 - k))), glow.opacity(0)],
+                                         center: .center, startRadius: 0, endRadius: sz.width * 0.55))
+                    .frame(width: sz.width * 1.1, height: sz.width * 1.1)
+                    .scaleEffect(x: 1, y: min(1, sz.height * 1.5 / max(1, sz.width)))
+                    .scaleEffect(0.85 + 0.25 * (1 - k))
+                    .allowsHitTesting(false)
+                // the closing ring: a thin line of light that shrinks onto the word
                 Capsule()
-                    .strokeBorder(glow.opacity(0.35 + 0.5 * (1 - k)), lineWidth: 1.6)
+                    .strokeBorder(glow.opacity(0.2 + 0.55 * (1 - k)), lineWidth: 1.2)
                     .frame(width: sz.width * 0.86, height: sz.height * 0.78)
                     .scaleEffect(1 + 0.55 * k)
-                    .opacity(0.25 + 0.75 * (1 - k * 0.6))
+                    .opacity(0.2 + 0.8 * (1 - k * 0.6))
             }
             VStack(spacing: 4) {
                 Text(t.text)
                     .font(.system(size: short ? GAME_FONT * 1.15 : GAME_FONT, weight: .heavy))
                     .foregroundStyle(hit == .miss ? Color(rgb: [255, 100, 110]) : .white)
-                    .shadow(color: (t.first ? ink : glow).opacity(0.65), radius: 10)
+                    .shadow(color: glow.opacity(t.first ? 0.9 : 0.7), radius: 8)
                     .lineLimit(1)
                     .fixedSize()
                 // the time left to tap
                 Capsule().fill(hit == nil ? (k < 0.3 ? Color(rgb: [255, 120, 120]) : glow) : .clear)
-                    .frame(width: max(2, (sz.width * 0.6) * k), height: 3)
+                    .frame(width: max(2, (sz.width * 0.6) * k), height: 2.5)
                     .frame(width: sz.width * 0.6)
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
             .frame(width: sz.width * 0.9, height: sz.height * 0.82)
-            .glassButton(Capsule(), tint: t.first ? glow.opacity(0.3) : glow.opacity(0.12)) {
-                Capsule().fill(Color.white.opacity(hit == nil ? 0.08 : 0))
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(hit == nil && t.first ? 0.3 : 0.12), lineWidth: 1))
-            }
         }
         .frame(width: sz.width, height: sz.height)
         .contentShape(Rectangle())

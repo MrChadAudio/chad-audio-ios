@@ -41,6 +41,11 @@ struct GameStatsView: View {
                 return
             }
             guard store.current?.id == t.id else { return }
+            let len = t.duration > 0 ? t.duration : store.duration
+            if lyricsMismatch(lines, duration: len) {
+                store.toast(L("Keine passenden synchronen Lyrics gefunden – sie passen nicht zur Songlänge."), .error)
+                return
+            }
             launch = GSLaunch(track: t, lines: lines)
         }
     }
