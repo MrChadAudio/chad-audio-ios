@@ -13,8 +13,53 @@ private func gsPct(_ v: Double) -> String { String(format: "%.1f %%", (v * 1000)
 private struct GSRun: Hashable { let diff: String; let p: Double; let a: Double }
 private struct GSSong: Identifiable { let track: Track; let runs: [GSRun]; let best: GSRun; let score: Double; var id: String { track.id } }
 
+/** a song the game opens with (its synced lyrics already loaded) */
+private struct GSLaunch: Identifiable { let track: Track; let lines: [LyricLine]; var id: String { track.id } }
+
 struct GameStatsView: View {
     @EnvironmentObject var store: AppStore
+    @State private var query = ""
+    @State private var web: [Track] = []
+    @State private var searching = false
+    @State private var loadingId: String? = nil
+    @State private var launch: GSLaunch? = nil
+    @FocusState private var focused: Bool
+
+    /** tap a song: it plays, its lyrics load, and the game opens right away */
+    private func startGame(_ t: Track) {
+        guard loadingId == nil else { return }
+        Haptics.touch()
+        focused = false
+        loadingId = t.id
+        if store.current?.id != t.id { store.playList([t], start: 0) }
+        Task {
+            defer { loadingId = nil }
+            let l = try? await LyricsService.fetch(title: t.title, artist: t.artist, duration: t.duration)
+            let lines = l?.synced.map { LyricsService.parseLrc($0) } ?? []
+            guard !lines.isEmpty else {
+                store.toast(L("Für diesen Song gibt es keine synchronen Lyrics – das Game braucht sie."), .error)
+                return
+            }
+            guard store.current?.id == t.id else { return }
+            launch = GSLaunch(track: t, lines: lines)
+        }
+    }
+
+    /** every song of the library once: played in the game, history, favourites, playlists */
+    private var library: [Track] {
+        var seen = Set<String>(), out: [Track] = []
+        func add(_ t: Track) { if seen.insert(t.id).inserted { out.append(t) } }
+        store.settings.gameTracks.values.forEach(add)
+        store.history.forEach { add($0.track) }
+        store.favorites.forEach(add)
+        store.playlists.forEach { $0.tracks.forEach(add) }
+        return out
+    }
+
+    private func matches(_ t: Track, _ q: String) -> Bool {
+        let p = prettify(t)
+        return p.title.localizedCaseInsensitiveContains(q) || p.artist.localizedCaseInsensitiveContains(q)
+    }
 
     /** the song behind an id: kept by the game, else anywhere in the library (runs from before the game kept it) */
     private func find(_ id: String) -> Track? {
@@ -61,6 +106,27 @@ struct GameStatsView: View {
                         .padding(.horizontal, 18)
                 }
 
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(Color.dim)
+                    TextField(L("Song suchen und direkt spielen"), text: $query)
+                        .focused($focused)
+                        .submitLabel(.search)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    if searching { ProgressView().controlSize(.small).tint(.white) }
+                    if !query.isEmpty {
+                        Button { query = ""; web = [] } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(Color.faint)
+                        }
+                    }
+                }
+                .padding(.horizontal, 14).frame(height: 46)
+                .glass(23)
+                .padding(.horizontal, 18)
+
+                if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    results(songs)
+                } else {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                     GSCard(icon: "scope", label: L("Gesamt-Genauigkeit"),
                            value: songs.isEmpty && totals.judged == 0 ? "–" : gsPct(overall),
@@ -91,7 +157,8 @@ struct GameStatsView: View {
                     } else {
                         LazyVStack(spacing: 0) {
                             ForEach(Array(songs.enumerated()), id: \.element.id) { i, s in
-                                GSRow(n: i + 1, song: s, rank: store.settings.gameRank[s.track.id])
+                                GSRow(n: i + 1, song: s, rank: store.settings.gameRank[s.track.id],
+                                      loading: loadingId == s.track.id) { startGame(s.track) }
                                 if i < songs.count - 1 {
                                     Rectangle().fill(DS.C.hairline).frame(height: 0.5).padding(.leading, 92)
                                 }
@@ -102,11 +169,112 @@ struct GameStatsView: View {
                     }
                 }
                 .padding(.horizontal, 18)
+                }
 
                 BottomSpacer()
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .pausesBackdrop()
+        .task(id: query) {
+            let q = query.trimmingCharacters(in: .whitespaces)
+            guard q.count >= 2 else { web = []; searching = false; return }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            if Task.isCancelled { return }
+            searching = true
+            let r = try? await YouTubeAPI.shared.search(q, kind: .songs)
+            if Task.isCancelled { return }
+            web = r?.tracks ?? []
+            searching = false
+        }
+        .fullScreenCover(item: $launch) { g in
+            LyricsGameView(lines: g.lines, trackId: g.track.id)
+                .environmentObject(store)
+                .environmentObject(store.clock)
+        }
+    }
+
+    /** search hits: your songs first (with their best run), then YouTube */
+    @ViewBuilder private func results(_ songs: [GSSong]) -> some View {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        let mine = Array(library.filter { matches($0, q) }.prefix(25))
+        let ids = Set(mine.map(\.id))
+        let more = web.filter { !ids.contains($0.id) }
+        let bestOf = Dictionary(songs.map { ($0.track.id, $0.best) }, uniquingKeysWith: { a, _ in a })
+        VStack(alignment: .leading, spacing: 10) {
+            if mine.isEmpty && more.isEmpty {
+                Text(searching ? L("Suche …") : L("Nichts gefunden"))
+                    .font(.system(size: 13.5)).foregroundStyle(DS.C.text2)
+                    .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                    .glass(DS.R.md)
+            }
+            if !mine.isEmpty {
+                SectionHeader(title: L("Deine Songs"), icon: "music.note.list")
+                hitList(mine, bestOf)
+            }
+            if !more.isEmpty {
+                SectionHeader(title: "YouTube", icon: "magnifyingglass")
+                hitList(Array(more.prefix(20)), bestOf)
+            }
+        }
+        .padding(.horizontal, 18)
+    }
+
+    private func hitList(_ list: [Track], _ bestOf: [String: GSRun]) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(Array(list.enumerated()), id: \.element.id) { i, t in
+                GSHit(track: t, best: bestOf[t.id], loading: loadingId == t.id) { startGame(t) }
+                if i < list.count - 1 {
+                    Rectangle().fill(DS.C.hairline).frame(height: 0.5).padding(.leading, 70)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .glass(DS.R.md)
+    }
+}
+
+/** the game button of a row: a controller, a spinner while the lyrics load */
+private struct GSPlayButton: View {
+    let loading: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                if loading { ProgressView().controlSize(.small).tint(.white) }
+                else { Image(systemName: "gamecontroller.fill").font(.system(size: 13, weight: .bold)).foregroundStyle(DS.C.text) }
+            }
+            .frame(width: 34, height: 34)
+            .background(Circle().fill(Color.white.opacity(0.1)))
+        }
+        .buttonStyle(PressScale())
+    }
+}
+
+/** a search hit: cover, title, artist (+ the best run if played) – a tap opens the game */
+private struct GSHit: View {
+    @EnvironmentObject var store: AppStore
+    let track: Track
+    let best: GSRun?
+    let loading: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let p = prettify(track)
+        HStack(spacing: 12) {
+            CoverImage(id: track.id, radius: DS.R.xs).frame(width: 46, height: 46).saturation(store.coverSaturation)
+                .overlay(RoundedRectangle(cornerRadius: DS.R.xs, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(p.title).font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
+                Text(best.map { "\(GS_LABEL[$0.diff] ?? "") · \(Int(($0.p * 100).rounded(.down))) % · \(gsPct($0.a))" } ?? p.artist)
+                    .font(DS.F.sub).foregroundStyle(DS.C.text2).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            GSPlayButton(loading: loading, action: action)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: action)
     }
 }
 
@@ -147,6 +315,8 @@ private struct GSRow: View {
     let n: Int
     let song: GSSong
     let rank: String?
+    let loading: Bool
+    let action: () -> Void
 
     var body: some View {
         let p = prettify(song.track)
@@ -173,18 +343,12 @@ private struct GSRow: View {
                 GSChips(runs: song.runs, best: song.best)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                Haptics.touch()
-                if isCur { store.nowPlayingOpen = true } else { store.playList([song.track], start: 0); store.nowPlayingOpen = true }
-            } label: {
-                Image(systemName: "play.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(DS.C.text)
-                    .frame(width: 32, height: 32)
-                    .background(Circle().fill(Color.white.opacity(0.1)))
-            }
-            .buttonStyle(PressScale())
-            .padding(.top, 7)
+            GSPlayButton(loading: loading, action: action)
+                .padding(.top, 6)
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: action)
         .contextMenu { TrackMenuItems(track: song.track) }
     }
 }

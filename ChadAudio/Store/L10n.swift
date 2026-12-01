@@ -24,6 +24,8 @@ func L(_ de: String, _ vars: [String: Any] = [:]) -> String {
 
 private let EN: [String: String] = [
     "Game-Statistik": "Game stats",
+    "Song suchen und direkt spielen": "Find a song and play it",
+    "Für diesen Song gibt es keine synchronen Lyrics – das Game braucht sie.": "This song has no synced lyrics – the game needs them.",
     "Deine Genauigkeit, alle gespielten Songs und deine besten Läufe.": "Your accuracy, every song you played and your best runs.",
     "Gesamt-Genauigkeit": "Overall accuracy",
     "{n} Wörter gewertet": "{n} words judged",
