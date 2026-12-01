@@ -239,7 +239,7 @@ struct ModeButton: View {
         .frame(minWidth: 122, alignment: .leading)
         .glassButton(Capsule(), tint: m == .normal ? nil : mc.opacity(0.55)) {
             ZStack {
-                Capsule().fill(Color.white.opacity(0.07))
+                Capsule().fill(Color.black.opacity(0.25))
                 if m != .normal {
                     Capsule().fill(LinearGradient(colors: [mc.opacity(0.58), mc.opacity(0.26)], startPoint: .top, endPoint: .bottom))
                         .shadow(color: mc.opacity(0.6), radius: 12)
@@ -356,7 +356,7 @@ struct EightDButton: View {
 
     var body: some View {
         let on = store.settings.eightD
-        let ac = store.accentColor
+        let ac = store.colorful ? store.accentColor : Color.clear
         Button {
             Haptics.select()
             withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { store.settings.eightD.toggle() }
@@ -379,7 +379,7 @@ struct EightDButton: View {
             .frame(width: 36, height: 36)
             .glassButton(Circle(), tint: on ? ac.opacity(0.55) : nil) {
                 ZStack {
-                    Circle().fill(Color.white.opacity(0.07))
+                    Circle().fill(Color.black.opacity(0.25))
                     if on {
                         Circle().fill(LinearGradient(colors: [ac.opacity(0.55), ac.opacity(0.25)], startPoint: .top, endPoint: .bottom))
                             .shadow(color: ac.opacity(0.55), radius: 10)
@@ -403,7 +403,7 @@ struct AiMixButton: View {
 
     var body: some View {
         let on = store.settings.aiTransition
-        let ac = store.accentColor
+        let ac = store.colorful ? store.accentColor : Color.clear
         let mixing = store.mixFx != nil
         Button {
             Haptics.select()
@@ -422,7 +422,7 @@ struct AiMixButton: View {
             .frame(height: 36)
             .glassButton(Capsule(), tint: on ? ac.opacity(mixing ? 0.7 : 0.55) : nil) {
                 ZStack {
-                    Capsule().fill(Color.white.opacity(0.07))
+                    Capsule().fill(Color.black.opacity(0.25))
                     if on {
                         Capsule().fill(LinearGradient(colors: [ac.opacity(0.55), ac.opacity(0.25)], startPoint: .top, endPoint: .bottom))
                             .shadow(color: ac.opacity(mixing ? 0.85 : 0.45), radius: mixing ? 16 : 11)

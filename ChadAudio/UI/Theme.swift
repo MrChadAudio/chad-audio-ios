@@ -34,7 +34,7 @@ struct GlassModifier: ViewModifier {
     // a specular highlight in the top-left corner and a refractive rim that is brightest top-left and bottom-right.
     @ViewBuilder func body(content: Content) -> some View {
         #if compiler(>=6.2)
-        if #available(iOS 26, *) {
+        if #available(iOS 26, *), !lite {
             liquid(content)
         } else {
             classic(content)
@@ -79,7 +79,7 @@ struct GlassModifier: ViewModifier {
                     if lite {
                         // full player: the backdrop behind is already soft and dark – a tinted fill looks the
                         // same and spares a live blur per panel on every frame of the animated background
-                        shape.fill(Color(white: 0.16, opacity: clear ? 0.32 : 0.5))
+                        shape.fill(Color.black.opacity(clear ? 0.22 : 0.3))
                     } else if clear {
                         shape.fill(Material.ultraThinMaterial).opacity(strong ? 0.42 : 0.3)
                         shape.fill(Color(rgb: [10, 12, 30], opacity: strong ? 0.22 : 0.12))
@@ -92,9 +92,9 @@ struct GlassModifier: ViewModifier {
                     }
                     // frosted white body
                     shape.fill(LinearGradient(stops: [
-                        .init(color: .white.opacity(clear ? 0.07 : oled ? 0.06 : 0.13), location: 0),
-                        .init(color: .white.opacity(clear ? 0.025 : oled ? 0.02 : 0.06), location: 0.4),
-                        .init(color: .white.opacity(clear ? 0.015 : oled ? 0.012 : 0.045), location: 1),
+                        .init(color: .white.opacity(lite ? 0.04 : clear ? 0.07 : oled ? 0.06 : 0.13), location: 0),
+                        .init(color: .white.opacity(lite ? 0.01 : clear ? 0.025 : oled ? 0.02 : 0.06), location: 0.4),
+                        .init(color: .white.opacity(lite ? 0 : clear ? 0.015 : oled ? 0.012 : 0.045), location: 1),
                     ], startPoint: .top, endPoint: .bottom))
                     if let d = design {
                         // a design colours the glass itself (like the desktop designs' panels)
@@ -151,6 +151,17 @@ extension EnvironmentValues {
     }
 }
 
+/** glass button; in the full player (glassLite) a dark see-through button instead of Liquid Glass */
+private struct GlassButtonModifier<S: Shape, B: View>: ViewModifier {
+    let shape: S
+    let tint: Color?
+    let fallback: B
+    @Environment(\.glassLite) private var lite
+    func body(content: Content) -> some View {
+        content.glassButtonRaw(shape, tint: tint, lite: lite, fallback: fallback)
+    }
+}
+
 /** is a list scrolling right now? (only the background animations observe it) */
 final class ScrollActivity: ObservableObject {
     static let shared = ScrollActivity()
@@ -171,18 +182,22 @@ extension View {
 
     /** a button in Liquid Glass: iOS 26 real glass that reacts to the finger (tinted when on);
         before iOS 26 the given background */
-    @ViewBuilder func glassButton<S: Shape, B: View>(_ shape: S, tint: Color? = nil, @ViewBuilder fallback: () -> B) -> some View {
+    func glassButton<S: Shape, B: View>(_ shape: S, tint: Color? = nil, @ViewBuilder fallback: () -> B) -> some View {
+        modifier(GlassButtonModifier(shape: shape, tint: tint, fallback: fallback()))
+    }
+
+    @ViewBuilder fileprivate func glassButtonRaw<S: Shape, B: View>(_ shape: S, tint: Color?, lite: Bool, fallback: B) -> some View {
         #if compiler(>=6.2)
-        if #available(iOS 26, *) {
+        if #available(iOS 26, *), !lite {
             // never .interactive(): interactive glass takes the touch itself and the Button / tap gesture
             // underneath no longer fires (the game's Start button and its words were dead)
             self.glassEffect(tint.map { Glass.regular.tint($0) } ?? Glass.regular, in: shape)
                 .contentShape(shape)
         } else {
-            self.background { fallback() }
+            self.background { fallback }
         }
         #else
-        self.background { fallback() }
+        self.background { fallback }
         #endif
     }
 

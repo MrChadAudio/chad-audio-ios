@@ -1138,9 +1138,10 @@ private struct SungLine: View {
             VStack {
                 VStack(spacing: 4) {
                     Text(cur.isEmpty ? "♪" : cur)
-                        .font(.system(size: 22, weight: .heavy))
+                        .font(.system(size: 24, weight: .heavy))
                         .foregroundStyle(.white)
-                        .shadow(color: glow.opacity(0.7), radius: 12)
+                        .shadow(color: .white.opacity(0.55), radius: 14)
+                        .shadow(color: glow.opacity(0.5), radius: 26)
                         .multilineTextAlignment(.center)
                         .lineLimit(2).minimumScaleFactor(0.7)
                         .id(i)
@@ -1152,10 +1153,9 @@ private struct SungLine: View {
                         .blur(radius: 0.6)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.horizontal, 16).padding(.vertical, 12)
-                .glass(24)
+                .padding(.horizontal, 16).padding(.vertical, 6)
                 .animation(.spring(response: 0.4, dampingFraction: 0.85), value: i)
-                .padding(.top, 58)
+                .padding(.top, 66)
                 .padding(.horizontal, 6)
                 Spacer()
             }
