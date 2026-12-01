@@ -221,12 +221,12 @@ final class SongAnalyzer {
             d = min(d, P - d)
             return max(0, 1 - d / (P * 0.25))
         }
-        func total(_ bpm: Double) -> Double { comb(bpm, a0, a1).score * (0.5 + 0.5 * stability(bpm)) }
-        var pick = bestBpm, pickScore = total(bestBpm)
+        func tempoScore(_ bpm: Double) -> Double { comb(bpm, a0, a1).score * (0.5 + 0.5 * stability(bpm)) }
+        var pick = bestBpm, pickScore = tempoScore(bestBpm)
         for m in [0.5, 2.0, 2.0 / 3.0, 1.5] {
             let c = bestBpm * m
             guard c >= 68 && c <= 182 else { continue }
-            let sc = total(c)
+            let sc = tempoScore(c)
             // a related tempo has to be clearly better to win; inside 85…165 BPM it wins earlier (most music)
             let bias = (c >= 85 && c <= 165) && !(pick >= 85 && pick <= 165) ? 0.85 : 1.08
             if sc > pickScore * bias { pick = c; pickScore = sc }

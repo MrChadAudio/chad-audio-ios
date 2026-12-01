@@ -77,7 +77,7 @@ enum PortService {
         var list: [[String: Any]] = []
         if kind == "track" {
             let artists = ((e["artists"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }.joined(separator: ", ")
-            list = [["uri": e["uri"] ?? "", "title": e["name"] ?? e["title"] ?? "", "subtitle": artists.isEmpty ? (e["subtitle"] ?? "") : artists, "duration": num(e["duration"])]]
+            list = [["uri": e["uri"] ?? "", "title": e["name"] ?? e["title"] ?? "", "subtitle": artists.isEmpty ? ((e["subtitle"] as? String) ?? "") : artists, "duration": num(e["duration"])]]
         } else {
             list = (e["trackList"] as? [[String: Any]]) ?? []
         }
