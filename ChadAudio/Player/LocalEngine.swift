@@ -776,7 +776,7 @@ final class LocalEngine {
 
         var N = 0, len = 0.0, startA: Double
         if strategy == .atmos {
-            len = 11
+            len = 14.3
             let latest = end - (MIX_END + len) * speed
             startA = latest
             if a.outroAt < latest - 1, a.outroAt > a.dur * 0.72 { startA = a.outroAt }
@@ -784,11 +784,13 @@ final class LocalEngine {
             if startA < pos + 3 * speed { startA = pos + 3 * speed }
             let room = (end - startA) / speed - MIX_END
             if room < 5 { return nil }
-            len = max(5, min(11, room))
+            len = max(6.5, min(14.3, room))
         } else {
             let sizes = strategy == .blend ? [16, 12, 8, 6, 4] : [8, 6, 4]
             let maxSec: Double = strategy == .blend ? 22 : strategy == .bridge ? 20 : 17
-            N = sizes.first { Double($0) * barOut <= maxSec } ?? 4
+            let n0 = sizes.first { Double($0) * barOut <= maxSec } ?? 4
+            // ~30 % longer, spacier mixes, kept on an even number of bars (8 → 10, 12 → 16, 16 → 20)
+            N = max(n0 + 2, 2 * Int((Double(n0) * 0.65).rounded()))
             func need(_ n: Int) -> Double { (MIX_END + (Double(n) + 2.5) * barOut) * speed * rateAmax }
             var latest = phraseBefore(end - need(N))
             if latest < a.dur * 0.55 { latest = a.downbeat(atOrBefore: end - need(N)) }
@@ -808,7 +810,7 @@ final class LocalEngine {
                     // no room for bars – a short atmospheric blend
                     let room = (end - startA) / speed - MIX_END
                     if room < 5 { return nil }
-                    strategy = .atmos; len = min(11, room); N = 0
+                    strategy = .atmos; len = min(14.3, room); N = 0
                     useTP = false; bridgeA = 1; bridgeB = 1; matched = false; ratio = 1
                 }
             }
@@ -1006,7 +1008,7 @@ final class LocalEngine {
             tr?.bVoxIn = true
         }
         if !t.outStarted && bars >= max(t.swapAt / bar + 2, N - 3) {
-            startOut(2 * bar)
+            startOut(2.6 * bar)
         }
     }
 
@@ -1046,7 +1048,7 @@ final class LocalEngine {
             }
         } else {
             // bridge (keys clash): the old song leaves right away, the new one opens up after two bars
-            startOut(2 * bar)
+            startOut(2.6 * bar)
             at(el + 2 * bar) { [weak self] in self?.post(B, bar, [.mid: 0, .vox: 0]) }
             tr?.aVoxOut = true; tr?.bVoxIn = true
             tr?.endAt = el + 4 * bar + 0.3
