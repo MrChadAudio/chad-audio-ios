@@ -172,7 +172,9 @@ struct HeroCard: View {
                             .font(.system(size: 15, weight: .bold)).foregroundStyle(.black)
                             .contentTransition(.symbolEffect(.replace))
                             .frame(width: 40, height: 40)
-                            .background(Circle().fill(LinearGradient(colors: [.white, Color(white: 0.91)], startPoint: .top, endPoint: .bottom)))
+                            .glassButton(Circle(), tint: .white.opacity(0.92)) {
+                                Circle().fill(LinearGradient(colors: [.white, Color(white: 0.91)], startPoint: .top, endPoint: .bottom))
+                            }
                             .shadow(color: store.accentColor.opacity(store.colorful ? 0.75 : 0.45), radius: 12, y: 4)
                     }
                     .accessibilityLabel(isCur && store.playing ? L("Pause") : L("Abspielen"))
@@ -193,6 +195,7 @@ struct HeroCard: View {
         .background {
             BlurredCover(id: track.id, amount: 0.16, saturation: store.colorful ? 1.6 : 0)
                 .scaleEffect(1.3).opacity(0.35)
+                .clipShape(RoundedRectangle(cornerRadius: DS.R.xl, style: .continuous))
         }
         .glass(DS.R.xl, lifted: true)
         .overlay {

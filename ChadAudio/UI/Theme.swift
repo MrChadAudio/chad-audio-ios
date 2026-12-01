@@ -61,6 +61,8 @@ struct GlassModifier: ViewModifier {
         return content
             // a faint dark film keeps text readable on bright covers
             .background { shape.fill(Color.black.opacity(oled ? 0.3 : strong ? 0.16 : 0.08)).allowsHitTesting(false) }
+            // backgrounds inside the panel (a scaled blurred cover) must stay in its shape, like the old glass
+            .clipShape(shape)
             .glassEffect(.regular.tint(tint), in: shape)
     }
     #endif
