@@ -417,6 +417,7 @@ struct CardArt<Content: View>: View {
                     }
                     // shadow cast by a plain shape (cheap) instead of by the whole image content
                     shape.fill(Color.black).shadow(color: .black.opacity(0.45), radius: 12, y: 8)
+                        .padding(30).drawingGroup().padding(-30)
                 }
             }
     }

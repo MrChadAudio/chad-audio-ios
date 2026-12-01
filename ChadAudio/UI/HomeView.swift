@@ -141,6 +141,7 @@ struct HomeView: View {
                 BottomSpacer()
             }
         }
+        .pausesBackdrop()
         .scrollIndicators(.hidden)
     }
 }
@@ -157,8 +158,13 @@ struct HeroCard: View {
             CardArt(radius: DS.R.md) { CoverImage(id: track.id, radius: DS.R.md) }
                 .frame(width: 128, height: 128).saturation(store.coverSaturation)
                 .mixPulse(DS.R.md)
-                // desktop .hero__art: the cover throws light in the accent colour
-                .shadow(color: store.accentColor.opacity(store.colorful ? 0.55 : 0.2), radius: 22, y: 12)
+                // desktop .hero__art: the cover throws light in the accent colour (a shape in a texture, not a live shadow)
+                .background {
+                    RoundedRectangle(cornerRadius: DS.R.md, style: .continuous).fill(Color.black.opacity(0.4))
+                        .shadow(color: store.accentColor.opacity(store.colorful ? 0.55 : 0.2), radius: 22, y: 12)
+                        .padding(50).drawingGroup().padding(-50)
+                        .allowsHitTesting(false)
+                }
                 .id(track.id).transition(.opacity)
             VStack(alignment: .leading, spacing: 6) {
                 StatusPill(text: isCur ? (store.playing ? L("Wird abgespielt") : L("Pausiert")) : L("Weiterhören"),

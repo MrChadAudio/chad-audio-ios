@@ -14,6 +14,7 @@ struct PlaybackGlow: View {
     /** false while something opaque lies on top (the full player over the tabs) */
     var active = true
     @State private var visible = false
+    @ObservedObject private var scroll = ScrollActivity.shared
 
     /** a soft round glow: the colour falls off smoothly over the whole radius (looks blurred) */
     private static func soft(_ c: Color, _ o: Double) -> Gradient {
@@ -30,7 +31,7 @@ struct PlaybackGlow: View {
         let ca = store.glowA
         let cb = store.glowB
         let k = strength * max(0, min(100, store.settings.bgReact)) / 50
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !store.playing || !visible || !active)) { tl in
+        TimelineView(.animation(minimumInterval: 1 / 24, paused: !store.playing || !visible || !active || scroll.scrolling)) { tl in
             let t = tl.date.timeIntervalSinceReferenceDate
             Canvas { ctx, size in
                 let w = Double(size.width), h = Double(size.height)

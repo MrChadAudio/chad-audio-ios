@@ -75,6 +75,7 @@ struct DiscoverView: View {
                 BottomSpacer()
             }
         }
+        .pausesBackdrop()
         .scrollIndicators(.hidden)
     }
 }
@@ -131,6 +132,7 @@ struct GenreView: View {
             }
             .padding(.top, 8)
         }
+        .pausesBackdrop()
         .scrollIndicators(.hidden)
         .navigationTitle(L(g.name))
         .navigationBarTitleDisplayMode(.inline)

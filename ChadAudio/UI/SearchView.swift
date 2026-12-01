@@ -70,6 +70,7 @@ struct SearchView: View {
                 }
                 BottomSpacer()
             }
+            .pausesBackdrop()
             .scrollDismissesKeyboard(.immediately)
         }
         .task(id: text) {

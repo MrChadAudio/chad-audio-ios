@@ -151,13 +151,33 @@ extension EnvironmentValues {
     }
 }
 
+/** is a list scrolling right now? (only the background animations observe it) */
+final class ScrollActivity: ObservableObject {
+    static let shared = ScrollActivity()
+    @Published private(set) var scrolling = false
+    func set(_ on: Bool) { if scrolling != on { scrolling = on } }
+}
+
 extension View {
+    /** the animated background holds still while this scroll view moves (iOS 18+) */
+    @ViewBuilder func pausesBackdrop() -> some View {
+        if #available(iOS 18, *) {
+            self.onScrollPhaseChange { _, phase in ScrollActivity.shared.set(phase != .idle) }
+                .onDisappear { ScrollActivity.shared.set(false) }
+        } else {
+            self
+        }
+    }
+
     /** a button in Liquid Glass: iOS 26 real glass that reacts to the finger (tinted when on);
         before iOS 26 the given background */
     @ViewBuilder func glassButton<S: Shape, B: View>(_ shape: S, tint: Color? = nil, @ViewBuilder fallback: () -> B) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26, *) {
-            self.glassEffect(tint.map { Glass.regular.tint($0).interactive() } ?? Glass.regular.interactive(), in: shape)
+            // never .interactive(): interactive glass takes the touch itself and the Button / tap gesture
+            // underneath no longer fires (the game's Start button and its words were dead)
+            self.glassEffect(tint.map { Glass.regular.tint($0) } ?? Glass.regular, in: shape)
+                .contentShape(shape)
         } else {
             self.background { fallback() }
         }
@@ -252,12 +272,13 @@ struct AmbientBackground: View {
 struct StarField: View {
     private struct Star { var x, y, r, a, speed: Double }
     @State private var visible = false
+    @ObservedObject private var scroll = ScrollActivity.shared
     private static let stars: [Star] = (0..<160).map { _ in
         Star(x: .random(in: 0...1), y: .random(in: 0...1), r: .random(in: 0.4...1.6), a: .random(in: 0.25...0.9), speed: .random(in: 0.002...0.012))
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 24, paused: !visible)) { tl in
+        TimelineView(.animation(minimumInterval: 1 / 24, paused: !visible || scroll.scrolling)) { tl in
             Canvas { ctx, size in
                 let t = tl.date.timeIntervalSinceReferenceDate
                 for s in StarField.stars {

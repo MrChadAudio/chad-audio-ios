@@ -152,7 +152,10 @@ final class Downloads: ObservableObject {
         }
         do {
             let bytes = try await AudioFetcher.shared.download(id, to: file(id)) { [weak self] p in
-                Task { @MainActor in if self?.running.contains(id) == true { self?.progress[id] = p } }
+                Task { @MainActor in
+                    guard let self, self.running.contains(id) else { return }
+                    if p >= 1 || abs(p - (self.progress[id] ?? 0)) >= 0.02 { self.progress[id] = p }
+                }
             }
             let n = now()
             done[id] = DownloadedTrack(track: t, bytes: bytes, at: n, usedAt: n, pinned: pin)

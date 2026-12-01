@@ -30,6 +30,7 @@ struct LibraryView: View {
                 BottomSpacer()
             }
         }
+        .pausesBackdrop()
         .scrollIndicators(.hidden)
     }
 }
@@ -228,6 +229,7 @@ struct FavoritesView: View {
                 BottomSpacer()
             }
         }
+        .pausesBackdrop()
     }
 }
 
@@ -240,6 +242,7 @@ struct RecentView: View {
                 BottomSpacer()
             }
         }
+        .pausesBackdrop()
     }
 }
 
@@ -313,6 +316,7 @@ struct PlaylistDetailView: View {
 
                 BottomSpacer().listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
+            .pausesBackdrop()
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .environment(\.editMode, .constant(editing ? .active : .inactive))
@@ -399,6 +403,7 @@ struct CollectionView: View {
             }
             BottomSpacer()
         }
+        .pausesBackdrop()
         .scrollIndicators(.hidden)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
@@ -477,6 +482,7 @@ struct ArtistView: View {
             }
             BottomSpacer()
         }
+        .pausesBackdrop()
         .scrollIndicators(.hidden)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)

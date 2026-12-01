@@ -197,6 +197,7 @@ struct StarsSky: View {
     var react: Double = 0.5
     var active = true
     @State private var visible = false
+    @ObservedObject private var scroll = ScrollActivity.shared
     @State private var ready = SkyArt.shared.ready
 
     private struct Bright { var x, y, s, tw, sp: Double; var tint: Int }
@@ -206,7 +207,7 @@ struct StarsSky: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 24, paused: !visible || !ready || !active)) { tl in
+        TimelineView(.animation(minimumInterval: 1 / 24, paused: !visible || !ready || !active || scroll.scrolling)) { tl in
             Canvas { ctx, size in
                 let t = tl.date.timeIntervalSinceReferenceDate
                 let art = SkyArt.shared

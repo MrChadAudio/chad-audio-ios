@@ -178,6 +178,7 @@ struct SettingsView: View {
                 BottomSpacer()
             }
         }
+        .pausesBackdrop()
         .scrollIndicators(.hidden)
         .tint(store.accentInk)
     }
