@@ -1,8 +1,9 @@
 import SwiftUI
 
 /** Clean light glow in the background that pulses while music plays and fades out on pause.
- *  Note: it follows the play state, not the actual audio. iOS gives the app no access to the
- *  YouTube player's sound (WebKit bug 180696), so a real audio-reactive equalizer isn't possible.
+ *  Downloaded songs play through the app's own engine, so the glow follows the real music (level + bass).
+ *  While a song still streams from YouTube there is no access to its sound (WebKit bug 180696) – then it
+ *  pulses softly with the play state.
  *  Drawn in one Canvas at 24 fps and paused while off screen (it used to be three full-screen
  *  blended views redrawn at 30 fps on every page at once). */
 struct PlaybackGlow: View {
@@ -17,9 +18,12 @@ struct PlaybackGlow: View {
             let t = tl.date.timeIntervalSinceReferenceDate
             Canvas { ctx, size in
                 let w = Double(size.width), h = Double(size.height)
-                // soft "beat": a quick swell every ~0.95 s on top of a slow breath
-                let beat = pow(max(0, sin(t * .pi * 2 / 0.95)), 6)
-                let breath = 0.5 + 0.5 * sin(t * 0.7)
+                // downloaded song: the real music drives it (level + bass from the audio engine);
+                // YouTube stream: a soft "beat" every ~0.95 s on top of a slow breath
+                let meter = AudioMeter.shared
+                let live = meter.live
+                let beat = live ? pow(Double(meter.bass), 2.2) * 1.5 : pow(max(0, sin(t * .pi * 2 / 0.95)), 6)
+                let breath = live ? Double(meter.level) : 0.5 + 0.5 * sin(t * 0.7)
                 let level = (0.55 * breath + 0.45 * beat) * k
                 let glows: [(d: Double, op: Double, x: Double, y: Double)] = [
                     (w * (1.05 + 0.10 * level), 0.05 + 0.07 * level, w * (0.5 + 0.08 * sin(t * 0.23)), h * 0.18),

@@ -171,6 +171,7 @@ struct NowPlayingView: View {
                 progress.padding(.top, 10)
                 transport
                 ModeButtons().padding(.top, 4)
+                FxChips().padding(.top, 8)
                 tabBar.padding(.top, 10)
                 Group {
                     switch tab {
@@ -432,6 +433,73 @@ struct ModeButtons: View {
             Capsule().fill(store.accentColor)
                 .overlay(Capsule().strokeBorder(Color.white.opacity(store.accentIsDark ? 0.45 : 0), lineWidth: 1))
                 .shadow(color: store.accentInk.opacity(0.25), radius: 10)
+        }
+    }
+}
+
+// MARK: - Pro effects + where the song plays from
+
+/** 8D and AI transition on / off, and a badge: "Datei" (effects active) or the download progress */
+struct FxChips: View {
+    @EnvironmentObject var store: AppStore
+    @ObservedObject private var dl = Downloads.shared
+
+    var body: some View {
+        HStack(spacing: 8) {
+            chip("8D", icon: "headphones", on: store.settings.eightD) { store.settings.eightD.toggle() }
+            chip(L("KI-Übergang"), icon: "wand.and.stars", on: store.settings.aiTransition) { store.settings.aiTransition.toggle() }
+            Spacer(minLength: 4)
+            status
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        if let id = store.current?.id {
+            if store.isLocal {
+                Label(L("Datei"), systemImage: "checkmark.circle.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(store.accentInk)
+            } else if let p = dl.progress[id] {
+                HStack(spacing: 6) {
+                    ProgressRing(value: p).frame(width: 13, height: 13)
+                    Text(L("Lädt")).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(DS.C.text2)
+                }
+            } else {
+                Label("Stream", systemImage: "dot.radiowaves.left.and.right")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(DS.C.text3)
+            }
+        }
+    }
+
+    private func chip(_ title: String, icon: String, on: Bool, _ act: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.select()
+            withAnimation(DS.A.smooth) { act() }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 11, weight: .bold))
+                Text(title).font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(on ? Color.white : DS.C.text2)
+            .padding(.horizontal, 11).frame(height: 28)
+            .background { if on { Capsule().fill(store.accentColor.opacity(store.colorful ? 0.45 : 0.25)) } }
+            .glass(14)
+            .overlay(Capsule().strokeBorder(Color.white.opacity(on ? 0.6 : 0), lineWidth: 1))
+        }
+        .buttonStyle(PressScale())
+    }
+}
+
+/** small circular progress (downloads) */
+struct ProgressRing: View {
+    var value: Double
+    var body: some View {
+        ZStack {
+            Circle().stroke(Color.white.opacity(0.18), lineWidth: 2)
+            Circle().trim(from: 0, to: max(0.04, min(1, value)))
+                .stroke(Color.white.opacity(0.9), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
         }
     }
 }

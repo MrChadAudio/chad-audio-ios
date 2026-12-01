@@ -19,11 +19,26 @@ struct SettingsView: View {
                         .pickerStyle(.segmented)
                     }
                     VStack(alignment: .leading, spacing: 10) {
+                        Text("Designs").font(.subheadline.weight(.semibold))
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 8) {
+                            ForEach(DESIGNS) { d in
+                                let on = store.settings.design == d.id
+                                Button {
+                                    Haptics.select()
+                                    withAnimation(DS.A.smooth) { store.settings.design = on ? nil : d.id }
+                                } label: { DesignSwatch(d: d, active: on) }
+                                .buttonStyle(PressScale())
+                            }
+                        }
+                        Text(L("Ein Design färbt die ganze App in zwei passende Farben. „Stars“: schwarzer Sternenhimmel mit Galaxie. Nochmal tippen schaltet es aus."))
+                            .font(.caption).foregroundStyle(Color.dim)
+                    }
+                    VStack(alignment: .leading, spacing: 10) {
                         Text(L("Akzentfarbe")).font(.subheadline.weight(.semibold))
                         HStack(spacing: 10) {
                             ForEach(ACCENT_OPTIONS, id: \.self) { opt in
                                 let on = store.settings.accent == opt
-                                Button { withAnimation(DS.A.smooth) { store.settings.accent = opt } } label: {
+                                Button { withAnimation(DS.A.smooth) { store.settings.accent = opt; store.settings.design = nil } } label: {
                                     HStack(spacing: 8) {
                                         if opt == "auto" {
                                             Circle().fill(AngularGradient(colors: [Color(hex: "#8a9aff"), Color(hex: "#be8cff"), Color(hex: "#ff7a9a"), Color(hex: "#ffc46b"), Color(hex: "#6bffc4"), Color(hex: "#8a9aff")], center: .center))
@@ -72,9 +87,9 @@ struct SettingsView: View {
                 group(L("Wiedergabe"), icon: "play.circle.fill") {
                     Toggle(L("Autoplay – ähnliche Songs weiterspielen"), isOn: $store.settings.autoplay)
                         // a white switch track would hide the white knob
-                        .tint(store.settings.accent == "auto" ? store.accentInk : Color(white: 0.42))
+                        .tint(store.colorful ? store.accentInk : Color(white: 0.42))
                     Toggle(L("Haptisches Feedback"), isOn: $haptics)
-                        .tint(store.settings.accent == "auto" ? store.accentInk : Color(white: 0.42))
+                        .tint(store.colorful ? store.accentInk : Color(white: 0.42))
                         .onChange(of: haptics) { _, on in if on { Haptics.tap() } }
                         .onChange(of: store.settings.autoplay) { _, _ in Haptics.select() }
                         .onChange(of: store.settings.theme) { _, _ in Haptics.select() }
@@ -83,9 +98,32 @@ struct SettingsView: View {
                     rateSlider(L("Tempo Speed Up"), value: $store.settings.speedRate, range: RATE_RANGE[.speed]!)
                 }
 
+                group("Pro Sound", icon: "waveform") {
+                    Toggle(L("KI-Übergang"), isOn: $store.settings.aiTransition)
+                        .tint(store.colorful ? store.accentInk : Color(white: 0.42))
+                        .onChange(of: store.settings.aiTransition) { _, _ in Haptics.select() }
+                    Text(L("Wie am PC: Der nächste Song wird im Takt eingemischt – Tempo angeglichen, Bass-Wechsel auf dem Taktstrich, Hall auf dem alten Song."))
+                        .font(.caption).foregroundStyle(Color.dim)
+                    Toggle("8D Audio", isOn: $store.settings.eightD)
+                        .tint(store.colorful ? store.accentInk : Color(white: 0.42))
+                        .onChange(of: store.settings.eightD) { _, _ in Haptics.select() }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(L("Hall bei Slowed")).font(.subheadline)
+                            Spacer()
+                            Text("\(Int((store.settings.reverb * 100).rounded())) %").font(.subheadline.monospacedDigit()).foregroundStyle(Color.dim)
+                        }
+                        Slider(value: $store.settings.reverb, in: 0...0.6, step: 0.01)
+                            .onChange(of: Int(store.settings.reverb * 20)) { _, _ in Haptics.tick() }
+                    }
+                    Text(L("Effekte, 8D und Übergänge wirken auf gespeicherte Songs. Jeder Song wird beim ersten Abspielen automatisch gespeichert und wechselt dann sekundengenau auf die Datei."))
+                        .font(.caption).foregroundStyle(Color.dim)
+                    StorageRow()
+                }
+
                 group("Lyrics", icon: "quote.bubble.fill") {
                     Toggle(L("Kino-Modus"), isOn: $store.settings.lyricsCinema)
-                        .tint(store.settings.accent == "auto" ? store.accentInk : Color(white: 0.42))
+                        .tint(store.colorful ? store.accentInk : Color(white: 0.42))
                         .onChange(of: store.settings.lyricsCinema) { _, _ in Haptics.select() }
                     Text(L("Live-Lyrics im Vollbild: Cover als Hintergrund, Sternenstaub und jedes Wort leuchtet auf, sobald es gesungen wird. Öffnen über den Kino-Knopf im Lyrics-Tab."))
                         .font(.caption).foregroundStyle(Color.dim)
@@ -107,16 +145,16 @@ struct SettingsView: View {
                     .font(.subheadline.weight(.semibold))
                 }
 
-                group(L("Über Chad Audio"), icon: "info.circle.fill") {
+                group(L("Über Chad Audio Pro"), icon: "info.circle.fill") {
                     HStack(spacing: 14) {
                         Image("ChadFace").resizable().scaledToFill().frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 14))
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Chad Audio for iPhone").font(.headline)
+                            Text("Chad Audio Pro for iPhone").font(.headline)
                             Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")")
                                 .font(.caption).foregroundStyle(Color.dim)
                         }
                     }
-                    Text(L("Musik über den offiziellen YouTube-Player. Liedtexte von lrclib.net."))
+                    Text(L("Songs starten sofort über YouTube und werden im Hintergrund gespeichert; danach laufen sie über die eigene Audio-Engine mit allen Effekten. Liedtexte von lrclib.net."))
                         .font(.caption).foregroundStyle(Color.dim)
                     Text(L("Mit kostenloser Apple-ID installiert: Die App muss alle 7 Tage mit Sideloadly neu installiert werden. Deine Bibliothek bleibt dabei erhalten."))
                         .font(.caption).foregroundStyle(Color.dim)
@@ -127,6 +165,33 @@ struct SettingsView: View {
         }
         .scrollIndicators(.hidden)
         .tint(store.accentInk)
+    }
+
+    private struct StorageRow: View {
+        @EnvironmentObject var store: AppStore
+        @ObservedObject private var dl = Downloads.shared
+        var body: some View {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(L("Gespeicherte Songs")).font(.subheadline)
+                    Spacer()
+                    Text("\(dl.done.count) · \(ByteCountFormatter.string(fromByteCount: Int64(dl.totalBytes), countStyle: .file))")
+                        .font(.subheadline.monospacedDigit()).foregroundStyle(Color.dim)
+                }
+                if !dl.progress.isEmpty {
+                    Text(L("{n} werden gerade geladen …", ["n": dl.progress.count])).font(.caption).foregroundStyle(Color.dim)
+                }
+                Button(L("Gespeicherte Songs löschen"), role: .destructive) {
+                    store.confirm = ConfirmState(title: L("Gespeicherte Songs löschen?"),
+                                                 text: L("Alle gespeicherten Audiodateien werden entfernt. Deine Playlists bleiben, die Songs werden beim nächsten Abspielen neu geladen."),
+                                                 confirm: L("Löschen"), danger: true) {
+                        Downloads.shared.removeAll(except: store.isLocal ? store.current?.id : nil)
+                    }
+                }
+                .font(.subheadline.weight(.semibold))
+                .disabled(dl.done.isEmpty)
+            }
+        }
     }
 
     private func group<C: View>(_ title: String, icon: String, @ViewBuilder _ content: () -> C) -> some View {

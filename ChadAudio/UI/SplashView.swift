@@ -23,7 +23,7 @@ struct SplashView: View {
                     .scaleEffect(appear ? 1 : 0.82)
 
                 VStack(spacing: 6) {
-                    Text("Chad Audio")
+                    Text("Chad Audio Pro")
                         .font(.system(size: 34, weight: .bold))
                         .foregroundStyle(.white)
                     Text("by Xanthane")

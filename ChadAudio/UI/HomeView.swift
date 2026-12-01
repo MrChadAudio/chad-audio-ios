@@ -253,7 +253,7 @@ struct WelcomeCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 Image("ChadFace").resizable().scaledToFill().frame(width: 54, height: 54).clipShape(Circle())
-                Text(L("Willkommen bei Chad Audio").uppercased()).font(.system(size: 11, weight: .bold)).tracking(1.3).foregroundStyle(store.accentInk)
+                Text(L("Willkommen bei Chad Audio Pro").uppercased()).font(.system(size: 11, weight: .bold)).tracking(1.3).foregroundStyle(store.accentInk)
             }
             Text(L("Deine Musik. In einem neuen Licht.")).font(.system(size: 24, weight: .heavy))
             Text(L("Suche nach Songs, Künstlern und Playlists – und erlebe jeden Track in drei Modi: Normal, Slowed + Reverb und Speed Up."))

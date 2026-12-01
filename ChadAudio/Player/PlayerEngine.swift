@@ -81,6 +81,25 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
     func pause() { wantPlaying = false; js("pause()") }
     func seek(_ s: Double) { js("seek(\(max(0, s)))") }
 
+    /** the downloaded file took over: the web player goes quiet (and stays out of the background resume) */
+    func suspend() {
+        wantPlaying = false
+        pending = nil
+        loadedId = ""
+        js("stop()")
+    }
+
+    /** exact position + whether it is audible right now (for the hand-over to the downloaded file) */
+    func currentTime(_ done: @escaping (Double, Bool) -> Void) {
+        let want = wantPlaying
+        webView.evaluateJavaScript("(function(){try{if(!ready||!player||!player.getCurrentTime)return [-1,-1];return [player.getCurrentTime()||0,player.getPlayerState()]}catch(e){return [-1,-1]}})()") { r, _ in
+            let a = r as? [Any] ?? []
+            let pos = (a.first as? NSNumber)?.doubleValue ?? -1
+            let st = (a.count > 1 ? a[1] as? NSNumber : nil)?.intValue ?? -1
+            done(pos, st == 1 || (want && (st == 3 || st == -1 || st == 5)))
+        }
+    }
+
     func setFx(_ f: FxConfig) {
         fx = f
         sendFx()
@@ -163,7 +182,7 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         // the web process was killed (memory pressure) – rebuild the player and continue
         ready = false
-        if let s = store, let cur = s.current {
+        if let s = store, let cur = s.current, !s.isLocal {
             pending = (cur, wantPlaying, s.position)
         }
         webView.loadHTMLString(PlayerEngine.html, baseURL: URL(string: PlayerEngine.origin))
@@ -202,6 +221,7 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
     function play(){if(ready)player.playVideo();}
     function pause(){if(ready)player.pauseVideo();}
     function seek(s){if(ready)player.seekTo(s,true);}
+    function stop(){pending=null;if(ready){try{player.stopVideo()}catch(e){}}}
     function setFx(c){fx=c;sendFx();}
     function sendFx(){
       var f=document.getElementById('p');
@@ -304,7 +324,7 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
           var k=(cfg.title||'')+'|'+(cfg.artist||'')+'|'+(cfg.art||'');
           if(cfg.title&&k!==metaKey&&window.MediaMetadata){
             metaKey=k;
-            ms.metadata=new MediaMetadata({title:cfg.title,artist:cfg.artist||'',album:'Chad Audio',
+            ms.metadata=new MediaMetadata({title:cfg.title,artist:cfg.artist||'',album:'Chad Audio Pro',
               artwork:cfg.art?[{src:cfg.art,sizes:'480x360',type:'image/jpeg'}]:[]});
           }
         }catch(e){}

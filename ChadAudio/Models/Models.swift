@@ -82,6 +82,17 @@ struct Playlist: Codable, Identifiable, Hashable {
     var tracks: [Track]
     var createdAt: Double
     var updatedAt: Double
+    /** imported playlist: where it came from (for "update") */
+    var source: PlaylistSource? = nil
+}
+
+struct PlaylistSource: Codable, Hashable {
+    var url: String
+    var kind: String          // spotify | youtube
+    /** source items already handled (so an update only adds new songs) */
+    var seen: [String] = []
+    /** songs that could not be found on YouTube */
+    var missing: [String] = []
 }
 
 struct HistoryEntry: Codable, Hashable {
@@ -106,6 +117,12 @@ struct Settings: Codable, Equatable {
     var lyricsCinema: Bool = true
     /** how strongly the background glow pulses (0 = calm, 100 = strongest; 50 = the original look) */
     var bgReact: Double = 50
+    /** Pro: AI transition between downloaded songs (tempo matched, on the beat – like the desktop) */
+    var aiTransition: Bool = true
+    /** Pro: 8D audio on downloaded songs */
+    var eightD: Bool = false
+    /** desktop colour design (polar, flamingo, crimson, forest, stars) – nil = the normal look */
+    var design: String? = nil
 
     init() {}
 
@@ -126,6 +143,9 @@ struct Settings: Codable, Equatable {
         language = (try? c.decodeIfPresent(LanguageSetting.self, forKey: .language)) ?? d.language
         lyricsCinema = (try? c.decodeIfPresent(Bool.self, forKey: .lyricsCinema)) ?? d.lyricsCinema
         bgReact = (try? c.decodeIfPresent(Double.self, forKey: .bgReact)) ?? d.bgReact
+        aiTransition = (try? c.decodeIfPresent(Bool.self, forKey: .aiTransition)) ?? d.aiTransition
+        eightD = (try? c.decodeIfPresent(Bool.self, forKey: .eightD)) ?? d.eightD
+        design = (try? c.decodeIfPresent(String.self, forKey: .design)) ?? d.design
     }
 }
 

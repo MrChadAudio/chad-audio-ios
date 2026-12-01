@@ -227,6 +227,14 @@ struct TrackMenuItems: View {
                 ? Label(L("Aus Favoriten entfernen"), systemImage: "heart.slash")
                 : Label(L("Zu Favoriten hinzufügen"), systemImage: "heart")
         }
+        if Downloads.shared.has(track.id) {
+            Button(role: .destructive) {
+                if !(store.isLocal && store.current?.id == track.id) { Downloads.shared.remove(track.id) }
+                else { store.toast(L("Läuft gerade – nach dem Song entfernen")) }
+            } label: { Label(L("Download entfernen"), systemImage: "arrow.down.circle.dotted") }
+        } else {
+            Button { Downloads.shared.download([track]); store.toast(L("Wird gespeichert …"), .success) } label: { Label(L("Herunterladen"), systemImage: "arrow.down.circle") }
+        }
         Button { Task { await store.songRadio(track) } } label: { Label(L("Song-Radio starten"), systemImage: "dot.radiowaves.left.and.right") }
         if let cid = track.channelId, !cid.isEmpty {
             Button { store.open(.artist(id: cid, title: prettify(track).artist)) } label: { Label(L("Zum Künstler"), systemImage: "person.crop.circle") }
@@ -234,6 +242,19 @@ struct TrackMenuItems: View {
         ShareLink(item: ytWatchURL(track.id)) { Label(L("Link teilen"), systemImage: "square.and.arrow.up") }
         if let pid = playlistId, let i = playlistIndex {
             Button(role: .destructive) { store.removeFromPlaylist(pid, at: IndexSet(integer: i)) } label: { Label(L("Aus Playlist entfernen"), systemImage: "trash") }
+        }
+    }
+}
+
+/** saved on the iPhone (arrow) or loading (ring) */
+struct DLBadge: View {
+    @ObservedObject private var dl = Downloads.shared
+    var id: String
+    var body: some View {
+        if let p = dl.progress[id] {
+            ProgressRing(value: p).frame(width: 12, height: 12)
+        } else if dl.has(id) {
+            Image(systemName: "arrow.down.circle.fill").font(.system(size: 12)).foregroundStyle(Color.dim)
         }
     }
 }
@@ -270,6 +291,7 @@ struct TrackRow: View {
             if store.isFav(track.id) {
                 Image(systemName: "heart.fill").font(.caption).foregroundStyle(store.accentInk)
             }
+            DLBadge(id: track.id)
             if track.duration > 0 {
                 Text(fmtTime(track.duration)).font(.caption.monospacedDigit()).foregroundStyle(Color.faint)
             }
@@ -640,6 +662,12 @@ struct BrandHeader: View {
                 .font(.system(size: 17))
                 .kerning(-0.3)
                 .shadow(color: .white.opacity(0.35), radius: 9)
+            Text("PRO")
+                .font(.system(size: 9.5, weight: .heavy)).tracking(1.2)
+                .foregroundStyle(store.onAccent)
+                .padding(.horizontal, 6).padding(.vertical, 2.5)
+                .background(Capsule().fill(store.accentColor))
+                .overlay(Capsule().strokeBorder(Color.white.opacity(store.accentIsDark ? 0.5 : 0.25), lineWidth: 1))
         }
     }
 }

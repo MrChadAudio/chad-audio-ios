@@ -90,28 +90,36 @@ struct AmbientBackground: View {
     @State private var visible = false
 
     var body: some View {
+        let d = store.design
+        let stars = d?.id == "stars"
         ZStack {
-            base
-            if let id = store.current?.id, store.settings.theme != .space {
+            if let d { DesignBackdrop(d: d) } else { base }
+            if let id = store.current?.id, store.settings.theme != .space || d != nil {
                 // desktop .ambient__cover: the cover, heavily blurred and saturated, washing the whole screen
                 // pre-blurred cached bitmap (a live blur 70 here was the biggest GPU cost of the app);
-                // the backdrop stays monochrome unless the accent follows the cover
+                // the backdrop stays monochrome unless the accent follows the cover; a design keeps it faint
                 BlurredCover(id: id, amount: 0.2, saturation: store.colorful ? 1.5 : 0, brightness: -0.05)
                     .scaleEffect(1.2)
-                    .opacity(store.settings.theme == .oled ? 0.25 : (store.colorful ? 0.55 : 0.3))
+                    .opacity(d != nil ? (stars ? 0.05 : 0.1) : store.settings.theme == .oled ? 0.25 : (store.colorful ? 0.55 : 0.3))
                     .id(id)
                     .transition(.opacity)
             }
-            // nebula haze in the accent colours for depth
-            RadialGradient(colors: [store.accentColor.opacity(store.colorful ? 0.16 : 0.05), .clear], center: UnitPoint(x: 0.85, y: 0.12), startRadius: 0, endRadius: 380)
-            RadialGradient(colors: [store.accent2Color.opacity(store.colorful ? 0.12 : 0), .clear], center: UnitPoint(x: 0.1, y: 0.85), startRadius: 0, endRadius: 360)
+            if !stars {
+                // nebula haze in the accent colours for depth
+                RadialGradient(colors: [store.accentColor.opacity(store.colorful ? 0.16 : 0.05), .clear], center: UnitPoint(x: 0.85, y: 0.12), startRadius: 0, endRadius: 380)
+                RadialGradient(colors: [store.accent2Color.opacity(store.colorful ? 0.12 : 0), .clear], center: UnitPoint(x: 0.1, y: 0.85), startRadius: 0, endRadius: 360)
+            }
             if visible {
                 // animated layers only run while this page is on screen (every tab / pushed page has its own background)
-                PlaybackGlow()
-                if store.settings.theme == .space { StarField() }
+                if stars {
+                    StarsSky(react: store.settings.bgReact / 100)
+                } else {
+                    PlaybackGlow()
+                    if store.settings.theme == .space { StarField() }
+                }
             }
             // frosted white haze at the top (desktop .ambient__vignette), fading into a darker bottom
-            if store.settings.theme == .deep {
+            if store.settings.theme == .deep && d == nil {
                 RadialGradient(colors: [.white.opacity(0.10), .clear], center: UnitPoint(x: 0.3, y: 0), startRadius: 0, endRadius: 520)
             }
             LinearGradient(colors: [.clear, Color.black.opacity(0.45)], startPoint: .center, endPoint: .bottom)

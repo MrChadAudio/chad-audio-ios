@@ -60,7 +60,11 @@ struct FavoritesContent: View {
                     PillButton(title: L("Abspielen"), icon: "play.fill", primary: true) { store.playList(store.favorites) }
                     PillButton(title: "Shuffle", icon: "shuffle") { store.playList(store.favorites.shuffled()) }
                     Spacer()
+                    DownloadListButton(tracks: store.favorites)
+                }
+                HStack(spacing: 10) {
                     Text("\(store.favorites.count) Songs").font(.footnote).foregroundStyle(Color.dim)
+                    DownloadStatusLine(tracks: store.favorites)
                 }
                 LazyVStack(spacing: 10) {
                     ForEach(Array(store.favorites.enumerated()), id: \.element.id) { i, t in
@@ -90,6 +94,22 @@ struct PlaylistsContent: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(PlainPress())
+            Button { store.promptImport() } label: {
+                HStack(spacing: 14) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.08))
+                        Image(systemName: "square.and.arrow.down.on.square").font(.title3.weight(.bold)).foregroundStyle(store.accentInk)
+                    }
+                    .frame(width: 60, height: 60)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L("Playlist übertragen")).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.ink)
+                        Text(L("Von Spotify oder YouTube")).font(.system(size: 13)).foregroundStyle(Color.dim)
+                    }
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainPress())
             smartRow(title: L("Lieblingssongs"), icon: "heart.fill", count: store.favorites.count, cover: store.favorites) {
                 store.open(.favorites)
             }
@@ -102,7 +122,13 @@ struct PlaylistsContent: View {
                         PlaylistArt(tracks: p.tracks, radius: 12).frame(width: 60, height: 60)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(p.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.ink).lineLimit(1)
-                            Text("\(p.tracks.count) Songs").font(.system(size: 13)).foregroundStyle(Color.dim)
+                            HStack(spacing: 6) {
+                                Text("\(p.tracks.count) Songs").font(.system(size: 13)).foregroundStyle(Color.dim)
+                                if Downloads.shared.allPinned(p.tracks) {
+                                    Image(systemName: "arrow.down.circle.fill").font(.system(size: 12)).foregroundStyle(Color.dim)
+                                }
+                                if store.porting[p.id] != nil { ProgressView().controlSize(.mini) }
+                            }
                         }
                         Spacer()
                         Image(systemName: "chevron.right").foregroundStyle(Color.faint)
@@ -236,13 +262,36 @@ struct PlaylistDetailView: View {
                             Text(p.name).font(.system(size: 24, weight: .heavy)).lineLimit(2)
                             Text("\(p.tracks.count) Songs · \(fmtTime(p.tracks.reduce(0) { $0 + $1.duration }))")
                                 .font(.footnote).foregroundStyle(Color.dim)
+                            DownloadStatusLine(tracks: p.tracks)
                         }
                     }
                     HStack(spacing: 10) {
                         PillButton(title: L("Abspielen"), icon: "play.fill", primary: true) { store.playList(p.tracks) }
                         PillButton(title: "Shuffle", icon: "shuffle") { store.playList(p.tracks.shuffled()) }
+                        Spacer()
+                        DownloadListButton(tracks: p.tracks)
                     }
                     .disabled(p.tracks.isEmpty)
+                    if let pr = store.porting[p.id] {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ProgressView(value: Double(pr.done), total: Double(max(pr.total, 1))).tint(store.accentInk)
+                            Text(L("Songs werden gesucht … {n}/{m} ({f} gefunden)", ["n": pr.done, "m": pr.total, "f": pr.found]))
+                                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.dim)
+                        }
+                    }
+                    if let miss = p.source?.missing, !miss.isEmpty, store.porting[p.id] == nil {
+                        DisclosureGroup {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(Array(miss.enumerated()), id: \.offset) { _, m in
+                                    Text(m).font(.system(size: 12)).foregroundStyle(Color.dim).lineLimit(1)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        } label: {
+                            Text(L("{n} Songs nicht gefunden", ["n": miss.count])).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.dim)
+                        }
+                        .tint(Color.dim)
+                    }
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -274,6 +323,10 @@ struct PlaylistDetailView: View {
                     Menu {
                         Button { editing.toggle() } label: { Label(editing ? L("Fertig") : L("Reihenfolge bearbeiten"), systemImage: "arrow.up.arrow.down") }
                         Button { store.addToQueue(p.tracks) } label: { Label(L("Zur Warteschlange hinzufügen"), systemImage: "text.badge.plus") }
+                        if p.source != nil {
+                            Button { Task { await store.refreshImported(p.id) } } label: { Label(L("Aktualisieren"), systemImage: "arrow.clockwise") }
+                                .disabled(store.porting[p.id] != nil)
+                        }
                         Button {
                             store.prompt = PromptState(title: L("Playlist umbenennen"), placeholder: L("Name der Playlist"), initial: p.name, confirm: L("Speichern")) { name in
                                 store.renamePlaylist(p.id, name)
@@ -333,6 +386,7 @@ struct CollectionView: View {
                         }
                         .foregroundStyle(Color.ink)
                         .accessibilityLabel(L("In Bibliothek speichern"))
+                        DownloadListButton(tracks: pl.tracks)
                     }
                     LazyVStack(spacing: 10) {
                         ForEach(Array(pl.tracks.enumerated()), id: \.element.id) { i, t in

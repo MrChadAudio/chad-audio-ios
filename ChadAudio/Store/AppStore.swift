@@ -78,11 +78,19 @@ final class AppStore: ObservableObject {
     @Published var prompt: PromptState? = nil
     @Published var confirm: ConfirmState? = nil
     @Published var sheet: SheetKind? = nil
+    /** playlists being imported right now (id → progress) */
+    @Published var porting: [String: PortProgress] = [:]
 
     enum SheetKind: String, Identifiable { case queue, lyrics; var id: String { rawValue } }
 
     let engine = PlayerEngine()
+    /** Pro: downloaded songs play here (effects, 8D, AI transition) */
+    let local = LocalEngine()
     let nowPlaying = NowPlayingCenter()
+    /** the current song plays from the downloaded file (not the YouTube player) */
+    @Published private(set) var isLocal = false
+    /** a song YouTube refused to embed – it starts as soon as its download is done */
+    private var awaitingDownload: String?
 
     private var resumeAt: Double = 0
     private var saveTask: Task<Void, Never>? = nil
@@ -105,9 +113,11 @@ final class AppStore: ObservableObject {
         return Color(rgb: c.map { $0 * 0.55 + 255 * 0.45 })
     }
     /** second accent (hue-shifted, like --accent-2) for gradients and the ambient nebula */
-    var accent2Color: Color { Color(rgb: accent2(accent)) }
-    /** desktop look: covers and backdrop in colour when the accent follows the cover, monochrome otherwise */
-    var colorful: Bool { settings.accent == "auto" }
+    var accent2Color: Color { Color(rgb: design?.b ?? accent2(accent)) }
+    /** the active desktop design (Polar, Flamingo, Crimson, Forest, Stars) */
+    var design: Design? { designById(settings.design) }
+    /** desktop look: covers and backdrop in colour when the accent follows the cover (or a design), monochrome otherwise */
+    var colorful: Bool { settings.accent == "auto" || design != nil }
     var coverSaturation: Double { colorful ? 1 : 0 }
     /** text / icon colour on top of an accent fill */
     var onAccent: Color { accentLuma > 0.6 ? .black : .white }
@@ -133,14 +143,26 @@ final class AppStore: ObservableObject {
         }
     }
 
+    /** reverb of the downloaded-file engine: Slowed + Reverb uses the reverb setting (desktop: 30 %) */
+    var localWet: Double { settings.mode == .slowed ? settings.reverb : 0 }
+
+    private func applyLocalFx() {
+        local.setMode(rate: fxConfig.rate, reverb: localWet)
+        local.set8D(settings.eightD)
+    }
+
     init() {
         load()
         Lang.current = lang
         engine.store = self
+        local.store = self
         nowPlaying.setup(self)
         engine.setFx(fxConfig)
+        applyLocalFx()
+        Downloads.shared.onFinished = { [weak self] id in self?.downloadFinished(id) }
+        Downloads.shared.onFailed = { [weak self] id in self?.downloadFailed(id) }
         if let cur = current {
-            engine.load(cur, autoplay: false, startAt: resumeAt)
+            startTrack(cur, autoplay: false, at: resumeAt)
             position = resumeAt
             duration = cur.duration
             updateAccent()
@@ -199,8 +221,122 @@ final class AppStore: ObservableObject {
         duration = t.duration
         buffering = true
         resumeAt = 0
-        engine.load(t, autoplay: autoplay, startAt: 0)
+        startTrack(t, autoplay: autoplay, at: 0)
         if same { trackChanged() }
+    }
+
+    /** downloaded → own engine (effects); otherwise the YouTube player plays while the download runs */
+    private func startTrack(_ t: Track, autoplay: Bool, at: Double) {
+        awaitingDownload = nil
+        if let url = Downloads.shared.localURL(t.id), local.load(t, url: url, at: at, autoplay: autoplay) {
+            setLocal(true)
+            Downloads.shared.ensure(t) // marks it as recently used
+            buffering = false
+        } else {
+            setLocal(false)
+            engine.load(t, autoplay: autoplay, startAt: at)
+            Downloads.shared.ensure(t, urgent: true)
+        }
+        prefetch()
+    }
+
+    private func setLocal(_ on: Bool) {
+        if on {
+            if !isLocal { isLocal = true }
+            engine.suspend()
+            // the engine reported its state before the flag was set – take it over now
+            localState(playing: local.playing)
+        } else {
+            if isLocal { isLocal = false }
+            local.stop()
+        }
+    }
+
+    /** the next songs are saved ahead, so they start from the file (and the AI transition can mix them) */
+    private func prefetch() {
+        guard index >= 0 else { return }
+        var n = 0
+        var i = index + 1
+        while n < 2 && i < queue.count {
+            if !unplayable.contains(queue[i].id) { Downloads.shared.ensure(queue[i]); n += 1 }
+            i += 1
+        }
+    }
+
+    /** a download is done: if it is the song that plays right now, switch to the file at the exact second */
+    private func downloadFinished(_ id: String) {
+        guard let cur = current, cur.id == id, !isLocal, let url = Downloads.shared.localURL(id) else { return }
+        if awaitingDownload == id {
+            // YouTube would not play it embedded – the file can
+            awaitingDownload = nil
+            unplayable.remove(id)
+            if local.load(cur, url: url, at: 0, autoplay: true) { setLocal(true) }
+            return
+        }
+        engine.currentTime { [weak self] pos, audible in
+            guard let self, self.current?.id == id, !self.isLocal else { return }
+            let at = pos >= 0 ? pos : self.position
+            // a few ms ahead: the web player keeps going while the file engine starts
+            if self.local.load(cur, url: url, at: audible ? at + 0.05 : at, autoplay: audible, fadeIn: audible ? 0.12 : 0) {
+                self.setLocal(true)
+                self.buffering = false
+                if !audible { self.position = at }
+            }
+        }
+    }
+
+    private func downloadFailed(_ id: String) {
+        guard awaitingDownload == id, current?.id == id else { return }
+        awaitingDownload = nil
+        toast(L("Dieses Video darf nicht eingebettet werden") + " – " + L("nächster Song"), .error)
+        Task { await next(auto: true) }
+    }
+
+    /** the song after the current one (what the AI transition mixes into) */
+    func peekNext() -> Track? {
+        if settings.repeatMode == .one { return nil }
+        if index + 1 < queue.count { return queue[index + 1] }
+        if settings.repeatMode == .all && !queue.isEmpty { return queue[0] }
+        return nil
+    }
+
+    // MARK: local engine callbacks
+
+    func localState(playing p: Bool) {
+        guard isLocal else { return }
+        playing = p
+        buffering = false
+        if p, let cur = current, historyPushedFor != cur.id { historyPushedFor = cur.id; pushHistory(cur) }
+        nowPlaying.update()
+    }
+
+    func localTime(_ pos: Double, _ dur: Double) {
+        guard isLocal else { return }
+        engineTimeCommon(pos, dur)
+    }
+
+    func localEnded() {
+        guard isLocal else { return }
+        playing = false
+        Task { await next(auto: true) }
+    }
+
+    /** the AI transition reached its swap point: the next song is now the current one (without reloading) */
+    func transitionCommitted(to t: Track) {
+        var i = -1
+        if index + 1 < queue.count && queue[index + 1].id == t.id { i = index + 1 }
+        else if let j = queue.indices.first(where: { $0 > index && queue[$0].id == t.id }) { i = j }
+        else if let j = queue.firstIndex(where: { $0.id == t.id }) { i = j }
+        else { queue.insert(t, at: index + 1); i = index + 1 }
+        index = i
+        resumeAt = 0
+        duration = local.duration > 0 ? local.duration : t.duration
+        position = local.position
+        historyPushedFor = t.id
+        pushHistory(t)
+        Downloads.shared.ensure(t)
+        prefetch()
+        nowPlaying.update()
     }
 
     func playNext(_ t: Track) {
@@ -242,8 +378,7 @@ final class AppStore: ObservableObject {
 
     func next(auto: Bool = false) async {
         if auto && settings.repeatMode == .one {
-            engine.seek(0)
-            engine.play()
+            if isLocal { local.seek(0); local.play() } else { engine.seek(0); engine.play() }
             return
         }
         if !auto { Haptics.soft() }
@@ -251,10 +386,10 @@ final class AppStore: ObservableObject {
         if settings.repeatMode == .all && !queue.isEmpty { playAt(0); return }
         if settings.autoplay, current != nil, !autoplayLoading {
             let at = queue.count
-            if await extendAutoplay() { playAt(at) } else { engine.pause() }
+            if await extendAutoplay(), at < queue.count { playAt(at) } else { pauseIt() }
             return
         }
-        if !auto { toast(L("Ende der Warteschlange")) } else { engine.pause() }
+        if !auto { toast(L("Ende der Warteschlange")) } else { pauseIt() }
     }
 
     @discardableResult
@@ -278,8 +413,7 @@ final class AppStore: ObservableObject {
     func prev() {
         Haptics.soft()
         if position > 3 || index <= 0 {
-            engine.seek(0)
-            position = 0
+            seek(0)
             return
         }
         playAt(index - 1)
@@ -293,13 +427,15 @@ final class AppStore: ObservableObject {
 
     func resume() {
         guard current != nil else { return }
-        engine.play()
+        if isLocal { local.play() } else { engine.play() }
     }
 
-    func pauseIt() { engine.pause() }
+    func pauseIt() {
+        if isLocal { local.pause() } else { engine.pause() }
+    }
 
     func seek(_ s: Double) {
-        engine.seek(s)
+        if isLocal { local.seek(s) } else { engine.seek(s) }
         position = s
         nowPlaying.update()
     }
@@ -350,6 +486,7 @@ final class AppStore: ObservableObject {
 
     func engineState(_ s: Int) {
         // -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued
+        if isLocal || awaitingDownload != nil { return }
         switch s {
         case 1:
             playing = true; buffering = false
@@ -366,6 +503,11 @@ final class AppStore: ObservableObject {
     }
 
     func engineTime(_ pos: Double, _ dur: Double) {
+        if isLocal || awaitingDownload != nil { return }
+        engineTimeCommon(pos, dur)
+    }
+
+    private func engineTimeCommon(_ pos: Double, _ dur: Double) {
         position = pos
         if dur > 0 && abs(dur - duration) > 0.5 {
             duration = dur
@@ -378,7 +520,18 @@ final class AppStore: ObservableObject {
     }
 
     func engineError(_ code: Int) {
-        guard let cur = current else { return }
+        guard let cur = current, !isLocal, awaitingDownload == nil else { return }
+        // not allowed embedded: the song can still be saved and played from the file
+        if [101, 150, 152, 153].contains(code) {
+            if let url = Downloads.shared.localURL(cur.id), local.load(cur, url: url, at: 0, autoplay: true) {
+                setLocal(true)
+                return
+            }
+            awaitingDownload = cur.id
+            buffering = true
+            Downloads.shared.ensure(cur, urgent: true)
+            return
+        }
         unplayable.insert(cur.id)
         let msg: String
         switch code {
@@ -396,13 +549,17 @@ final class AppStore: ObservableObject {
     }
 
     private func updateAccent() {
+        if let d = design {
+            if accent != d.a { withAnimation(.easeInOut(duration: 0.6)) { accent = d.a } }
+            return
+        }
         if settings.accent != "auto" {
             accent = hexToRgb(settings.accent)
             return
         }
         guard let id = current?.id else { return }
         Task { @MainActor in
-            if let c = await ColorExtractor.accent(for: id), self.current?.id == id, self.settings.accent == "auto" {
+            if let c = await ColorExtractor.accent(for: id), self.current?.id == id, self.settings.accent == "auto", self.design == nil {
                 withAnimation(.easeInOut(duration: 0.8)) { self.accent = c }
             }
         }
@@ -517,6 +674,8 @@ final class AppStore: ObservableObject {
             engine.setFx(fxConfig)
             nowPlaying.update()
         }
+        if fxKeys || old.eightD != settings.eightD { applyLocalFx() }
+        if old.design != settings.design { updateAccent() }
         if old.accent != settings.accent { updateAccent() }
     }
 

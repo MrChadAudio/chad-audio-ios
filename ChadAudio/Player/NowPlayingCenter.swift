@@ -21,7 +21,7 @@ final class NowPlayingCenter {
                   let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
             let opts = (info[AVAudioSessionInterruptionOptionKey] as? UInt).map { AVAudioSession.InterruptionOptions(rawValue: $0) } ?? []
             Task { @MainActor in
-                if type == .ended && opts.contains(.shouldResume) { self?.store?.engine.play() }
+                if type == .ended && opts.contains(.shouldResume) { self?.store?.resume() }
             }
         }
 

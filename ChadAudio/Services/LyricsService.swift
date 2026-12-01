@@ -47,7 +47,7 @@ enum LyricsService {
             var u = URLComponents(string: "https://lrclib.net/api/search")!
             u.queryItems = items
             var req = URLRequest(url: u.url!)
-            req.setValue("Chad Audio 1.0 (iOS app)", forHTTPHeaderField: "user-agent")
+            req.setValue("Chad Audio Pro 2.0 (iOS app)", forHTTPHeaderField: "user-agent")
             req.timeoutInterval = 12
             guard let r = try? await URLSession.shared.data(for: req),
                   (r.1 as? HTTPURLResponse)?.statusCode == 200,
