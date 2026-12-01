@@ -147,20 +147,22 @@ private extension View {
 // MARK: - the row under the transport: [mode] [8D] [AI transition] · status
 
 struct FxRow: View {
-    @EnvironmentObject var store: AppStore
-    @ObservedObject private var dl = Downloads.shared
-
     var body: some View {
         HStack(spacing: 8) {
             ModeButton()
             EightDButton()
             AiMixButton()
-            Spacer(minLength: 0)
-            status
         }
+        .frame(maxWidth: .infinity)
     }
+}
 
-    @ViewBuilder private var status: some View {
+/** is the current song a saved file (check), still downloading (ring) or streaming? */
+struct SongFileStatus: View {
+    @EnvironmentObject var store: AppStore
+    @ObservedObject private var dl = Downloads.shared
+
+    var body: some View {
         Group {
             if let id = store.current?.id {
                 if store.isLocal {
@@ -178,7 +180,7 @@ struct FxRow: View {
             }
         }
         .font(.system(size: 15, weight: .semibold))
-        .frame(width: 22, height: 36)
+        .frame(width: 18, height: 18)
         .transition(.scale.combined(with: .opacity))
         .animation(DS.A.spring, value: store.isLocal)
     }
@@ -543,31 +545,6 @@ struct MixFxOverlay: View {
     }
 }
 
-/** a cover in a design: tinted in the design's colours with a coloured rim (and the mix pulse on the beat) */
-struct DesignCover: ViewModifier {
-    @EnvironmentObject var store: AppStore
-    var radius: CGFloat
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        if let d = store.design {
-            content
-                .overlay(shape.fill(LinearGradient(colors: [Color(rgb: d.a), Color(rgb: d.b)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .blendMode(.softLight).opacity(0.55).allowsHitTesting(false))
-                .overlay(shape.fill(LinearGradient(colors: [Color(rgb: d.a, opacity: 0.16), .clear, Color(rgb: d.b, opacity: 0.14)],
-                                                   startPoint: .topLeading, endPoint: .bottomTrailing)).allowsHitTesting(false))
-                .overlay(shape.strokeBorder(LinearGradient(colors: [Color(rgb: d.a.map { $0 * 0.5 + 127 }), Color(rgb: d.b, opacity: 0.7)],
-                                                           startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.4))
-        } else {
-            content
-        }
-    }
-}
-
-extension View {
-    func designCover(_ radius: CGFloat) -> some View { modifier(DesignCover(radius: radius)) }
-}
-
 /** the cover pulses on the beat while an AI transition runs (desktop mixfx-art) */
 struct MixPulse: ViewModifier {
     @EnvironmentObject var store: AppStore
@@ -582,9 +559,7 @@ struct MixPulse: ViewModifier {
                 let k = p < 0.12 ? p / 0.12 : max(0, 1 - (p - 0.12) / 0.6)
                 content
                     .scaleEffect(1 + 0.018 * k)
-                    .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.1 + 0.45 * k), lineWidth: 1 + 0.5 * k)
-                        .allowsHitTesting(false))
+                    .brightness(0.06 * k)
             }
         } else {
             content

@@ -73,7 +73,7 @@ final class AudioMeter {
     }
 }
 
-enum FxKey: Hashable { case gain, cut, lo, mid, hi, vox, rev, rate, bridge, nudge, smart }
+enum FxKey: Hashable { case gain, cut, lo, mid, hi, vox, rev, rate, bridge, nudge, smart, game }
 
 final class Deck {
     let n: Int
@@ -93,7 +93,7 @@ final class Deck {
     var scheduled = false
     var pausedPos: Double = 0
     private var lastPos: Double = 0
-    var values: [FxKey: Double] = [.gain: 1, .cut: 0, .lo: 0, .mid: 0, .hi: 0, .vox: 0, .rev: 0, .rate: 1, .bridge: 1, .nudge: 1, .smart: 0]
+    var values: [FxKey: Double] = [.gain: 1, .cut: 0, .lo: 0, .mid: 0, .hi: 0, .vox: 0, .rev: 0, .rate: 1, .bridge: 1, .nudge: 1, .smart: 0, .game: 1]
     /** playback mode (same on both decks): varispeed rate and reverb amount */
     var modeRate: Double = 1
     var modeWet: Double = 0
@@ -150,7 +150,7 @@ final class Deck {
     func v(_ k: FxKey) -> Double { values[k] ?? 0 }
 
     /** total speed of this deck (song seconds per output second) */
-    var speed: Double { modeRate * v(.bridge) * v(.nudge) * v(.rate) }
+    var speed: Double { modeRate * v(.bridge) * v(.nudge) * v(.game) * v(.rate) }
 
     /** cut: 0 = off, 1 = bass gone (≈ 250 Hz high-pass), 1.5 = thin (≈ 1.5 kHz) */
     static func cutHz(_ c: Double) -> Float {
@@ -171,7 +171,7 @@ final class Deck {
         case .vox: eq.bands[4].gain = Float(x)
         case .rev: applyWet()
         case .rate: tp.rate = Float(max(0.5, min(2, x)))
-        case .bridge, .nudge: applyVari()
+        case .bridge, .nudge, .game: applyVari()
         case .smart: applySmart()
         }
     }
@@ -181,7 +181,7 @@ final class Deck {
     }
 
     func applyVari() {
-        vari.rate = Float(max(0.25, min(4, modeRate * v(.bridge) * v(.nudge))))
+        vari.rate = Float(max(0.04, min(4, modeRate * v(.bridge) * v(.nudge) * v(.game))))
     }
 
     func applySmart() {
@@ -196,7 +196,7 @@ final class Deck {
     }
 
     func resetFx() {
-        for (k, x) in [(FxKey.gain, 1.0), (.cut, 0), (.lo, 0), (.mid, 0), (.hi, 0), (.vox, 0), (.rev, 0), (.rate, 1), (.bridge, 1), (.nudge, 1)] { set(k, x) }
+        for (k, x) in [(FxKey.gain, 1.0), (.cut, 0), (.lo, 0), (.mid, 0), (.hi, 0), (.vox, 0), (.rev, 0), (.rate, 1), (.bridge, 1), (.nudge, 1), (.game, 1)] { set(k, x) }
     }
 
     func resetSmart() {
@@ -399,6 +399,58 @@ final class LocalEngine {
             d.applyWet()
         }
         if on { startTimer() }
+    }
+
+    // MARK: lyrics game
+
+    /** long flow state: the song's tempo x mul (0.9 ... 1), gliding over `sec` */
+    func gameTempo(_ mul: Double, sec: Double) {
+        guard tr == nil, active.file != nil else { return }
+        ramp(active, .game, to: mul, sec: sec)
+    }
+
+    /** missed word: tempo and pitch sink to a standstill over `sec` (a tape stop), then the song pauses */
+    func tapeStop(_ sec: Double) {
+        if let t = tr { abortTransition(keepNew: t.committed) }
+        let d = active
+        guard d.file != nil else { return }
+        ramp(d, .game, to: 0.05, sec: sec)
+        ramp(d, .rev, to: 0, sec: min(0.25, sec))
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64((sec + 0.03) * 1_000_000_000))
+            guard let self, self.active === d, d.v(.game) < 0.5 else { return }
+            self.store?.pauseIt()
+        }
+    }
+
+    /** tempo, pitch, volume and tone back to normal (before seeking / playing again) */
+    func tapeRelease() {
+        ramps.removeAll { $0.key == .game || $0.key == .gain || $0.key == .hi || $0.key == .rev }
+        for d in decks where d.file != nil {
+            d.set(.game, 1)
+            if tr == nil { d.set(.gain, d === active ? 1 : 0); d.set(.hi, 0); d.set(.rev, 0) }
+        }
+    }
+
+    /** clean streak / flow state: extra reverb held on top of the mode's (wet 0 ... 0.4) */
+    func gameReverb(_ wet: Double, sec: Double) {
+        guard tr == nil, active.file != nil else { return }
+        ramp(active, .rev, to: max(0, min(0.4, wet)), sec: sec)
+    }
+
+    /** run won: the song sinks away - the highs close and the volume fades over `sec`, then it pauses */
+    func winFade(_ sec: Double) {
+        guard tr == nil, active.file != nil else { return }
+        let d = active
+        ramp(d, .hi, to: -24, sec: sec)
+        ramp(d, .gain, to: 0, sec: sec * 1.05)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64((sec * 1.05 + 0.06) * 1_000_000_000))
+            guard let self, self.active === d, d.v(.gain) < 0.05 else { return }
+            self.store?.pauseIt()
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            self.tapeRelease()
+        }
     }
 
     private func syncMode(_ d: Deck) {
@@ -643,7 +695,7 @@ final class LocalEngine {
     var inTransition: Bool { tr != nil }
 
     private func checkTransition() {
-        guard let s = store, playing, tr == nil, active.file != nil else { return }
+        guard let s = store, playing, tr == nil, active.file != nil, !s.gameHold else { return }
         let A = active
         guard A.trackId == s.current?.id else { return }
         let dur = A.duration

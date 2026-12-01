@@ -195,6 +195,7 @@ private final class SkyArt {
 /** the "Stars" design's sky: star layers that drift very slowly, the turning galaxy, twinkling cross stars */
 struct StarsSky: View {
     var react: Double = 0.5
+    var active = true
     @State private var visible = false
     @State private var ready = SkyArt.shared.ready
 
@@ -205,7 +206,7 @@ struct StarsSky: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 24, paused: !visible || !ready)) { tl in
+        TimelineView(.animation(minimumInterval: 1 / 24, paused: !visible || !ready || !active)) { tl in
             Canvas { ctx, size in
                 let t = tl.date.timeIntervalSinceReferenceDate
                 let art = SkyArt.shared
@@ -248,18 +249,6 @@ struct StarsSky: View {
                            with: .radialGradient(Gradient(colors: [Color(rgb: [235, 225, 255], opacity: min(0.85, 0.12 + 0.3 * pow(bass, 1.5) * R + 0.2 * kick * R + 0.6 * drop)),
                                                                    Color(rgb: [150, 140, 255], opacity: min(0.5, 0.06 + 0.15 * bass * R + 0.35 * drop)), .clear]),
                                                  center: CGPoint(x: cx, y: cy), startRadius: 0, endRadius: cr))
-                    // drop: a shock ring runs through the galaxy's plane
-                    if drop > 0.01 {
-                        var r = ctx
-                        r.blendMode = .plusLighter
-                        r.translateBy(x: cx, y: cy)
-                        r.rotate(by: .degrees(-24))
-                        r.scaleBy(x: 1, y: 0.42)
-                        let e = 1 - pow(drop, 2)
-                        let rr = size.width * (0.1 + 1.2 * e)
-                        r.stroke(Path(ellipseIn: CGRect(x: -rr, y: -rr, width: rr * 2, height: rr * 2)),
-                                 with: .color(Color(rgb: [200, 210, 255], opacity: min(0.9, 0.8 * drop * R))), lineWidth: 3 + 30 * drop)
-                    }
                     // anamorphic light streak through the core that breathes with the bass
                     var s = ctx
                     s.translateBy(x: size.width * 0.52, y: size.height * 0.4)

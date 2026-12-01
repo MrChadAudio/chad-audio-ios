@@ -9,6 +9,7 @@ struct CoverImage: View {
     var url: URL? = nil
     var radius: CGFloat = 12
     var big = false
+    @Environment(\.coverTint) private var tint
 
     var body: some View {
         Color.white.opacity(0.06)
@@ -16,7 +17,26 @@ struct CoverImage: View {
                 // hqdefault is letterboxed – zoom past the black bars
                 RemoteImage(url: url ?? id.flatMap { coverURL($0, big: big) }, zoom: big ? 1.34 : 1)
             }
+            .overlay {
+                // a design tints every cover in its colours (no rim)
+                if let c = tint {
+                    LinearGradient(colors: [Color(rgb: c.a), Color(rgb: c.b)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                        .blendMode(.softLight).opacity(0.55)
+                    LinearGradient(colors: [Color(rgb: c.a, opacity: 0.16), .clear, Color(rgb: c.b, opacity: 0.14)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                }
+            }
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+}
+
+/** the active design's two colours for the cover tint (nil = covers as they are) */
+struct CoverTint: Equatable { var a: [Double]; var b: [Double] }
+private struct CoverTintKey: EnvironmentKey { static let defaultValue: CoverTint? = nil }
+extension EnvironmentValues {
+    var coverTint: CoverTint? {
+        get { self[CoverTintKey.self] }
+        set { self[CoverTintKey.self] = newValue }
     }
 }
 

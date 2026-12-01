@@ -45,6 +45,7 @@ struct RootView: View {
             withAnimation(.easeOut(duration: 0.45)) { showSplash = false }
         }
         .background { Color.black.ignoresSafeArea() }
+        .environment(\.coverTint, store.design.map { CoverTint(a: $0.a, b: $0.b) })
         .animation(.spring(response: 0.45, dampingFraction: 0.86), value: store.nowPlayingOpen)
         .animation(.easeInOut(duration: 0.25), value: store.current?.id)
         .sheet(item: $store.sheet) { kind in

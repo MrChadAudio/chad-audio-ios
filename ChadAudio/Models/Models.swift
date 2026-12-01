@@ -100,6 +100,11 @@ struct HistoryEntry: Codable, Hashable {
     var at: Double
 }
 
+struct GameBest: Codable, Hashable {
+    var p: Double
+    var a: Double
+}
+
 struct Settings: Codable, Equatable {
     var mode: PlayMode = .normal
     var accent: String = "auto"          // "#ffffff" white, "#000000" black, "auto" = derived from the cover
@@ -127,6 +132,10 @@ struct Settings: Codable, Equatable {
     var autoCleanSearched: Bool = true
     /** Pro: Intelligent Mixing Engine – adaptive EQ per song */
     var smartEq: Bool = true
+    /** lyrics game difficulty: easy | normal | nightcore | extreme */
+    var gameDiff: String = "normal"
+    /** lyrics game: best run per song + difficulty (key "id:diff"), p = progress 0...1, a = accuracy */
+    var gameBest: [String: GameBest] = [:]
 
     init() {}
 
@@ -152,6 +161,8 @@ struct Settings: Codable, Equatable {
         design = (try? c.decodeIfPresent(String.self, forKey: .design)) ?? d.design
         autoCleanSearched = (try? c.decodeIfPresent(Bool.self, forKey: .autoCleanSearched)) ?? d.autoCleanSearched
         smartEq = (try? c.decodeIfPresent(Bool.self, forKey: .smartEq)) ?? d.smartEq
+        gameDiff = (try? c.decodeIfPresent(String.self, forKey: .gameDiff)) ?? d.gameDiff
+        gameBest = (try? c.decodeIfPresent([String: GameBest].self, forKey: .gameBest)) ?? d.gameBest
     }
 }
 

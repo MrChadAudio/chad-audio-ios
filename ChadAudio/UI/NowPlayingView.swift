@@ -85,8 +85,6 @@ struct MiniPlayer: View {
 
                 HStack(spacing: 12) {
                     CoverImage(id: t.id, radius: 10).frame(width: 44, height: 44)
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.1)))
-                        .designCover(10)
                         .mixPulse(10)
                         // desktop .pb-art: the cover glows in the accent colour
                         .shadow(color: store.accentColor.opacity(store.colorful ? 0.6 : 0.25), radius: 9, y: 4)
@@ -192,6 +190,7 @@ struct NowPlayingView: View {
             }
             .padding(.horizontal, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .environment(\.glassLite, true)
             .background { backdrop(t) }
             .overlay {
                 if store.mixFx != nil {
@@ -277,15 +276,21 @@ struct NowPlayingView: View {
                 }
                 .id(t.id).transition(.opacity)
             }
-            .designCover(DS.R.lg)
             .overlay(RoundedRectangle(cornerRadius: DS.R.lg, style: .continuous)
                 .fill(LinearGradient(stops: [.init(color: .white.opacity(0.16), location: 0), .init(color: .clear, location: 0.4)], startPoint: .topLeading, endPoint: .bottomTrailing))
                 .allowsHitTesting(false))
-            .overlay(RoundedRectangle(cornerRadius: DS.R.lg, style: .continuous)
-                .strokeBorder(LinearGradient(colors: [DS.Glass.rimTop, DS.Glass.rimMid], startPoint: .top, endPoint: .bottom), lineWidth: 0.9))
-            // like the desktop video frame: a deep shadow plus light in the accent colour
-            .shadow(color: store.accentColor.opacity(store.colorful ? 0.5 : 0.18), radius: 34, y: 18)
-            .shadow(color: .black.opacity(0.5), radius: 22, y: 12)
+            // like the desktop video frame: a deep shadow plus light in the accent colour – drawn by a plain
+            // shape rendered once into a texture (a .shadow on the artwork was redrawn on every frame)
+            .background {
+                RoundedRectangle(cornerRadius: DS.R.lg, style: .continuous)
+                    .fill(Color.black.opacity(0.5))
+                    .shadow(color: store.accentColor.opacity(store.colorful ? 0.55 : 0.2), radius: 34, y: 18)
+                    .shadow(color: .black.opacity(0.55), radius: 22, y: 12)
+                    .padding(70)
+                    .drawingGroup()
+                    .padding(-70)
+                    .allowsHitTesting(false)
+            }
             .mixPulse(DS.R.lg)
             .scaleEffect(store.playing ? 1 : 0.94)
             .animation(DS.A.spring, value: store.playing)
@@ -585,7 +590,10 @@ private struct QueueLine: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(p.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
                     .foregroundStyle(current ? store.accentInk : DS.C.text)
-                Text(p.artist).font(DS.F.sub).foregroundStyle(DS.C.text2).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(p.artist).font(DS.F.sub).foregroundStyle(DS.C.text2).lineLimit(1)
+                    if current { SongFileStatus() }
+                }
             }
             Spacer()
             if current { EqBars(playing: store.playing, color: DS.C.live) }
@@ -605,6 +613,7 @@ struct LyricsPanel: View {
     @State private var error = ""
     @State private var userScrolled = Date.distantPast
     @State private var cinema = false
+    @State private var game = false
     @EnvironmentObject var clock: PlaybackClock
 
     var body: some View {
@@ -616,6 +625,18 @@ struct LyricsPanel: View {
                 Text(L("Nichts wird abgespielt")).foregroundStyle(DS.C.text2)
             }
         }
+    }
+
+    private func pill(_ title: String, _ icon: String, _ act: @escaping () -> Void) -> some View {
+        Button { Haptics.touch(); act() } label: {
+            Label(title, systemImage: icon)
+                .font(.system(size: 13, weight: .bold))
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(Capsule().fill(.white.opacity(0.14)))
+                .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
+        }
+        .buttonStyle(PlainPress())
+        .foregroundStyle(.white)
     }
 
     @ViewBuilder private var content: some View {
@@ -633,21 +654,21 @@ struct LyricsPanel: View {
             if !lines.isEmpty {
                 synced
                     .overlay(alignment: .topTrailing) {
-                        if store.settings.lyricsCinema {
-                            Button { Haptics.touch(); cinema = true } label: {
-                                Label(L("Kino"), systemImage: "film")
-                                    .font(.system(size: 13, weight: .bold))
-                                    .padding(.horizontal, 12).padding(.vertical, 7)
-                                    .background(Capsule().fill(.white.opacity(0.14)))
-                                    .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
+                        HStack(spacing: 8) {
+                            pill(L("Game"), "gamecontroller.fill") { game = true }
+                            if store.settings.lyricsCinema {
+                                pill(L("Kino"), "film") { cinema = true }
                             }
-                            .buttonStyle(PlainPress())
-                            .foregroundStyle(.white)
-                            .padding(.top, 4)
                         }
+                        .padding(.top, 4)
                     }
                     .fullScreenCover(isPresented: $cinema) {
                         CinemaLyricsView(lines: lines)
+                            .environmentObject(store)
+                            .environmentObject(clock)
+                    }
+                    .fullScreenCover(isPresented: $game) {
+                        LyricsGameView(lines: lines, trackId: store.current?.id ?? "")
                             .environmentObject(store)
                             .environmentObject(clock)
                     }

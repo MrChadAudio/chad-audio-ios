@@ -1,0 +1,1217 @@
+import SwiftUI
+import AVFoundation
+
+// Lyrics game (port of the desktop Pro's game): the words of the lyrics appear one by one at spots in their
+// own field, each with a closing ring and a line running out under it, and have to be tapped in time to keep
+// the song going. The third missed word stops the song with a tape stop; the run starts over.
+// Difficulty = playback mode. Flow state, Expert, streak reverb, heaven hall, a life back after 30 s clean,
+// the countdown and the timings are the desktop's. Only the lyrics to tap are shown (no cinema lyrics).
+
+// MARK: - difficulty + timings (desktop DIFF)
+
+enum GameDiff: String, CaseIterable, Identifiable {
+    case easy, normal, nightcore, extreme
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .easy: return "Easy"
+        case .normal: return "Normal"
+        case .nightcore: return "Nightcore"
+        case .extreme: return "Extreme"
+        }
+    }
+    /** mode while the run lasts; gap = shortest distance of two targets (song s); late = time to tap (real s);
+        rate = a fixed speed for the run (Nightcore 1.1×, Extreme 1.3×) */
+    var cfg: (mode: PlayMode, gap: Double, late: Double, rate: Double?) {
+        switch self {
+        case .easy: return (.slowed, 0.45, 1.6, nil)
+        case .normal: return (.normal, 0.27, 1.35, nil)
+        case .nightcore: return (.speed, 0.21, 1.1, 1.1)
+        case .extreme: return (.speed, 0.18, 0.85, 1.3)
+        }
+    }
+    var sub: String {
+        switch self {
+        case .easy: return L("Slowed, mehr Zeit pro Wort")
+        case .normal: return L("Originaltempo")
+        case .nightcore: return L("1.1× Nightcore, schnell und knapp")
+        case .extreme: return L("1.3× Speed, kaum Zeit pro Wort")
+        }
+    }
+}
+
+/** mistakes allowed: the third missed word ends the run */
+private let LIVES = 3
+/** song seconds a word arrives in the game after it lights up in the lyrics */
+private let LAG = 0.8
+/** flow state: after a warm-up of this many words in a row */
+private let FLOW = 20
+/** seconds of playing without a mistake that silently give back one life */
+private let REGEN = 30.0
+/** seconds with nothing to tap (instrumental) after which the flow state rests */
+private let QUIET = 5.0
+
+enum GameHit { case perfect, good, ok, miss }
+
+struct GameTarget {
+    let i: Int
+    let text: String
+    let t: Double
+    let n: Int
+    let x: Double
+    let y: Double
+    let first: Bool
+}
+
+struct LiveWord: Identifiable {
+    let target: GameTarget
+    var hit: GameHit? = nil
+    var at: Date? = nil
+    var id: Int { target.i }
+}
+
+struct GameStats {
+    var judged = 0
+    var points = 0
+    var combo = 0
+    var best = 0
+    var cleared = 0
+    var lives = LIVES
+    var acc: Double { judged > 0 ? Double(points) / Double(judged * 300) : 1 }
+}
+
+struct GamePop: Identifiable {
+    let id: Int
+    let x: Double
+    let y: Double
+    let hit: GameHit
+}
+
+// MARK: - words, placing, ranking
+
+private func syllableCount(_ w: String) -> Int {
+    var n = 0, inVowel = false
+    for ch in w.lowercased() {
+        let v = "aeiouyäöü".contains(ch)
+        if v && !inVowel { n += 1 }
+        inVowel = v
+    }
+    return max(1, n)
+}
+
+/** start / end of every word: the line is sung from its stamp for ~0.26 s per syllable (desktop wordTimes) */
+func lyricWordTimes(_ line: LyricLine, next: Double?) -> [(text: String, s: Double, e: Double)] {
+    let end = next ?? line.t + 6
+    let parts = line.text.split(whereSeparator: \.isWhitespace).map(String.init)
+    guard !parts.isEmpty else { return [] }
+    let weights = parts.map { Double(syllableCount($0)) + 0.35 }
+    let total = weights.reduce(0, +)
+    let sylTotal = Double(parts.reduce(0) { $0 + syllableCount($1) })
+    let sing = max(0.45, min((end - line.t) * 0.9, sylTotal * 0.26 + 0.2))
+    var acc = 0.0
+    return parts.enumerated().map { i, text in
+        let s = line.t + (acc / total) * sing
+        acc += weights[i]
+        return (text, s, line.t + (acc / total) * sing)
+    }
+}
+
+private struct WordGroup { var text: String; var t: Double; var n: Int }
+
+/** every word a target; words closer than the gap are joined into one */
+private func groupWords(_ lines: [LyricLine], gap: Double) -> [WordGroup] {
+    var out: [WordGroup] = []
+    for (li, line) in lines.enumerated() {
+        if line.text.trimmingCharacters(in: .whitespaces).isEmpty { continue }
+        let words = lyricWordTimes(line, next: li + 1 < lines.count ? lines[li + 1].t : nil)
+        var n = 0
+        for w in words {
+            if let last = out.last, n > 0, w.s + LAG - last.t < gap, last.text.count + w.text.count < 18 {
+                out[out.count - 1].text += " " + w.text
+                continue
+            }
+            n += 1
+            let t = out.last.map { max(w.s + LAG, $0.t + gap * 0.3) } ?? (w.s + LAG)
+            out.append(WordGroup(text: w.text, t: t, n: n))
+        }
+    }
+    return out
+}
+
+/** small seeded random, so a song always gets the same layout (it can be learned, like a map) */
+private struct SeededRandom {
+    var h: UInt32
+    init(_ seed: String) {
+        var x: UInt32 = 2166136261
+        for u in seed.unicodeScalars { x = (x ^ UInt32(truncatingIfNeeded: u.value)) &* 16777619 }
+        h = x
+    }
+    mutating func next() -> Double {
+        h = h &+ 0x6d2b79f5
+        var t = h
+        t = (t ^ (t >> 15)) &* (t | 1)
+        t ^= t &+ ((t ^ (t >> 7)) &* (t | 61))
+        return Double(t ^ (t >> 14)) / 4294967296
+    }
+}
+
+let GAME_FONT: CGFloat = 21
+private func boxSize(_ text: String) -> CGSize {
+    // short words (I, a, so …) get a 40 % bigger hit area
+    let grow: CGFloat = text.count <= 3 ? 1.4 : 1
+    return CGSize(width: (CGFloat(text.count) * GAME_FONT * 0.6 + 40) * grow, height: (GAME_FONT + 30) * grow)
+}
+
+/** places the targets in the field (W × H): a target never overlaps one that is on screen at the same time
+    (`vis` song seconds before it); the next word is a short jump away; the same layout on every try */
+private func placeTargets(_ groups: [WordGroup], W: Double, H: Double, vis: Double, seed: String) -> [GameTarget] {
+    var rnd = SeededRandom(seed)
+    let M = 12.0
+    var out: [GameTarget] = []
+    var px = W / 2, py = H / 2
+    for (i, g) in groups.enumerated() {
+        let b = boxSize(g.text)
+        let bw = Double(b.width), bh = Double(b.height)
+        let minX = bw / 2 + 6, maxX = max(minX, W - bw / 2 - 6)
+        // top: the score line; bottom: a strip for the messages above the progress bar
+        let minY = bh / 2 + 64, maxY = max(minY, H - bh / 2 - 92)
+        let others = out.filter { g.t - $0.t < vis }.map { o -> (x: Double, y: Double, w: Double, h: Double) in
+            let s = boxSize(o.text)
+            return (o.x * W, o.y * H, Double(s.width), Double(s.height))
+        }
+        func free(_ x: Double, _ y: Double) -> Double {
+            var f = Double.infinity
+            for o in others { f = min(f, max(abs(o.x - x) - (o.w + bw) / 2, abs(o.y - y) - (o.h + bh) / 2)) }
+            return f
+        }
+        var best = (x: px, y: py, f: -Double.infinity)
+        for k in 0..<60 {
+            let near = k < 30
+            let a = rnd.next() * .pi * 2
+            let d = (g.n == 1 ? 0.3 : 0.2) * W + rnd.next() * 0.14 * W
+            let x = near ? px + cos(a) * d : minX + rnd.next() * (maxX - minX)
+            let y = near ? py + sin(a) * d * 0.9 : minY + rnd.next() * (maxY - minY)
+            let cx = min(maxX, max(minX, x)), cy = min(maxY, max(minY, y))
+            let f = free(cx, cy)
+            if f >= M { best = (cx, cy, f); break }
+            if f > best.f { best = (cx, cy, f) }
+        }
+        px = best.x; py = best.y
+        out.append(GameTarget(i: i, text: g.text, t: g.t, n: g.n, x: best.x / W, y: best.y / H, first: g.n == 1))
+    }
+    return out
+}
+
+enum SongRank: String { case easy = "Easy", normal = "Normal", hard = "Hard", insane = "Insane" }
+
+/** how hard a song is for the game, from its lyrics (words per second over the sung part + the busiest 8 s) */
+private func rankSong(_ lines: [LyricLine]) -> (rank: SongRank, wps: Double)? {
+    let g = groupWords(lines, gap: GameDiff.normal.cfg.gap)
+    guard g.count >= 8 else { return nil }
+    let len = max(10, g[g.count - 1].t - g[0].t)
+    var peak = 0, j = 0
+    for i in 0..<g.count {
+        while g[i].t - g[j].t > 8 { j += 1 }
+        peak = max(peak, i - j + 1)
+    }
+    var words = 0, small = 0
+    for (i, l) in lines.enumerated() where !l.text.trimmingCharacters(in: .whitespaces).isEmpty {
+        for w in lyricWordTimes(l, next: i + 1 < lines.count ? lines[i + 1].t : nil) {
+            words += 1
+            if w.text.filter({ $0.isLetter || $0.isNumber }).count <= 3 { small += 1 }
+        }
+    }
+    let smallShare = words > 0 ? Double(small) / Double(words) : 0
+    let base = Double(g.count) / len * 0.6 + Double(peak) / 8 * 0.4
+    let wps = base * (1 + 0.9 * (smallShare - 0.35)) + 0.25 * max(0, Double(words) / len - Double(g.count) / len)
+    let r: SongRank = wps < 1.6 ? .easy : wps < 2.3 ? .normal : wps < 3.0 ? .hard : .insane
+    return (r, wps)
+}
+
+// MARK: - sounds (hitmarker click, miss thud, countdown bells, announcer)
+
+final class GameSfx {
+    static let shared = GameSfx()
+    private var pool: [String: [AVAudioPlayer]] = [:]
+    private var voice: AVAudioPlayer?
+
+    private init() {
+        let sr = 44100.0
+        func wav(_ s: [Float]) -> Data {
+            var d = Data()
+            func u32(_ v: UInt32) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 4)) }
+            func u16(_ v: UInt16) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 2)) }
+            d.append("RIFF".data(using: .ascii)!); u32(UInt32(36 + s.count * 2)); d.append("WAVEfmt ".data(using: .ascii)!)
+            u32(16); u16(1); u16(1); u32(44100); u32(88200); u16(2); u16(16)
+            d.append("data".data(using: .ascii)!); u32(UInt32(s.count * 2))
+            for v in s { var x = Int16(max(-1, min(1, v)) * 32000).littleEndian; d.append(Data(bytes: &x, count: 2)) }
+            return d
+        }
+        // hitmarker: a 4 ms snap of bright noise and a tiny, very short sine knock under it (brighter for a perfect)
+        func click(_ level: Int) -> [Float] {
+            let n = Int(sr * 0.035)
+            var out = [Float](repeating: 0, count: n)
+            var prev: Float = 0
+            let snap = Int(sr * 0.004)
+            for i in 0..<snap {
+                let x = Float.random(in: -1...1) * pow(1 - Float(i) / Float(snap), 6)
+                out[i] += (x - prev) * 0.55 * [0.8, 0.9, 1][level]   // differenced noise = high-passed snap
+                prev = x
+            }
+            let f0 = [1500.0, 1700, 1950][level], f1 = [1100.0, 1250, 1450][level]
+            var ph = 0.0
+            for i in 0..<n {
+                let t = Double(i) / sr
+                let f = t < 0.012 ? f0 * pow(f1 / f0, t / 0.012) : f1
+                ph += 2 * .pi * f / sr
+                let env = t < 0.0008 ? t / 0.0008 : exp(-(t - 0.0008) / 0.0045)
+                out[i] += Float(sin(ph) * env * 0.22)
+            }
+            return out
+        }
+        // miss: a soft low thud
+        func thud() -> [Float] {
+            let n = Int(sr * 0.2)
+            var ph = 0.0
+            return (0..<n).map { i in
+                let t = Double(i) / sr
+                ph += 2 * .pi * (220 * pow(90.0 / 220, min(1, t / 0.11))) / sr
+                let tri = 2 / Double.pi * asin(sin(ph))
+                let env = t < 0.004 ? t / 0.004 : exp(-(t - 0.004) / 0.05)
+                return Float(tri * env * 0.4)
+            }
+        }
+        // countdown: a clean soft bell (3, 2, 1) and a brighter, fuller one at 0
+        func bell(_ go: Bool) -> [Float] {
+            let len = go ? 0.95 : 0.45
+            let notes: [(Double, Double)] = go ? [(1046.5, 1), (1568, 0.45), (2093, 0.45)] : [(784, 1), (1568, 0.22)]
+            let n = Int(sr * len)
+            return (0..<n).map { i in
+                let t = Double(i) / sr
+                let env = t < 0.006 ? t / 0.006 : exp(-(t - 0.006) / (len / 5))
+                return Float(notes.reduce(0) { $0 + sin(2 * .pi * $1.0 * t) * $1.1 } * env * 0.2)
+            }
+        }
+        let made: [(String, [Float], Int)] = [("c0", click(0), 4), ("c1", click(1), 4), ("c2", click(2), 4),
+                                               ("miss", thud(), 2), ("bell", bell(false), 2), ("go", bell(true), 1)]
+        for (k, s, count) in made {
+            let d = wav(s)
+            pool[k] = (0..<count).compactMap { _ in
+                let p = try? AVAudioPlayer(data: d)
+                p?.prepareToPlay()
+                return p
+            }
+        }
+    }
+
+    private func play(_ k: String, volume: Float) {
+        guard let ps = pool[k], !ps.isEmpty else { return }
+        let p = ps.first { !$0.isPlaying } ?? ps[0]
+        p.currentTime = 0
+        p.volume = volume
+        p.play()
+    }
+
+    /** -1 miss, 0 ok, 1 good, 2 perfect */
+    func hit(_ level: Int) { level < 0 ? play("miss", volume: 0.9) : play("c\(level)", volume: 0.9) }
+    func cue(_ go: Bool) { play(go ? "go" : "bell", volume: 0.8) }
+
+    /** announcer callouts: the newest one cuts off the one before */
+    func say(_ name: String) {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "wav") else { return }
+        voice?.stop()
+        voice = try? AVAudioPlayer(contentsOf: url)
+        voice?.volume = 0.61
+        voice?.play()
+    }
+}
+
+// MARK: - the game
+
+@MainActor
+final class LyricsGameModel: ObservableObject {
+    enum Phase { case menu, play, fail, done }
+
+    weak var store: AppStore?
+    let lines: [LyricLine]
+    let trackId: String
+
+    @Published var phase: Phase = .menu
+    @Published var live: [LiveWord] = []
+    @Published var stats = GameStats()
+    @Published var pops: [GamePop] = []
+    @Published var hurt = 0
+    @Published var streak: (id: Int, acc: Double, heaven: Bool)? = nil
+    @Published var flow = false
+    @Published var expert = false
+    @Published var idle = false
+    @Published var count: Int? = nil
+    @Published var prog = 0.0
+    @Published var reached = 0.0
+    @Published var record = false
+    @Published var size: CGSize = .zero
+    @Published private(set) var targets: [GameTarget] = []
+
+    private var groups: [WordGroup] = []
+    private var diffFor: GameDiff?
+    let rank: (rank: SongRank, wps: Double)?
+
+    // run state (not published)
+    private var next = 0
+    private var startAt = 0.0
+    private var armed = false
+    private var over = false
+    private var revOn = false
+    private var hvOn = false
+    private var clean = 0.0
+    private var tickAt = 0.0
+    private var quiet = 0.0
+    private var cd = 4
+    private var flowOn = false
+    private var expOn = false
+    private var flowSec = 0.0
+    private(set) var mul = 1.0
+    private var fx = (rv: 0.0, hv: 0.0)
+    private var popSeq = 0
+    private var timer: Timer?
+    // the web player reports the position twice a second – extrapolated in between
+    private var basePos = 0.0
+    private var baseAt = 0.0
+
+    private var prevMode: PlayMode = .normal
+    private var prevSpeed = 1.2
+
+    init(lines: [LyricLine], trackId: String) {
+        self.lines = lines
+        self.trackId = trackId
+        rank = rankSong(lines)
+    }
+
+    var diff: GameDiff { GameDiff(rawValue: store?.settings.gameDiff ?? "normal") ?? .normal }
+    var cfg: (mode: PlayMode, gap: Double, late: Double, rate: Double?) { diff.cfg }
+    var best: GameBest? { store?.settings.gameBest["\(trackId):\(diff.rawValue)"] }
+    var noLyrics: Bool { targets.isEmpty && size.width > 50 }
+
+    func open(_ s: AppStore) {
+        store = s
+        prevMode = s.settings.mode
+        prevSpeed = s.settings.speedRate
+        s.gameHold = true
+        s.gameEnded = false
+        relayout()
+    }
+
+    /** leaving the game: tempo, pitch and the mode from before come back; a song that ended meanwhile moves on */
+    func close() {
+        timer?.invalidate(); timer = nil
+        guard let s = store else { return }
+        s.gameHold = false
+        streakEnd(1)
+        s.local.tapeRelease()
+        if s.settings.speedRate != prevSpeed { s.settings.speedRate = prevSpeed }
+        if s.settings.mode != prevMode { s.settings.mode = prevMode }
+        if s.gameEnded {
+            s.gameEnded = false
+            Task { await s.next() }
+        }
+    }
+
+    func layout(_ sz: CGSize) {
+        guard abs(sz.width - size.width) > 1 || abs(sz.height - size.height) > 1 else { return }
+        size = sz
+        if phase != .play { relayout() }
+    }
+
+    func setDiff(_ d: GameDiff) {
+        store?.settings.gameDiff = d.rawValue
+        relayout()
+        objectWillChange.send()
+    }
+
+    private var songRate: Double {
+        let c = cfg
+        return c.mode == .slowed ? (store?.settings.slowedRate ?? 0.85) : c.mode == .speed ? (c.rate ?? 1.2) : 1
+    }
+
+    private func relayout() {
+        guard size.width > 50 else { return }
+        let c = cfg
+        groups = groupWords(lines, gap: c.gap)
+        // on screen together: the time to tap and the hit fade (in song seconds)
+        let vis = (c.late + 0.75) * songRate
+        targets = placeTargets(groups, W: Double(size.width), H: Double(size.height), vis: vis, seed: trackId + diff.rawValue)
+        diffFor = diff
+    }
+
+    private var span: (a: Double, b: Double) { targets.isEmpty ? (0, 1) : (targets[0].t, targets[targets.count - 1].t) }
+    private func progOf(_ pos: Double) -> Double { max(0, min(1, (pos - span.a) / max(1, span.b - span.a))) }
+
+    /** song seconds per real second (mode × the flow's slow-down) */
+    func rate() -> Double { (store?.fxConfig.rate ?? 1) * mul }
+
+    /** the song's position right now */
+    func songPos() -> Double {
+        guard let s = store else { return 0 }
+        if s.isLocal { return s.local.position }
+        let now = CACurrentMediaTime()
+        if s.position != basePos { basePos = s.position; baseAt = now }
+        return s.playing ? basePos + min(0.6, now - baseAt) * rate() : basePos
+    }
+
+    // MARK: engine hooks (the file engine; a streamed song just pauses)
+
+    private func gameTempo(_ m: Double, _ sec: Double) { if store?.isLocal == true { store?.local.gameTempo(m, sec: sec) } }
+    private func streakFx(_ rv: Double, _ hv: Double, _ sec: Double) {
+        // desktop send levels: wet ≈ sin(x·π/2) (0.0766 → ~12 %, flow 0.128 → ~20 %, heaven ≤ ~6 %)
+        guard store?.isLocal == true else { return }
+        store?.local.gameReverb(sin(rv * .pi / 2) + sin(hv * .pi / 2), sec: sec)
+    }
+    private func streakEnd(_ sec: Double) { if store?.isLocal == true { store?.local.gameReverb(0, sec: sec) } }
+
+    // MARK: run
+
+    func start() {
+        guard let s = store else { return }
+        if diffFor != diff || targets.isEmpty { relayout() }
+        guard !targets.isEmpty else { return }
+        s.gameEnded = false
+        let c = cfg
+        // Nightcore runs at a fixed 1.1×, Extreme at 1.3×; Easy and Normal get the user's own speed back
+        let speed = c.rate ?? prevSpeed
+        if s.settings.speedRate != speed { s.settings.speedRate = speed }
+        if s.settings.mode != c.mode { s.settings.mode = c.mode }
+        s.local.tapeRelease()
+        over = false
+        record = false
+        next = 0
+        live = []
+        armed = false
+        stats = GameStats()
+        prog = 0
+        revOn = false; hvOn = false
+        clean = 0; tickAt = 0; quiet = 0
+        idle = false
+        streak = nil
+        flow = false; expert = false
+        cd = 4
+        flowSec = 0
+        mul = 1
+        flowOn = false; expOn = false
+        count = nil
+        pops = []
+        // a run-up of ~3.4 real seconds before the first word (for the countdown), whatever the speed
+        startAt = max(0, targets[0].t - 3.4 * rate())
+        basePos = startAt; baseAt = CACurrentMediaTime()
+        s.seek(startAt)
+        if !s.playing { s.resume() }
+        withAnimation(.easeOut(duration: 0.3)) { phase = .play }
+        timer?.invalidate()
+        let t = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    /** end of a run: keeps the best try of this song + difficulty (progress first, then accuracy) */
+    private func finish(_ how: Phase) {
+        guard !over, let s = store else { return }
+        over = true
+        timer?.invalidate(); timer = nil
+        streakEnd(how == .done ? 2.5 : 1.2)
+        if mul != 1 { mul = 1; gameTempo(1, how == .done ? 2 : 0) }
+        // won: the song sinks away under closing highs, from the last words to the end of the song
+        if how == .done, s.isLocal {
+            let left = s.duration > 0 ? (s.duration - songPos()) / rate() : 4
+            s.local.winFade(max(4, left))
+        }
+        let p = how == .done ? 1 : prog
+        let a = stats.judged > 0 ? stats.acc : 0
+        reached = p
+        let key = "\(trackId):\(diff.rawValue)"
+        let old = s.settings.gameBest[key]
+        let better = p > 0.005 && (old == nil || p > old!.p + 0.0001 || (abs(p - old!.p) <= 0.0001 && a > old!.a))
+        record = better && old != nil
+        if better { s.settings.gameBest[key] = GameBest(p: p, a: a) }
+        if how == .done { Haptics.success() }
+        withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) { phase = how }
+    }
+
+    private func fail() {
+        streakEnd(0.25) // the held reverb must not ring on over the stop
+        if store?.isLocal == true { store?.local.tapeStop(1.7) } else { store?.pauseIt() }
+        finish(.fail)
+    }
+
+    func menu() { withAnimation(.easeOut(duration: 0.3)) { phase = .menu } }
+
+    private func addPop(_ w: LiveWord, _ hit: GameHit, at: CGPoint?) {
+        popSeq += 1
+        let id = popSeq
+        let x = at.map { Double($0.x) / max(1, Double(size.width)) } ?? w.target.x
+        let y = at.map { Double($0.y) / max(1, Double(size.height)) } ?? w.target.y
+        pops = Array(pops.suffix(10)) + [GamePop(id: id, x: x, y: y, hit: hit)]
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            self?.pops.removeAll { $0.id == id }
+        }
+    }
+
+    /** a word went by untapped: one life less, the third one ends the run */
+    private func miss(_ idx: Int) -> Bool {
+        live[idx].hit = .miss
+        live[idx].at = Date()
+        stats.judged += 1
+        stats.combo = 0
+        stats.lives -= 1
+        streakEnd(1.4) // the streak is broken: its reverb lets go
+        revOn = false
+        clean = 0
+        flowOn = false; expOn = false
+        flow = false; expert = false
+        hurt += 1
+        addPop(live[idx], .miss, at: nil)
+        GameSfx.shared.hit(-1)
+        Haptics.tap()
+        return stats.lives <= 0
+    }
+
+    /** the game loop: spawn words as they come, notice a missed word, the flow, the countdown */
+    private func tick() {
+        guard phase == .play, let s = store else { return }
+        let pos = songPos()
+        if !armed {
+            // wait until the seek to the run-up has landed and the song plays
+            if s.playing && !s.buffering && abs(pos - startAt) < 2.5 { armed = true } else { return }
+        }
+        let tnow = CACurrentMediaTime()
+        let step = tickAt > 0 ? min(0.25, tnow - tickAt) : 0
+        tickAt = tnow
+        let lastT = targets.last?.t ?? 0
+        if s.gameEnded || (!s.playing && !s.buffering && s.duration > 0 && pos >= s.duration - 0.5)
+            || (next >= targets.count && prog > 0.9 && pos < lastT - 8) {
+            finish(.done)
+            return
+        }
+        if !s.playing || s.buffering { return }
+        // countdown: 3, 2, 1 with a soft bell each, the brighter one at 0 when the first word lights up
+        if cd > 0, let first = targets.first {
+            let left = (first.t - pos) / rate()
+            let n = left > 0 ? Int(ceil(left)) : 0
+            if n <= 3 && n < cd {
+                cd = n
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { count = n > 0 ? n : nil }
+                GameSfx.shared.cue(n == 0)
+            }
+        }
+        // a flow state held for long slows the song down, slowly, up to 10 % (from 8 s in, all of it after ~50 s)
+        if flowOn {
+            if !idle { flowSec += step }
+            let want = 1 - 0.1 * min(1, max(0, flowSec - 8) / 42)
+            if abs(want - mul) >= 0.004 { mul = want; gameTempo(want, 0.9) }
+        } else if mul != 1 {
+            flowSec = 0
+            mul = 1
+            gameTempo(1, 1.6)
+        }
+        // hidden: 30 s of playing without a mistake give one life back
+        if stats.lives < LIVES {
+            clean += step
+            if clean >= REGEN { clean = 0; stats.lives += 1 }
+        } else { clean = 0 }
+        // nothing left to tap for a while (instrumental): the flow (look and its reverb) slowly goes away
+        if !live.contains(where: { $0.hit == nil }) {
+            quiet += step
+            if quiet >= QUIET && !idle {
+                withAnimation(.easeInOut(duration: 1.2)) { idle = true }
+                streakFx(fx.rv, fx.hv, 4)
+            }
+        }
+        let rt = rate()
+        var added: [LiveWord] = []
+        while next < targets.count && targets[next].t <= pos {
+            added.append(LiveWord(target: targets[next]))
+            next += 1
+        }
+        let now = Date()
+        var changed = !added.isEmpty
+        var keep = live.filter { w in
+            guard let h = w.hit, let at = w.at else { return true }
+            return now.timeIntervalSince(at) < (h == .miss ? 0.52 : 0.72)
+        }
+        if keep.count != live.count { changed = true }
+        keep += added
+        if changed { live = keep }
+        for i in live.indices where live[i].hit == nil {
+            let dt = (live[i].target.t - pos) / rt
+            if dt < -cfg.late {
+                if miss(i) { fail(); return }
+            }
+        }
+        let pr = progOf(pos)
+        if pr > prog + 0.004 || (pr > prog && Int(pr * 100) != Int(prog * 100)) { prog = pr }
+        if next >= targets.count && !live.contains(where: { $0.hit == nil }) && pos > lastT + 0.6 { finish(.done) }
+    }
+
+    func tap(_ i: Int, at: CGPoint?) {
+        guard phase == .play, armed, let idx = live.firstIndex(where: { $0.target.i == i && $0.hit == nil }) else { return }
+        let c = cfg
+        // how long after it appeared: quick is perfect, only being too late costs
+        let after = max(0, (songPos() - live[idx].target.t) / rate())
+        let kind: GameHit = after < c.late * 0.42 ? .perfect : after < c.late * 0.72 ? .good : .ok
+        // accuracy grows the faster the word is tapped (~0.15 s still counts as full; a slow tap loses ≤ 72.3 %)
+        let pts = Int((300 * (1 - 0.723 * min(1, max(0, after - 0.15) / (c.late - 0.15)))).rounded())
+        live[idx].hit = kind
+        live[idx].at = Date()
+        stats.judged += 1
+        stats.points += pts
+        stats.combo += 1
+        stats.best = max(stats.best, stats.combo)
+        stats.cleared += 1
+        addPop(live[idx], kind, at: at)
+        GameSfx.shared.hit(kind == .perfect ? 2 : kind == .good ? 1 : 0)
+        Haptics.tick()
+        // a long clean streak played well brings in a faint reverb (16+ in a row at 60 %+), later a faint
+        // "heaven" hall (60+ in a row at 70 %+, not on Easy, not before 40 % of the song part)
+        let cmb = stats.combo, a = stats.acc
+        let rv = cmb >= 16 && a >= 0.6 ? min(0.0766, 0.036 + Double(cmb - 16) * 0.0018) : 0
+        let hv = diff != .easy && cmb >= 60 && a >= 0.7 && prog >= 0.4 ? min(0.0396, 0.018 + Double(cmb - 60) * 0.00108) : 0
+        quiet = 0
+        if idle { withAnimation(.easeInOut(duration: 0.6)) { idle = false } }
+        fx = (rv, hv)
+        // the longer a clean streak runs, the easier the flow: 70 % at 20 in a row, down to 60 % at 60 in a row,
+        // and never before a third of the song part
+        let inFlow = prog >= 1.0 / 3 && cmb >= FLOW && a >= max(0.6, 0.7 - Double(cmb - FLOW) * 0.0025)
+        streakFx(inFlow ? max(rv, 0.128) : rv, hv, 1.2)
+        let ex = inFlow && prog >= 0.4 && cmb >= 48 && a >= 0.76
+        if ex && !expOn { GameSfx.shared.say("expert") }
+        else if inFlow && !flowOn { GameSfx.shared.say("flow") }
+        else if hv > 0 && !hvOn { GameSfx.shared.say("heaven") }
+        else if rv > 0 && !revOn { GameSfx.shared.say("streak") }
+        flowOn = inFlow
+        expOn = ex
+        if (rv > 0 && !revOn) || (hv > 0 && !hvOn) {
+            popSeq += 1
+            let id = popSeq
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { streak = (id, a, hv > 0 && !hvOn) }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 1_800_000_000)
+                if self?.streak?.id == id { withAnimation(.easeOut(duration: 0.4)) { self?.streak = nil } }
+            }
+        }
+        revOn = rv > 0
+        hvOn = hv > 0
+        if flow != inFlow { withAnimation(.easeInOut(duration: 0.9)) { flow = inFlow } }
+        if expert != ex { withAnimation(.easeInOut(duration: 0.9)) { expert = ex } }
+    }
+
+    /** a new song while playing (song end, skip) ends the run: its result shows, not the menu */
+    func songChanged() {
+        if phase == .play && !over { finish(prog >= 0.97 ? .done : .fail) }
+    }
+}
+
+// MARK: - view
+
+private let taunt: (Double) -> String = { p in p < 0.2 ? "Mach es besser" : p < 0.5 ? "Naja" : p < 0.95 ? "Knapp" : "Aufstieg ...." }
+private func grade(_ a: Double) -> String { a >= 0.97 ? "S" : a >= 0.9 ? "A" : a >= 0.8 ? "B" : a >= 0.7 ? "C" : "D" }
+private func pct(_ v: Double) -> String { v >= 0.9995 ? "100 %" : String(format: "%.1f %%", v * 100) }
+
+struct LyricsGameView: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var m: LyricsGameModel
+
+    init(lines: [LyricLine], trackId: String) {
+        _m = StateObject(wrappedValue: LyricsGameModel(lines: lines, trackId: trackId))
+    }
+
+    var body: some View {
+        let flowOn = m.flow && !m.idle && m.phase == .play
+        let expertOn = flowOn && m.expert
+        let calm = m.flow && m.idle && m.phase == .play
+        ZStack {
+            backdrop(flowOn: flowOn, expert: expertOn, calm: calm)
+            GeometryReader { g in
+                ZStack {
+                    if m.phase == .play {
+                        words
+                        pops
+                        hud
+                        progress
+                        messages(flowOn: flowOn, expert: expertOn)
+                    }
+                }
+                .frame(width: g.size.width, height: g.size.height)
+                .coordinateSpace(name: "field")
+                .onAppear { m.layout(g.size) }
+                .onChange(of: g.size) { _, s in m.layout(s) }
+            }
+            .padding(.top, 50)
+            .padding(.bottom, 10)
+            .padding(.horizontal, 10)
+            if m.hurt > 0 && m.phase == .play {
+                HurtFlash().id(m.hurt).allowsHitTesting(false)
+            }
+            cards
+            closeButton
+        }
+        .statusBarHidden()
+        .onAppear { m.open(store) }
+        .onDisappear { m.close() }
+        .onChange(of: store.current?.id) { _, _ in m.songChanged() }
+    }
+
+    // MARK: backdrop – the cover, dark; the flow state darkens everything but the words
+
+    private func backdrop(flowOn: Bool, expert: Bool, calm: Bool) -> some View {
+        ZStack {
+            Color.black
+            if let t = store.current {
+                BlurredCover(id: t.id, amount: 0.22, saturation: store.colorful ? 1.5 : 0)
+                    .scaleEffect(1.4)
+                    .opacity(flowOn ? (expert ? 0.08 : 0.16) : 0.32)
+            }
+            RadialGradient(colors: [Color.black.opacity(0.2), Color.black.opacity(0.85)], center: .center, startRadius: 40, endRadius: 520)
+            // flow: a slow glow in the design / cover colour breathes at the edges
+            RadialGradient(colors: [.clear, store.glowA.opacity(flowOn ? (expert ? 0.22 : 0.3) : calm ? 0.12 : 0)],
+                           center: .center, startRadius: 180, endRadius: 620)
+            Color.black.opacity(expert ? 0.35 : 0)
+        }
+        .ignoresSafeArea()
+        .animation(.easeInOut(duration: 1.2), value: flowOn)
+        .animation(.easeInOut(duration: 1.2), value: expert)
+        .allowsHitTesting(false)
+    }
+
+    // MARK: words – one clock drives every ring and timer line
+
+    private var words: some View {
+        TimelineView(.animation) { _ in
+            let pos = m.songPos()
+            let rt = m.rate()
+            let late = m.cfg.late
+            ZStack {
+                ForEach(m.live) { w in
+                    let dt = (w.target.t - pos) / rt
+                    let k = max(0, min(1, 1 + dt / late))
+                    GameWord(word: w, k: k, ink: store.accentInk, glow: store.glowA)
+                        .position(x: w.target.x * m.size.width, y: w.target.y * m.size.height)
+                        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("field")).onChanged { v in
+                            if w.hit == nil { m.tap(w.target.i, at: v.location) }
+                        })
+                }
+            }
+        }
+    }
+
+    private var pops: some View {
+        ForEach(m.pops) { p in
+            HitPop(hit: p.hit, color: store.glowA)
+                .position(x: p.x * m.size.width, y: p.y * m.size.height)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var hud: some View {
+        VStack {
+            ZStack {
+                VStack(spacing: 0) {
+                    Text(L("Genauigkeit")).font(.system(size: 10, weight: .bold)).tracking(1.2).textCase(.uppercase).foregroundStyle(DS.C.text3)
+                    Text(pct(m.stats.acc)).font(.system(size: 20, weight: .heavy).monospacedDigit())
+                        .contentTransition(.numericText())
+                        .animation(.easeOut(duration: 0.2), value: m.stats.judged)
+                }
+                HStack {
+                    Spacer()
+                    if m.stats.combo > 1 {
+                        Text("\(m.stats.combo)×")
+                            .font(.system(size: m.stats.combo % 10 == 0 ? 26 : 22, weight: .black).monospacedDigit())
+                            .foregroundStyle(m.stats.combo % 10 == 0 ? store.accentInk : DS.C.text)
+                            .id(m.stats.combo)
+                            .transition(.scale(scale: 1.5).combined(with: .opacity))
+                    }
+                }
+                .padding(.trailing, 8)
+                .animation(.spring(response: 0.25, dampingFraction: 0.6), value: m.stats.combo)
+            }
+            Spacer()
+        }
+        .allowsHitTesting(false)
+    }
+
+    private var progress: some View {
+        VStack {
+            Spacer()
+            HStack(spacing: 10) {
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.12))
+                        Capsule().fill(LinearGradient(colors: [store.glowA.opacity(0.8), store.accentInk], startPoint: .leading, endPoint: .trailing))
+                            .frame(width: max(4, g.size.width * m.prog))
+                    }
+                }
+                .frame(height: 4)
+                Text("\(Int(m.prog * 100)) %").font(.system(size: 12, weight: .bold).monospacedDigit()).foregroundStyle(DS.C.text2)
+                    .frame(width: 44, alignment: .trailing)
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 14)
+        }
+        .animation(.linear(duration: 0.2), value: m.prog)
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder private func messages(flowOn: Bool, expert: Bool) -> some View {
+        VStack {
+            Spacer()
+            ZStack {
+                if let s = m.streak {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(s.heaven ? L("Himmels-Hall") : L("Streak!")).font(.system(size: 20, weight: .black))
+                            Text(L("Genauigkeit") + " " + pct(s.acc)).font(.system(size: 12, weight: .semibold)).foregroundStyle(DS.C.text2)
+                        }
+                        Image(systemName: "hand.thumbsup.fill").font(.system(size: 22)).foregroundStyle(store.accentInk)
+                    }
+                    .id(s.id)
+                    .transition(.scale(scale: 0.7).combined(with: .opacity))
+                } else if flowOn {
+                    HStack(spacing: 8) {
+                        Text(expert ? L("Expert") : L("Flow State"))
+                            .font(.system(size: 17, weight: .black)).tracking(2).textCase(.uppercase)
+                        Image(systemName: "hand.thumbsup.fill").font(.system(size: 16))
+                    }
+                    .foregroundStyle(LinearGradient(colors: [.white, store.glowA], startPoint: .leading, endPoint: .trailing))
+                    .shadow(color: store.glowA.opacity(0.7), radius: 10)
+                    .id(expert ? "x" : "f")
+                    .transition(.scale(scale: 0.85).combined(with: .opacity))
+                }
+            }
+            .frame(height: 50)
+            .padding(.bottom, 34)
+        }
+        .overlay {
+            if let c = m.count {
+                Text("\(c)")
+                    .font(.system(size: 96, weight: .black).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .shadow(color: store.glowA.opacity(0.8), radius: 24)
+                    .id(c)
+                    .transition(.asymmetric(insertion: .scale(scale: 1.6).combined(with: .opacity), removal: .scale(scale: 0.6).combined(with: .opacity)))
+            }
+        }
+        .animation(.spring(response: 0.4, dampingFraction: 0.75), value: m.streak?.id)
+        .animation(.easeInOut(duration: 0.6), value: flowOn)
+        .animation(.easeInOut(duration: 0.6), value: expert)
+        .allowsHitTesting(false)
+    }
+
+    // MARK: cards
+
+    @ViewBuilder private var cards: some View {
+        switch m.phase {
+        case .menu: menuCard.transition(.asymmetric(insertion: .offset(y: 14).combined(with: .opacity), removal: .opacity))
+        case .fail: failCard.transition(.scale(scale: 0.96).combined(with: .opacity))
+        case .done: doneCard.transition(.scale(scale: 0.94).combined(with: .opacity))
+        case .play: EmptyView()
+        }
+    }
+
+    private var menuCard: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "gamecontroller.fill").font(.system(size: 22, weight: .bold))
+                .frame(width: 50, height: 50)
+                .background(Circle().fill(store.glowA.opacity(0.3)))
+            Text(L("Lyrics Game")).font(.system(size: 24, weight: .heavy))
+            Text(L("Tippe jedes Wort genau dann, wenn es gesungen wird. Beim dritten Fehler stoppt der Song."))
+                .font(.system(size: 14)).foregroundStyle(DS.C.text2).multilineTextAlignment(.center)
+            DiffPicker(value: m.diff) { d in Haptics.select(); withAnimation(DS.A.spring) { m.setDiff(d) } }
+            Text(m.diff.sub).font(.system(size: 12.5, weight: .medium)).foregroundStyle(DS.C.text3)
+            if let r = m.rank {
+                HStack(spacing: 6) {
+                    Text(L("Song-Schwierigkeit")).foregroundStyle(DS.C.text2)
+                    Text(r.rank.rawValue).fontWeight(.heavy).foregroundStyle(rankColor(r.rank))
+                }
+                .font(.system(size: 13, weight: .semibold))
+            }
+            Group {
+                if let b = m.best {
+                    Text(L("Bester Versuch") + " ") + Text("\(Int(b.p * 100)) %").bold() + Text(b.p >= 1 ? " · " + pct(b.a) : "")
+                } else {
+                    Text(L("Noch kein Versuch")).foregroundStyle(DS.C.text3)
+                }
+            }
+            .font(.system(size: 13))
+            if m.noLyrics {
+                Text(L("Für diesen Song gibt es keine synchronen Lyrics.")).font(.system(size: 13, weight: .semibold)).foregroundStyle(.orange)
+            } else {
+                Button { Haptics.tap(); m.start() } label: {
+                    Label(L("Start"), systemImage: "play.fill")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(store.onAccent)
+                        .frame(maxWidth: .infinity).frame(height: 48)
+                        .background(Capsule().fill(store.accentColor))
+                }
+                .buttonStyle(PressScale())
+                .disabled(m.targets.isEmpty)
+            }
+            if !store.isLocal {
+                Text(L("Tape-Stop und Hall gibt es bei gespeicherten Songs."))
+                    .font(.system(size: 11.5)).foregroundStyle(DS.C.text3).multilineTextAlignment(.center)
+            }
+        }
+        .padding(22)
+        .frame(maxWidth: 360)
+        .glass(DS.R.xl, strong: true)
+        .padding(.horizontal, 20)
+    }
+
+    private func rankColor(_ r: SongRank) -> Color {
+        switch r {
+        case .easy: return Color(rgb: [120, 230, 160])
+        case .normal: return Color(rgb: [140, 190, 255])
+        case .hard: return Color(rgb: [255, 170, 90])
+        case .insane: return Color(rgb: [255, 90, 120])
+        }
+    }
+
+    private var failCard: some View {
+        VStack(spacing: 12) {
+            Text(L(taunt(m.reached))).font(.system(size: 15, weight: .bold)).foregroundStyle(DS.C.text2)
+            Text("\(Int(m.reached * 100)) %").font(.system(size: 54, weight: .black).monospacedDigit())
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.12))
+                    Capsule().fill(Color(rgb: [255, 90, 110])).frame(width: max(4, g.size.width * m.reached))
+                }
+            }
+            .frame(height: 5)
+            if m.record {
+                Text(L("Neuer Rekord")).font(.system(size: 13, weight: .heavy)).foregroundStyle(store.accentInk)
+            } else if let b = m.best {
+                Text(L("Bester Versuch") + " \(Int(b.p * 100)) %").font(.system(size: 13)).foregroundStyle(DS.C.text3)
+            }
+            HStack(spacing: 14) {
+                Text(L("Genauigkeit") + " " + pct(m.stats.acc))
+                Text(L("Beste Combo") + " \(m.stats.best)×")
+            }
+            .font(.system(size: 13)).foregroundStyle(DS.C.text2)
+            cardButtons
+        }
+        .padding(22)
+        .frame(maxWidth: 340)
+        .glass(DS.R.xl, strong: true)
+        .padding(.horizontal, 24)
+    }
+
+    private var doneCard: some View {
+        VStack(spacing: 10) {
+            Text(L("Geschafft")).font(.system(size: 12, weight: .heavy)).tracking(2).textCase(.uppercase).foregroundStyle(DS.C.text2)
+            Text(grade(m.stats.acc))
+                .font(.system(size: 76, weight: .black))
+                .foregroundStyle(LinearGradient(colors: [.white, store.glowA], startPoint: .top, endPoint: .bottom))
+                .shadow(color: store.glowA.opacity(0.7), radius: 20)
+            Text(pct(m.stats.acc)).font(.system(size: 28, weight: .heavy).monospacedDigit())
+            if m.record { Text(L("Neuer Rekord")).font(.system(size: 13, weight: .heavy)).foregroundStyle(store.accentInk) }
+            HStack(spacing: 14) {
+                Text(L("Beste Combo") + " \(m.stats.best)×")
+                Text("\(m.stats.cleared) " + L("Wörter"))
+            }
+            .font(.system(size: 13)).foregroundStyle(DS.C.text2)
+            cardButtons
+        }
+        .padding(22)
+        .frame(maxWidth: 340)
+        .background { DoneSparks(color: store.glowA) }
+        .glass(DS.R.xl, strong: true)
+        .padding(.horizontal, 24)
+    }
+
+    private var cardButtons: some View {
+        HStack(spacing: 10) {
+            Button { Haptics.tap(); m.start() } label: {
+                Label(L("Nochmal"), systemImage: "arrow.counterclockwise")
+                    .font(.system(size: 15, weight: .bold)).foregroundStyle(store.onAccent)
+                    .frame(maxWidth: .infinity).frame(height: 44)
+                    .background(Capsule().fill(store.accentColor))
+            }
+            Button { Haptics.touch(); m.menu() } label: {
+                Text(L("Menü")).font(.system(size: 15, weight: .semibold)).foregroundStyle(DS.C.text)
+                    .frame(maxWidth: .infinity).frame(height: 44)
+                    .background(Capsule().fill(Color.white.opacity(0.1)))
+            }
+        }
+        .buttonStyle(PressScale())
+        .padding(.top, 4)
+    }
+
+    private var closeButton: some View {
+        VStack {
+            HStack {
+                Button { Haptics.touch(); dismiss() } label: {
+                    Image(systemName: "xmark").font(.system(size: 15, weight: .bold))
+                        .frame(width: 38, height: 38)
+                        .background(Circle().fill(Color.white.opacity(0.1)))
+                }
+                .buttonStyle(PlainPress())
+                .foregroundStyle(.white.opacity(0.8))
+                .accessibilityLabel(L("Game beenden"))
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            Spacer()
+        }
+    }
+}
+
+/** one word to tap: floats a little, a ring closes in and the line under it runs out with the time left */
+private struct GameWord: View {
+    let word: LiveWord
+    let k: Double
+    let ink: Color
+    let glow: Color
+    @State private var shown = false
+
+    var body: some View {
+        let t = word.target
+        let short = t.text.count <= 3
+        let hit = word.hit
+        let sz = boxSize(t.text)
+        ZStack {
+            // the closing ring
+            if hit == nil {
+                Capsule()
+                    .strokeBorder(glow.opacity(0.35 + 0.5 * (1 - k)), lineWidth: 1.6)
+                    .frame(width: sz.width * 0.86, height: sz.height * 0.78)
+                    .scaleEffect(1 + 0.55 * k)
+                    .opacity(0.25 + 0.75 * (1 - k * 0.6))
+            }
+            VStack(spacing: 4) {
+                Text(t.text)
+                    .font(.system(size: short ? GAME_FONT * 1.15 : GAME_FONT, weight: .heavy))
+                    .foregroundStyle(hit == .miss ? Color(rgb: [255, 100, 110]) : .white)
+                    .shadow(color: (t.first ? ink : glow).opacity(0.65), radius: 10)
+                    .lineLimit(1)
+                    .fixedSize()
+                // the time left to tap
+                Capsule().fill(hit == nil ? (k < 0.3 ? Color(rgb: [255, 120, 120]) : glow) : .clear)
+                    .frame(width: max(2, (sz.width * 0.6) * k), height: 3)
+                    .frame(width: sz.width * 0.6)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background {
+                Capsule().fill(Color.white.opacity(hit == nil ? 0.08 : 0))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(hit == nil && t.first ? 0.3 : 0.12), lineWidth: 1))
+            }
+        }
+        .frame(width: sz.width, height: sz.height)
+        .contentShape(Rectangle())
+        .scaleEffect(hit == nil ? (shown ? 1 : 0.6) : hit == .miss ? 0.9 : 1.25)
+        .opacity(hit == nil ? (shown ? 1 : 0) : 0)
+        .offset(x: hit == .miss ? 6 : 0)
+        .animation(.spring(response: 0.28, dampingFraction: 0.7), value: shown)
+        .animation(hit == .miss ? .easeIn(duration: 0.45) : .easeOut(duration: 0.35), value: hit)
+        .onAppear { shown = true }
+    }
+}
+
+/** hitmarker (four strokes like a crosshair) with a soft glow – or a red "Miss" */
+private struct HitPop: View {
+    let hit: GameHit
+    let color: Color
+    @State private var e = 0.0
+
+    var body: some View {
+        ZStack {
+            if hit == .miss {
+                Text(L("Miss")).font(.system(size: 18, weight: .black)).foregroundStyle(Color(rgb: [255, 100, 110]))
+                    .offset(y: -18 - 16 * e)
+                    .opacity(1 - e)
+            } else {
+                Circle().fill(RadialGradient(colors: [color.opacity(0.55 * (1 - e)), .clear], center: .center, startRadius: 0, endRadius: 46))
+                    .frame(width: 92, height: 92)
+                    .scaleEffect(0.6 + 0.6 * e)
+                Canvas { ctx, size in
+                    let c = CGPoint(x: size.width / 2, y: size.height / 2)
+                    let g = 5 + 6 * e, l = hit == .perfect ? 9.0 : 7.0
+                    for a in [45.0, 135, 225, 315] {
+                        let r = a * .pi / 180
+                        var p = Path()
+                        p.move(to: CGPoint(x: c.x + cos(r) * g, y: c.y + sin(r) * g))
+                        p.addLine(to: CGPoint(x: c.x + cos(r) * (g + l), y: c.y + sin(r) * (g + l)))
+                        ctx.stroke(p, with: .color(.white.opacity(1 - e)), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                    }
+                }
+                .frame(width: 60, height: 60)
+            }
+        }
+        .onAppear { withAnimation(.easeOut(duration: hit == .miss ? 0.9 : 0.5)) { e = 1 } }
+    }
+}
+
+/** a miss: a short red flash at the edges */
+private struct HurtFlash: View {
+    @State private var o = 1.0
+    var body: some View {
+        RadialGradient(colors: [.clear, Color(rgb: [255, 40, 60], opacity: 0.38)], center: .center, startRadius: 160, endRadius: 560)
+            .ignoresSafeArea()
+            .opacity(o)
+            .onAppear { withAnimation(.easeOut(duration: 0.6)) { o = 0 } }
+    }
+}
+
+/** run won: sparks fly out behind the card */
+private struct DoneSparks: View {
+    let color: Color
+    @State private var e = 0.0
+    var body: some View {
+        Canvas { ctx, size in
+            let c = CGPoint(x: size.width / 2, y: size.height * 0.3)
+            for k in 0..<18 {
+                let a = Double(k) * 20 * .pi / 180
+                let d0 = 40 + 30 * e, d1 = 60 + 170 * e
+                var p = Path()
+                p.move(to: CGPoint(x: c.x + cos(a) * d0, y: c.y + sin(a) * d0))
+                p.addLine(to: CGPoint(x: c.x + cos(a) * d1, y: c.y + sin(a) * d1))
+                ctx.stroke(p, with: .color((k % 2 == 0 ? Color.white : color).opacity(0.8 * (1 - e))), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            }
+        }
+        .padding(-120)
+        .allowsHitTesting(false)
+        .onAppear { withAnimation(.easeOut(duration: 1.1)) { e = 1 } }
+    }
+}
+
+/** Easy / Normal / Nightcore / Extreme */
+private struct DiffPicker: View {
+    let value: GameDiff
+    let pick: (GameDiff) -> Void
+    @Namespace private var ns
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(GameDiff.allCases) { d in
+                let on = d == value
+                Button { pick(d) } label: {
+                    Text(d.label)
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(on ? DS.C.text : DS.C.text2)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity).padding(.vertical, 8)
+                        .background {
+                            if on {
+                                Capsule().fill(LinearGradient(colors: [.white.opacity(0.2), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom))
+                                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.25), lineWidth: 1))
+                                    .matchedGeometryEffect(id: "diff", in: ns)
+                            }
+                        }
+                }
+                .buttonStyle(PlainPress())
+            }
+        }
+        .padding(3)
+        .background(Capsule().fill(Color.white.opacity(0.06)))
+    }
+}

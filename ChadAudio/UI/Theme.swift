@@ -28,6 +28,7 @@ struct GlassModifier: ViewModifier {
     /** floating panels (mini player, hero) cast a deeper shadow */
     var lifted = false
     @EnvironmentObject var store: AppStore
+    @Environment(\.glassLite) private var lite
 
     // Desktop .glass: frosted white body (light at the top, fading down), a faint tint in the accent colours,
     // a specular highlight in the top-left corner and a refractive rim that is brightest top-left and bottom-right.
@@ -40,7 +41,11 @@ struct GlassModifier: ViewModifier {
         content
             .background {
                 ZStack {
-                    if clear {
+                    if lite {
+                        // full player: the backdrop behind is already soft and dark – a tinted fill looks the
+                        // same and spares a live blur per panel on every frame of the animated background
+                        shape.fill(Color(white: 0.16, opacity: clear ? 0.32 : 0.5))
+                    } else if clear {
                         shape.fill(Material.ultraThinMaterial).opacity(strong ? 0.42 : 0.3)
                         shape.fill(Color(rgb: [10, 12, 30], opacity: strong ? 0.22 : 0.12))
                     } else if oled {
@@ -81,8 +86,13 @@ struct GlassModifier: ViewModifier {
             // the shadow is cast by a plain shape behind the panel: a .shadow on the panel itself made
             // SwiftUI re-render the whole content (lists, text, covers) offscreen on every change
             .background {
+                // rendered once into a texture: a live shadow was recomputed on every frame
                 shape.fill(Color.black.opacity(clear ? (lifted ? 0.1 : 0.05) : (lifted ? 0.24 : 0.16)))
                     .shadow(color: .black.opacity(clear ? 0.5 : 1), radius: lifted ? 18 : 12, y: lifted ? 10 : 7)
+                    .padding(40)
+                    .drawingGroup()
+                    .padding(-40)
+                    .allowsHitTesting(false)
             }
     }
 
@@ -94,6 +104,15 @@ struct GlassModifier: ViewModifier {
     private func rimColor2(_ o: Double) -> Color {
         guard let d = store.design else { return .white.opacity(o) }
         return Color(rgb: d.b.map { $0 * 0.5 + 255 * 0.5 }, opacity: o)
+    }
+}
+
+private struct GlassLiteKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /** glass without a live blur (screens whose backdrop is already blurred and animated) */
+    var glassLite: Bool {
+        get { self[GlassLiteKey.self] }
+        set { self[GlassLiteKey.self] = newValue }
     }
 }
 
@@ -133,10 +152,10 @@ struct AmbientBackground: View {
             if visible {
                 // animated layers only run while this page is on screen (every tab / pushed page has its own background)
                 if stars {
-                    StarsSky(react: store.settings.bgReact / 100)
+                    StarsSky(react: store.settings.bgReact / 100, active: !store.nowPlayingOpen)
                 } else {
-                    PlaybackGlow()
-                    if store.settings.theme == .space { StarField() }
+                    PlaybackGlow(active: !store.nowPlayingOpen)
+                    if store.settings.theme == .space && !store.nowPlayingOpen { StarField() }
                 }
             }
             // frosted white haze at the top (desktop .ambient__vignette), fading into a darker bottom

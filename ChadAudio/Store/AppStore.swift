@@ -90,6 +90,12 @@ final class AppStore: ObservableObject {
     @Published var porting: [String: PortProgress] = [:]
     /** AI transition running right now (drives the liquid-glass mix animation) */
     @Published var mixFx: MixFxState? = nil
+    /** the cover's own colour (also when the accent is white / black) - the background glow uses it */
+    @Published var coverRGB: [Double]? = nil
+    /** lyrics game open: no AI transition, and at the song end the next song waits until the game closes */
+    var gameHold = false
+    /** the song ran out while the game held it */
+    var gameEnded = false
     private var mixSeq = 0
 
     func mixStarted(bpm: Double, len: Double) {
@@ -142,6 +148,25 @@ final class AppStore: ObservableObject {
     }
     /** second accent (hue-shifted, like --accent-2) for gradients and the ambient nebula */
     var accent2Color: Color { Color(rgb: design?.b ?? accent2(accent)) }
+    /** background reaction colours: the design's colour, else the cover's (never plain white) */
+    var glowRGB: (a: [Double], b: [Double]) {
+        if let d = design {
+            if d.id == "stars" { return ([150, 140, 255], [90, 120, 255]) }
+            return (d.a, zip(d.a, d.deep).map { $0 * 0.72 + $1 * 0.28 })
+        }
+        var c = coverRGB ?? accent
+        if c.count < 3 { c = [140, 150, 255] }
+        // too dark or grey: lift it so it still glows
+        let mx = max(c[0], c[1], c[2]), mn = min(c[0], c[1], c[2])
+        if mx - mn < 18 { c = [140, 150, 255] }
+        let m = max(c[0], c[1], c[2])
+        if m < 170 { c = c.map { min(255, $0 * 170 / max(1, m)) } }
+        return (c, accent2(c))
+    }
+    var glowA: Color { Color(rgb: glowRGB.a) }
+    var glowB: Color { Color(rgb: glowRGB.b) }
+    /** the current song's exact position (the file engine's own clock; the web player's last report) */
+    var livePosition: Double { isLocal ? local.position : position }
     /** the active desktop design (Polar, Flamingo, Crimson, Forest, Stars) */
     var design: Design? { designById(settings.design) }
     /** desktop look: covers and backdrop in colour when the accent follows the cover (or a design), monochrome otherwise */
@@ -424,6 +449,8 @@ final class AppStore: ObservableObject {
     }
 
     func next(auto: Bool = false) async {
+        // the lyrics game holds the song: it moves on when the game is closed
+        if auto && gameHold { gameEnded = true; playing = false; return }
         if auto && settings.repeatMode == .one {
             if isLocal { local.seek(0); local.play() } else { engine.seek(0); engine.play() }
             return
@@ -596,6 +623,12 @@ final class AppStore: ObservableObject {
     }
 
     private func updateAccent() {
+        if let id = current?.id {
+            Task { @MainActor in
+                let c = await ColorExtractor.accent(for: id)
+                if self.current?.id == id, self.coverRGB != c { withAnimation(.easeInOut(duration: 0.8)) { self.coverRGB = c } }
+            }
+        }
         if let d = design {
             if accent != d.a { withAnimation(.easeInOut(duration: 0.6)) { accent = d.a } }
             return
