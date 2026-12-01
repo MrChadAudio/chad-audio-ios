@@ -222,29 +222,56 @@ struct StarsSky: View {
                     }
                 }
                 // the galaxy: tilted disk turning slowly, core breathing with the bass
-                let bass = Double(AudioMeter.shared.bass)
-                let level = Double(AudioMeter.shared.level)
+                let meter = AudioMeter.shared
+                let bass = Double(meter.bass)
+                let level = Double(meter.level)
+                let kick = Double(meter.kick)
+                let drop = Double(meter.drop)
+                let R = react * 2
+                let cx = size.width * 0.52, cy = size.height * 0.4
                 if let gal = art.galaxy {
-                    let w = size.width * 1.25
+                    // the disk swells with the bass, jumps on every kick and blooms on a drop
+                    let pump = 1 + (0.05 * pow(bass, 1.5) + 0.035 * kick) * R + 0.14 * pow(drop, 1.4) * R
+                    let w = size.width * 1.25 * pump
                     var g = ctx
-                    g.translateBy(x: size.width * 0.52, y: size.height * 0.4)
+                    g.translateBy(x: cx, y: cy)
                     g.rotate(by: .degrees(-24))
                     g.scaleBy(x: 1, y: 0.42)
-                    g.rotate(by: .radians(t * 0.012))
-                    g.opacity = 0.8 + 0.2 * level * react * 2
+                    g.rotate(by: .radians(t * 0.012 + 0.08 * drop))
+                    g.opacity = min(1, 0.72 + 0.28 * level * R + 0.3 * drop)
                     g.draw(Image(decorative: gal, scale: 1), in: CGRect(x: -w / 2, y: -w / 2, width: w, height: w))
+                    // the core glows with the bass and flares on a drop
+                    var c = ctx
+                    c.blendMode = .plusLighter
+                    let cr = size.width * (0.18 + 0.12 * bass * R + 0.45 * drop * R)
+                    c.fill(Path(ellipseIn: CGRect(x: cx - cr, y: cy - cr, width: cr * 2, height: cr * 2)),
+                           with: .radialGradient(Gradient(colors: [Color(rgb: [235, 225, 255], opacity: min(0.85, 0.12 + 0.3 * pow(bass, 1.5) * R + 0.2 * kick * R + 0.6 * drop)),
+                                                                   Color(rgb: [150, 140, 255], opacity: min(0.5, 0.06 + 0.15 * bass * R + 0.35 * drop)), .clear]),
+                                                 center: CGPoint(x: cx, y: cy), startRadius: 0, endRadius: cr))
+                    // drop: a shock ring runs through the galaxy's plane
+                    if drop > 0.01 {
+                        var r = ctx
+                        r.blendMode = .plusLighter
+                        r.translateBy(x: cx, y: cy)
+                        r.rotate(by: .degrees(-24))
+                        r.scaleBy(x: 1, y: 0.42)
+                        let e = 1 - pow(drop, 2)
+                        let rr = size.width * (0.1 + 1.2 * e)
+                        r.stroke(Path(ellipseIn: CGRect(x: -rr, y: -rr, width: rr * 2, height: rr * 2)),
+                                 with: .color(Color(rgb: [200, 210, 255], opacity: min(0.9, 0.8 * drop * R))), lineWidth: 3 + 30 * drop)
+                    }
                     // anamorphic light streak through the core that breathes with the bass
                     var s = ctx
                     s.translateBy(x: size.width * 0.52, y: size.height * 0.4)
                     s.rotate(by: .degrees(-24))
-                    let sw = size.width * (0.7 + 0.5 * bass * react * 2)
+                    let sw = size.width * (0.7 + 0.6 * bass * R + 0.9 * drop * R)
                     s.fill(Path(ellipseIn: CGRect(x: -sw / 2, y: -1.2, width: sw, height: 2.4)),
-                           with: .linearGradient(Gradient(colors: [.clear, Color(rgb: [190, 205, 255], opacity: 0.35 + 0.4 * bass * react * 2), .clear]),
+                           with: .linearGradient(Gradient(colors: [.clear, Color(rgb: [190, 205, 255], opacity: min(1, 0.35 + 0.45 * bass * R + 0.5 * drop)), .clear]),
                                                  startPoint: CGPoint(x: -sw / 2, y: 0), endPoint: CGPoint(x: sw / 2, y: 0)))
                 }
                 // bright stars with a clean four-point cross, twinkling slowly
                 for b in StarsSky.bright {
-                    let tw = 0.55 + 0.45 * sin(t * b.sp + b.tw)
+                    let tw = min(1.3, 0.55 + 0.45 * sin(t * b.sp + b.tw) + 0.35 * kick * R + 0.6 * drop)
                     let x = b.x * size.width, y = b.y * size.height
                     let col: Color = b.tint == 0 ? Color(rgb: [255, 236, 220]) : b.tint == 1 ? Color(rgb: [200, 215, 255]) : .white
                     let L = (4 + 7 * tw) * b.s

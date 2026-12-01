@@ -86,6 +86,8 @@ struct MiniPlayer: View {
                 HStack(spacing: 12) {
                     CoverImage(id: t.id, radius: 10).frame(width: 44, height: 44)
                         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.1)))
+                        .designCover(10)
+                        .mixPulse(10)
                         // desktop .pb-art: the cover glows in the accent colour
                         .shadow(color: store.accentColor.opacity(store.colorful ? 0.6 : 0.25), radius: 9, y: 4)
                         .id(t.id).transition(.opacity)
@@ -93,7 +95,7 @@ struct MiniPlayer: View {
                         Text(p.title).font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
                         HStack(spacing: 6) {
                             if store.settings.mode != .normal {
-                                Text(store.settings.mode == .slowed ? "SLOWED" : "SPEED")
+                                Text(store.settings.mode == .slowed ? "SLOWED" : "NIGHTCORE")
                                     .font(.system(size: 9, weight: .heavy)).tracking(0.8)
                                     .padding(.horizontal, 5).padding(.vertical, 2)
                                     .background(Capsule().fill(store.accentInk.opacity(0.18)))
@@ -132,6 +134,12 @@ struct MiniPlayer: View {
                 .padding(.leading, 8).padding(.trailing, 6).padding(.vertical, 7)
             }
             .glass(DS.R.lg, strong: true, lifted: true)
+            .overlay {
+                if store.mixFx != nil {
+                    MixFxOverlay(radius: DS.R.lg, variant: .bar, rippleAt: UnitPoint(x: 0.095, y: 0.53), rippleBase: 24)
+                        .transition(.opacity)
+                }
+            }
             .contentShape(Rectangle())
             .onTapGesture { Haptics.touch(); store.nowPlayingOpen = true }
             .gesture(DragGesture(minimumDistance: 20).onEnded { v in
@@ -170,8 +178,7 @@ struct NowPlayingView: View {
                 titleRow(t, p).padding(.top, lyricsMode ? 10 : 18)
                 progress.padding(.top, 10)
                 transport
-                ModeButtons().padding(.top, 4)
-                FxChips().padding(.top, 8)
+                FxRow().padding(.top, 6)
                 tabBar.padding(.top, 10)
                 Group {
                     switch tab {
@@ -186,6 +193,13 @@ struct NowPlayingView: View {
             .padding(.horizontal, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { backdrop(t) }
+            .overlay {
+                if store.mixFx != nil {
+                    MixFxOverlay(radius: 48, variant: .full, rippleAt: UnitPoint(x: 0.5, y: lyricsMode ? 0.1 : 0.27), rippleBase: lyricsMode ? 40 : 118)
+                        .ignoresSafeArea()
+                        .transition(.opacity)
+                }
+            }
             .offset(y: max(0, drag))
             .simultaneousGesture(DragGesture().updating($drag) { v, state, _ in
                 // pull down from the upper part of the screen to close
@@ -202,16 +216,19 @@ struct NowPlayingView: View {
     }
 
     private func backdrop(_ t: Track) -> some View {
-        ZStack {
+        let d = store.design
+        let stars = d?.id == "stars"
+        return ZStack {
             Color.black
+            if let d { DesignBackdrop(d: d) }
             BlurredCover(id: t.id, amount: 0.2, saturation: store.colorful ? 1.5 : 0)
                 .scaleEffect(1.3)
-                .opacity(store.colorful ? 0.6 : 0.38)
+                .opacity(stars ? 0.08 : d != nil ? 0.22 : store.colorful ? 0.6 : 0.38)
             RadialGradient(colors: [store.accentColor.opacity(store.colorful ? 0.22 : 0.06), .clear], center: UnitPoint(x: 0.5, y: 0.25), startRadius: 0, endRadius: 420)
             RadialGradient(colors: [.white.opacity(0.08), .clear], center: UnitPoint(x: 0.3, y: 0), startRadius: 0, endRadius: 480)
             LinearGradient(colors: [.clear, .black.opacity(0.35), .black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
-            PlaybackGlow(strength: 1.4)
-            if store.settings.theme == .space { StarField().opacity(0.6) }
+            if stars { StarsSky(react: store.settings.bgReact / 100) } else { PlaybackGlow(strength: 1.4) }
+            if store.settings.theme == .space && d == nil { StarField().opacity(0.6) }
         }
         .clipped()
         .ignoresSafeArea()
@@ -242,7 +259,7 @@ struct NowPlayingView: View {
         switch store.settings.mode {
         case .normal: return "Normal"
         case .slowed: return "Slowed ·\(String(format: "%.2f", store.settings.slowedRate))×"
-        case .speed: return "Speed Up · \(String(format: "%.2f", store.settings.speedRate))×"
+        case .speed: return "Nightcore · \(String(format: "%.2f", store.settings.speedRate))×"
         }
     }
 
@@ -260,6 +277,7 @@ struct NowPlayingView: View {
                 }
                 .id(t.id).transition(.opacity)
             }
+            .designCover(DS.R.lg)
             .overlay(RoundedRectangle(cornerRadius: DS.R.lg, style: .continuous)
                 .fill(LinearGradient(stops: [.init(color: .white.opacity(0.16), location: 0), .init(color: .clear, location: 0.4)], startPoint: .topLeading, endPoint: .bottomTrailing))
                 .allowsHitTesting(false))
@@ -268,6 +286,7 @@ struct NowPlayingView: View {
             // like the desktop video frame: a deep shadow plus light in the accent colour
             .shadow(color: store.accentColor.opacity(store.colorful ? 0.5 : 0.18), radius: 34, y: 18)
             .shadow(color: .black.opacity(0.5), radius: 22, y: 12)
+            .mixPulse(DS.R.lg)
             .scaleEffect(store.playing ? 1 : 0.94)
             .animation(DS.A.spring, value: store.playing)
             .animation(DS.A.smooth, value: t.id)
@@ -383,112 +402,6 @@ struct NowPlayingView: View {
         .glass(22)
     }
 
-}
-
-// MARK: - playback modes
-
-/** three clean, simple mode buttons (tempo / reverb are set in Settings) */
-struct ModeButtons: View {
-    @EnvironmentObject var store: AppStore
-    @Namespace private var ns
-
-    var body: some View {
-        HStack(spacing: 4) {
-            ForEach(PlayMode.allCases) { m in
-                let on = store.settings.mode == m
-                Button {
-                    withAnimation(DS.A.spring) { store.setMode(m) }
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                } label: {
-                    Text(m == .normal ? "Normal" : m == .slowed ? "Slowed" : "Speed Up")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(on ? (store.colorful ? .white : store.onAccent) : DS.C.text2)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 30)
-                        .background {
-                            if on { pill.matchedGeometryEffect(id: "mode", in: ns) }
-                        }
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(PlainPress())
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-        }
-        .padding(3)
-        .glass(19)
-    }
-
-    /** desktop .modes__pill: liquid accent glass with a glossy top, a fine white rim and a glow */
-    @ViewBuilder private var pill: some View {
-        if store.colorful {
-            Capsule()
-                .fill(LinearGradient(colors: [store.accentColor.opacity(0.6), store.accentColor.opacity(0.28)], startPoint: .top, endPoint: .bottom))
-                .overlay(alignment: .top) {
-                    Capsule().fill(LinearGradient(colors: [.white.opacity(0.35), .clear], startPoint: .top, endPoint: .bottom))
-                        .frame(height: 13).padding(.horizontal, 10).padding(.top, 1)
-                }
-                .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.4), .white.opacity(0.12)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
-                .shadow(color: store.accentColor.opacity(0.75), radius: 11)
-        } else {
-            Capsule().fill(store.accentColor)
-                .overlay(Capsule().strokeBorder(Color.white.opacity(store.accentIsDark ? 0.45 : 0), lineWidth: 1))
-                .shadow(color: store.accentInk.opacity(0.25), radius: 10)
-        }
-    }
-}
-
-// MARK: - Pro effects + where the song plays from
-
-/** 8D and AI transition on / off, and a badge: "Datei" (effects active) or the download progress */
-struct FxChips: View {
-    @EnvironmentObject var store: AppStore
-    @ObservedObject private var dl = Downloads.shared
-
-    var body: some View {
-        HStack(spacing: 8) {
-            chip("8D", icon: "headphones", on: store.settings.eightD) { store.settings.eightD.toggle() }
-            chip(L("KI-Übergang"), icon: "wand.and.stars", on: store.settings.aiTransition) { store.settings.aiTransition.toggle() }
-            Spacer(minLength: 4)
-            status
-        }
-    }
-
-    @ViewBuilder private var status: some View {
-        if let id = store.current?.id {
-            if store.isLocal {
-                Label(L("Datei"), systemImage: "checkmark.circle.fill")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(store.accentInk)
-            } else if let p = dl.progress[id] {
-                HStack(spacing: 6) {
-                    ProgressRing(value: p).frame(width: 13, height: 13)
-                    Text(L("Lädt")).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(DS.C.text2)
-                }
-            } else {
-                Label("Stream", systemImage: "dot.radiowaves.left.and.right")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(DS.C.text3)
-            }
-        }
-    }
-
-    private func chip(_ title: String, icon: String, on: Bool, _ act: @escaping () -> Void) -> some View {
-        Button {
-            Haptics.select()
-            withAnimation(DS.A.smooth) { act() }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: 11, weight: .bold))
-                Text(title).font(.system(size: 12, weight: .semibold))
-            }
-            .foregroundStyle(on ? Color.white : DS.C.text2)
-            .padding(.horizontal, 11).frame(height: 28)
-            .background { if on { Capsule().fill(store.accentColor.opacity(store.colorful ? 0.45 : 0.25)) } }
-            .glass(14)
-            .overlay(Capsule().strokeBorder(Color.white.opacity(on ? 0.6 : 0), lineWidth: 1))
-        }
-        .buttonStyle(PressScale())
-    }
 }
 
 /** small circular progress (downloads) */

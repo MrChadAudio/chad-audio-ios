@@ -34,10 +34,16 @@ struct GlassModifier: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let oled = store.settings.theme == .oled
+        let design = store.design
+        // Stars: clear glass, so the galaxy shines through (still frosted enough to read)
+        let clear = design?.id == "stars"
         content
             .background {
                 ZStack {
-                    if oled {
+                    if clear {
+                        shape.fill(Material.ultraThinMaterial).opacity(strong ? 0.42 : 0.3)
+                        shape.fill(Color(rgb: [10, 12, 30], opacity: strong ? 0.22 : 0.12))
+                    } else if oled {
                         shape.fill(Color.black.opacity(0.35))
                         shape.fill(Material.ultraThinMaterial).opacity(0.55)
                     } else {
@@ -46,12 +52,17 @@ struct GlassModifier: ViewModifier {
                     }
                     // frosted white body
                     shape.fill(LinearGradient(stops: [
-                        .init(color: .white.opacity(oled ? 0.06 : 0.13), location: 0),
-                        .init(color: .white.opacity(oled ? 0.02 : 0.06), location: 0.4),
-                        .init(color: .white.opacity(oled ? 0.012 : 0.045), location: 1),
+                        .init(color: .white.opacity(clear ? 0.07 : oled ? 0.06 : 0.13), location: 0),
+                        .init(color: .white.opacity(clear ? 0.025 : oled ? 0.02 : 0.06), location: 0.4),
+                        .init(color: .white.opacity(clear ? 0.015 : oled ? 0.012 : 0.045), location: 1),
                     ], startPoint: .top, endPoint: .bottom))
-                    // tinted in the accent colours (only when the accent follows the cover)
-                    if store.colorful {
+                    if let d = design {
+                        // a design colours the glass itself (like the desktop designs' panels)
+                        shape.fill(LinearGradient(colors: [Color(rgb: d.a, opacity: clear ? 0.12 : 0.22), Color(rgb: d.b, opacity: clear ? 0.07 : 0.12),
+                                                           Color(rgb: d.a, opacity: clear ? 0.1 : 0.18)],
+                                                  startPoint: .topLeading, endPoint: .bottomTrailing))
+                    } else if store.colorful {
+                        // tinted in the accent colours (only when the accent follows the cover)
                         shape.fill(LinearGradient(colors: [store.accentColor.opacity(0.10), store.accent2Color.opacity(0.05), store.accentColor.opacity(0.08)],
                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
                     }
@@ -60,19 +71,29 @@ struct GlassModifier: ViewModifier {
                 }
             }
             .overlay(shape.strokeBorder(LinearGradient(stops: [
-                .init(color: .white.opacity(0.55), location: 0),
+                .init(color: rimColor(0.55), location: 0),
                 .init(color: .white.opacity(0.12), location: 0.28),
                 .init(color: .white.opacity(0.04), location: 0.55),
-                .init(color: .white.opacity(0.10), location: 0.8),
-                .init(color: .white.opacity(0.28), location: 1),
+                .init(color: rimColor2(0.12), location: 0.8),
+                .init(color: rimColor2(0.32), location: 1),
             ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
             .clipShape(shape)
             // the shadow is cast by a plain shape behind the panel: a .shadow on the panel itself made
             // SwiftUI re-render the whole content (lists, text, covers) offscreen on every change
             .background {
-                shape.fill(Color.black.opacity(lifted ? 0.24 : 0.16))
-                    .shadow(color: .black, radius: lifted ? 18 : 12, y: lifted ? 10 : 7)
+                shape.fill(Color.black.opacity(clear ? (lifted ? 0.1 : 0.05) : (lifted ? 0.24 : 0.16)))
+                    .shadow(color: .black.opacity(clear ? 0.5 : 1), radius: lifted ? 18 : 12, y: lifted ? 10 : 7)
             }
+    }
+
+    /** the rim picks up the design colour (light catching tinted glass) */
+    private func rimColor(_ o: Double) -> Color {
+        guard let d = store.design else { return .white.opacity(o) }
+        return Color(rgb: d.a.map { $0 * 0.35 + 255 * 0.65 }, opacity: o)
+    }
+    private func rimColor2(_ o: Double) -> Color {
+        guard let d = store.design else { return .white.opacity(o) }
+        return Color(rgb: d.b.map { $0 * 0.5 + 255 * 0.5 }, opacity: o)
     }
 }
 

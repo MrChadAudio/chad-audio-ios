@@ -156,6 +156,8 @@ struct HeroCard: View {
         HStack(alignment: .center, spacing: 16) {
             CardArt(radius: DS.R.md) { CoverImage(id: track.id, radius: DS.R.md) }
                 .frame(width: 128, height: 128).saturation(store.coverSaturation)
+                .designCover(DS.R.md)
+                .mixPulse(DS.R.md)
                 // desktop .hero__art: the cover throws light in the accent colour
                 .shadow(color: store.accentColor.opacity(store.colorful ? 0.55 : 0.2), radius: 22, y: 12)
                 .id(track.id).transition(.opacity)
@@ -194,6 +196,12 @@ struct HeroCard: View {
                 .scaleEffect(1.3).opacity(0.35)
         }
         .glass(DS.R.xl, lifted: true)
+        .overlay {
+            if isCur && store.mixFx != nil {
+                MixFxOverlay(radius: DS.R.xl, variant: .card, rippleAt: UnitPoint(x: 0.22, y: 0.5), rippleBase: 60)
+                    .transition(.opacity)
+            }
+        }
         .padding(.horizontal, DS.S.page)
         .animation(DS.A.smooth, value: track.id)
     }
@@ -214,7 +222,7 @@ struct SongListCard: View {
                     let p = prettify(t)
                     let isCur = store.current?.id == t.id
                     HStack(spacing: 12) {
-                        CoverImage(id: t.id, radius: DS.R.xs).frame(width: 46, height: 46).saturation(store.coverSaturation)
+                        CoverImage(id: t.id, radius: DS.R.xs).frame(width: 46, height: 46).saturation(store.coverSaturation).designCover(DS.R.xs)
                             .overlay(RoundedRectangle(cornerRadius: DS.R.xs, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.title).font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
@@ -256,7 +264,7 @@ struct WelcomeCard: View {
                 Text(L("Willkommen bei Chad Audio Pro").uppercased()).font(.system(size: 11, weight: .bold)).tracking(1.3).foregroundStyle(store.accentInk)
             }
             Text(L("Deine Musik. In einem neuen Licht.")).font(.system(size: 24, weight: .heavy))
-            Text(L("Suche nach Songs, Künstlern und Playlists – und erlebe jeden Track in drei Modi: Normal, Slowed + Reverb und Speed Up."))
+            Text(L("Suche nach Songs, Künstlern und Playlists – und erlebe jeden Track in drei Modi: Normal, Slowed + Reverb und Nightcore."))
                 .font(.system(size: 14.5)).foregroundStyle(Color.dim).lineSpacing(3)
             HStack(spacing: 10) {
                 PillButton(title: L("Musik suchen"), icon: "magnifyingglass", primary: true) { store.tab = .search }

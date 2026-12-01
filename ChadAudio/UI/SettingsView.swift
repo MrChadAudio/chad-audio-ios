@@ -95,18 +95,25 @@ struct SettingsView: View {
                         .onChange(of: store.settings.theme) { _, _ in Haptics.select() }
                         .onChange(of: store.settings.language) { _, _ in Haptics.select() }
                     rateSlider(L("Tempo Slowed"), value: $store.settings.slowedRate, range: RATE_RANGE[.slowed]!)
-                    rateSlider(L("Tempo Speed Up"), value: $store.settings.speedRate, range: RATE_RANGE[.speed]!)
+                    rateSlider(L("Tempo Nightcore"), value: $store.settings.speedRate, range: RATE_RANGE[.speed]!)
                 }
 
                 group("Pro Sound", icon: "waveform") {
                     Toggle(L("KI-Übergang"), isOn: $store.settings.aiTransition)
                         .tint(store.colorful ? store.accentInk : Color(white: 0.42))
                         .onChange(of: store.settings.aiTransition) { _, _ in Haptics.select() }
-                    Text(L("Wie am PC: Der nächste Song wird im Takt eingemischt – Tempo angeglichen, Bass-Wechsel auf dem Taktstrich, Hall auf dem alten Song."))
+                    Text(L("Transition 2.0 wie am PC: wählt je nach Tempo, Tonart und Lautstärke Blend, Bridge, Build oder Atmos, gleicht das Tempo in der Mitte an und tauscht den Bass auf dem Drop."))
+                        .font(.caption).foregroundStyle(Color.dim)
+                    Toggle(L("Mixing Engine (adaptiver EQ)"), isOn: $store.settings.smartEq)
+                        .tint(store.colorful ? store.accentInk : Color(white: 0.42))
+                        .onChange(of: store.settings.smartEq) { _, _ in Haptics.select() }
+                    Text(L("Analysiert jeden Song und gleicht seinen Klang sanft aus – Bass, Mitten und Höhen wie gemastert, gleich laut."))
                         .font(.caption).foregroundStyle(Color.dim)
                     Toggle("8D Audio", isOn: $store.settings.eightD)
                         .tint(store.colorful ? store.accentInk : Color(white: 0.42))
                         .onChange(of: store.settings.eightD) { _, _ in Haptics.select() }
+                    Text(L("50 % Mix mit etwas Raum (15 % Hall). Mit Slowed + Reverb kommt kein extra Hall dazu."))
+                        .font(.caption).foregroundStyle(Color.dim)
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text(L("Hall bei Slowed")).font(.subheadline)
@@ -117,6 +124,14 @@ struct SettingsView: View {
                             .onChange(of: Int(store.settings.reverb * 20)) { _, _ in Haptics.tick() }
                     }
                     Text(L("Effekte, 8D und Übergänge wirken auf gespeicherte Songs. Jeder Song wird beim ersten Abspielen automatisch gespeichert und wechselt dann sekundengenau auf die Datei."))
+                        .font(.caption).foregroundStyle(Color.dim)
+                    Toggle(L("Gesuchte Songs nach 1 Tag löschen"), isOn: $store.settings.autoCleanSearched)
+                        .tint(store.colorful ? store.accentInk : Color(white: 0.42))
+                        .onChange(of: store.settings.autoCleanSearched) { _, on in
+                            Haptics.select()
+                            if on { store.cleanSearched() }
+                        }
+                    Text(L("Songs aus Playlists und Favoriten bleiben immer gespeichert."))
                         .font(.caption).foregroundStyle(Color.dim)
                     StorageRow()
                 }

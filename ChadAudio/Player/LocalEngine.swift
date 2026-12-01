@@ -3,37 +3,77 @@ import AVFoundation
 import QuartzCore
 
 // Pro: plays downloaded songs through the app's own audio engine, so the sound can be shaped:
-//   • Slowed + Reverb / Speed Up (varispeed like a record + a real hall)
-//   • 8D audio (the music circles around your head)
-//   • AI transition: two decks like a DJ setup. Tempo matched, started on the downbeat and kept on the beat
-//     (beat lock), bass swap, high-pass sweep and reverb on the old song, vocal hand-over – port of the
-//     desktop's beat mix
-//   • a live level meter that drives the background reaction
+//   • Slowed + Reverb / Nightcore (varispeed like a record + a real hall)
+//   • 8D audio (half of the music circles around your head, with a little room)
+//   • Intelligent Mixing Engine: a gentle adaptive EQ per song (from the offline analysis)
+//   • AI Transition 2.0: two decks like a DJ setup – port of the desktop's Transition 2.0. It picks a
+//     strategy (blend / bridge / build / atmos) from tempo, key and loudness, meets both songs halfway in
+//     tempo, phrase-aligned bar counts, a live controller that swaps the bass on B's drop or A's breakdown,
+//     vocals handed over between sung lines, beat lock while both play
+//   • a live, self-normalising level meter with drop detection for the background
 //
-// Graph per deck: player → pmix (sample rate) → varispeed (mode) → timePitch (tempo match) → EQ → reverb
-//                 → fader ─→ bus (8D pan, meter) → main mixer
+// Graph per deck: player → pmix (sample rate) → varispeed (mode × tempo bridge) → timePitch (tempo match)
+//                 → EQ (5 mix bands + 7 smart bands) → reverb → fader ─→ bus (8D pan, meter) → main mixer
 
-/** live level of the music for the background (0…1), written on the audio thread */
+/** live level of the music for the background, written on the audio thread.
+    It normalises itself to the song (a loud master no longer sits at 100 %), so builds, kicks and
+    drops stay visible. */
 final class AudioMeter {
     static let shared = AudioMeter()
     private let lock = NSLock()
     private var _level: Float = 0
     private var _bass: Float = 0
+    private var _kick: Float = 0
     private var _at: CFTimeInterval = 0
-    var level: Float { lock.withLock { CACurrentMediaTime() - _at < 0.5 ? _level : 0 } }
-    var bass: Float { lock.withLock { CACurrentMediaTime() - _at < 0.5 ? _bass : 0 } }
-    var live: Bool { lock.withLock { CACurrentMediaTime() - _at < 0.5 } }
-    fileprivate func push(_ l: Float, _ b: Float) {
+    private var _dropAt: CFTimeInterval = -100
+    private var primed = false
+    private var warm: Float = 0
+    private var fastAll: Float = -60, slowAll: Float = -60, fastLo: Float = -60, slowLo: Float = -60
+
+    private var isLive: Bool { CACurrentMediaTime() - _at < 0.5 }
+    var level: Float { lock.withLock { isLive ? _level : 0 } }
+    var bass: Float { lock.withLock { isLive ? _bass : 0 } }
+    /** a kick / transient right now (0…1) */
+    var kick: Float { lock.withLock { isLive ? _kick : 0 } }
+    /** 1 right at a drop, fading to 0 over ~1.8 s */
+    var drop: Float { lock.withLock { max(0, Float(1 - (CACurrentMediaTime() - _dropAt) / 1.8)) } }
+    var live: Bool { lock.withLock { isLive } }
+
+    fileprivate func push(allDb: Float, loDb: Float, dt: Float) {
         lock.withLock {
-            // fast attack, slower release – reads like a VU needle
-            _level = l > _level ? _level + (l - _level) * 0.6 : _level + (l - _level) * 0.18
-            _bass = b > _bass ? _bass + (b - _bass) * 0.7 : _bass + (b - _bass) * 0.2
-            _at = CACurrentMediaTime()
+            let now = CACurrentMediaTime()
+            if !primed || now - _at > 2 {
+                primed = true
+                fastAll = allDb; slowAll = allDb; fastLo = loDb; slowLo = loDb; warm = 0
+            }
+            func k(_ tau: Float) -> Float { 1 - exp(-dt / tau) }
+            warm += dt
+            let silent = allDb < -55
+            let fl0 = fastLo
+            fastAll += (allDb - fastAll) * k(0.3)
+            fastLo += (loDb - fastLo) * k(0.3)
+            if !silent {
+                slowAll += (allDb - slowAll) * k(7)
+                slowLo += (loDb - slowLo) * k(7)
+            }
+            // relative to the song's own recent loudness: the average sits at ~0.55, peaks reach 1
+            let gate = max(0, min(1, (allDb + 58) / 12))
+            let l = max(0, min(1, (allDb - (slowAll - 9)) / 15)) * gate
+            let b = max(0, min(1, (loDb - (slowLo - 9)) / 14)) * gate
+            let kk = max(0, min(1, (loDb - fl0 - 1.5) / 6)) * gate
+            _level = l > _level ? _level + (l - _level) * 0.65 : _level + (l - _level) * 0.16
+            _bass = b > _bass ? _bass + (b - _bass) * 0.75 : _bass + (b - _bass) * 0.2
+            _kick = kk > _kick ? kk : _kick * 0.72
+            // a drop: the bass and the whole mix jump clearly above the last seconds
+            if warm > 3, now - _dropAt > 5, fastLo > slowLo + 5, fastAll > slowAll + 2.2, !silent {
+                _dropAt = now
+            }
+            _at = now
         }
     }
 }
 
-enum FxKey: Hashable { case gain, cut, lo, mid, hi, vox, rev, rate }
+enum FxKey: Hashable { case gain, cut, lo, mid, hi, vox, rev, rate, bridge, nudge, smart }
 
 final class Deck {
     let n: Int
@@ -41,7 +81,7 @@ final class Deck {
     let pmix = AVAudioMixerNode()
     let vari = AVAudioUnitVarispeed()
     let tp = AVAudioUnitTimePitch()
-    let eq = AVAudioUnitEQ(numberOfBands: 5)
+    let eq = AVAudioUnitEQ(numberOfBands: 5 + SMART_BANDS.count)
     let rev = AVAudioUnitReverb()
     let fader = AVAudioMixerNode()
 
@@ -53,10 +93,16 @@ final class Deck {
     var scheduled = false
     var pausedPos: Double = 0
     private var lastPos: Double = 0
-    var values: [FxKey: Double] = [.gain: 1, .cut: 0, .lo: 0, .mid: 0, .hi: 0, .vox: 0, .rev: 0, .rate: 1]
+    var values: [FxKey: Double] = [.gain: 1, .cut: 0, .lo: 0, .mid: 0, .hi: 0, .vox: 0, .rev: 0, .rate: 1, .bridge: 1, .nudge: 1, .smart: 0]
     /** playback mode (same on both decks): varispeed rate and reverb amount */
     var modeRate: Double = 1
     var modeWet: Double = 0
+    /** least reverb (8D adds a little room – Slowed + Reverb above it adds nothing) */
+    var floorWet: Double = 0
+    /** Intelligent Mixing Engine: EQ gains of this song (dB) and its makeup */
+    var smartGains: [Double] = Array(repeating: 0, count: SMART_BANDS.count)
+    var smartMakeup: Double = 1
+    var smartFor = ""
 
     init(_ n: Int) {
         self.n = n
@@ -67,6 +113,14 @@ final class Deck {
         b[3].filterType = .highShelf; b[3].frequency = 6500; b[3].gain = 0; b[3].bypass = false
         // the sung range – stands in for the desktop's vocal stem
         b[4].filterType = .parametric; b[4].frequency = 2400; b[4].bandwidth = 1.3; b[4].gain = 0; b[4].bypass = false
+        for (i, s) in SMART_BANDS.enumerated() {
+            let x = b[5 + i]
+            x.filterType = s.type
+            x.frequency = s.f
+            x.bandwidth = s.bw
+            x.gain = 0
+            x.bypass = false
+        }
         eq.globalGain = 0
         rev.loadFactoryPreset(.largeHall)
         rev.wetDryMix = 0
@@ -93,8 +147,10 @@ final class Deck {
         return player.isPlaying ? lastPos : pausedPos
     }
 
-    /** total speed of this deck (mode × tempo match) */
-    var speed: Double { modeRate * (values[.rate] ?? 1) }
+    func v(_ k: FxKey) -> Double { values[k] ?? 0 }
+
+    /** total speed of this deck (song seconds per output second) */
+    var speed: Double { modeRate * v(.bridge) * v(.nudge) * v(.rate) }
 
     /** cut: 0 = off, 1 = bass gone (≈ 250 Hz high-pass), 1.5 = thin (≈ 1.5 kHz) */
     static func cutHz(_ c: Double) -> Float {
@@ -102,33 +158,50 @@ final class Deck {
         return Float(c <= 1 ? 20 * pow(12.5, c) : 250 * pow(6, (c - 1) * 2))
     }
 
-    func set(_ k: FxKey, _ v: Double) {
-        values[k] = v
+    func set(_ k: FxKey, _ x: Double) {
+        values[k] = x
         switch k {
-        case .gain: fader.outputVolume = Float(max(0, min(1.2, v)))
+        case .gain: fader.outputVolume = Float(max(0, min(1.2, x)))
         case .cut:
-            eq.bands[0].bypass = v <= 0.01
-            eq.bands[0].frequency = Deck.cutHz(v)
-        case .lo: eq.bands[1].gain = Float(v)
-        case .mid: eq.bands[2].gain = Float(v)
-        case .hi: eq.bands[3].gain = Float(v)
-        case .vox: eq.bands[4].gain = Float(v)
+            eq.bands[0].bypass = x <= 0.01
+            eq.bands[0].frequency = Deck.cutHz(x)
+        case .lo: eq.bands[1].gain = Float(max(-40, x))
+        case .mid: eq.bands[2].gain = Float(x)
+        case .hi: eq.bands[3].gain = Float(x)
+        case .vox: eq.bands[4].gain = Float(x)
         case .rev: applyWet()
-        case .rate: tp.rate = Float(max(0.5, min(2, v)))
+        case .rate: tp.rate = Float(max(0.5, min(2, x)))
+        case .bridge, .nudge: applyVari()
+        case .smart: applySmart()
         }
     }
 
     func applyWet() {
-        rev.wetDryMix = Float(max(0, min(1, modeWet + (values[.rev] ?? 0))) * 100)
+        rev.wetDryMix = Float(max(0, min(1, max(modeWet, floorWet) + v(.rev))) * 100)
+    }
+
+    func applyVari() {
+        vari.rate = Float(max(0.25, min(4, modeRate * v(.bridge) * v(.nudge))))
+    }
+
+    func applySmart() {
+        let a = max(0, min(1, v(.smart)))
+        for i in 0..<SMART_BANDS.count { eq.bands[5 + i].gain = Float(smartGains[i] * a) }
+        eq.globalGain = Float(min(1, 20 * log10(max(0.5, smartMakeup))) * a)
     }
 
     func applyMode() {
-        vari.rate = Float(max(0.25, min(4, modeRate)))
+        applyVari()
         applyWet()
     }
 
     func resetFx() {
-        for (k, v) in [(FxKey.gain, 1.0), (.cut, 0), (.lo, 0), (.mid, 0), (.hi, 0), (.vox, 0), (.rev, 0), (.rate, 1)] { set(k, v) }
+        for (k, x) in [(FxKey.gain, 1.0), (.cut, 0), (.lo, 0), (.mid, 0), (.hi, 0), (.vox, 0), (.rev, 0), (.rate, 1), (.bridge, 1), (.nudge, 1)] { set(k, x) }
+    }
+
+    func resetSmart() {
+        smartFor = ""
+        set(.smart, 0)
     }
 }
 
@@ -156,6 +229,7 @@ final class LocalEngine {
     private var actions: [(at: Double, gen: Int, fn: () -> Void)] = []
     private var timer: DispatchSourceTimer?
     private var lastReport: Double = 0
+    private var lastCtl: Double = 0
     private var eightD = false
     private var eightDPhase: Double = 0
     private var lastTick: Double = 0
@@ -185,8 +259,9 @@ final class LocalEngine {
             let n = Int(buf.frameLength)
             if n == 0 { return }
             let stereo = buf.format.channelCount > 1
+            let sr = Float(buf.format.sampleRate > 0 ? buf.format.sampleRate : 44100)
             var sum: Float = 0, low: Float = 0, lp: Float = 0
-            let a: Float = 0.02 // ≈ 140 Hz one-pole at 44.1 kHz
+            let a: Float = 1 - exp(-2 * Float.pi * 140 / sr)
             for i in 0..<n {
                 let s = stereo ? (data[0][i] + data[1][i]) * 0.5 : data[0][i]
                 sum += s * s
@@ -194,9 +269,7 @@ final class LocalEngine {
                 low += lp * lp
             }
             let rms = sqrt(sum / Float(n)), lrms = sqrt(low / Float(n))
-            // map −42…−6 dBFS to 0…1
-            func norm(_ r: Float) -> Float { max(0, min(1, (20 * log10(r + 1e-7) + 42) / 36)) }
-            AudioMeter.shared.push(norm(rms), norm(lrms * 1.6))
+            AudioMeter.shared.push(allDb: 20 * log10(rms + 1e-7), loDb: 20 * log10(lrms * 1.6 + 1e-7), dt: Float(n) / sr)
         }
         engine.prepare()
 
@@ -237,6 +310,7 @@ final class LocalEngine {
         attach(f, to: d)
         d.trackId = t.id
         d.resetFx()
+        d.resetSmart()
         d.tp.bypass = true
         syncMode(d)
         plan = nil
@@ -301,7 +375,7 @@ final class LocalEngine {
     func stop() {
         abortTransition(keepNew: false)
         ramps.removeAll()
-        for d in decks { stopDeck(d); d.file = nil; d.trackId = "" }
+        for d in decks { stopDeck(d); d.file = nil; d.trackId = ""; d.resetSmart() }
         setPlaying(false)
         if engine.isRunning { engine.pause() }
         timer?.cancel(); timer = nil
@@ -317,15 +391,44 @@ final class LocalEngine {
         }
     }
 
+    /** 8D: half of the signal circles (50 % mix) and it gets ~15 % room – only when the mode's reverb is lower */
     func set8D(_ on: Bool) {
         eightD = on
+        for d in decks {
+            d.floorWet = on ? 0.15 : 0
+            d.applyWet()
+        }
         if on { startTimer() }
     }
 
     private func syncMode(_ d: Deck) {
         let o = decks[1 - d.n]
-        d.modeRate = o.modeRate; d.modeWet = o.modeWet
+        d.modeRate = o.modeRate; d.modeWet = o.modeWet; d.floorWet = o.floorWet
         d.applyMode()
+    }
+
+    /** Intelligent Mixing Engine: glide each song's adaptive EQ in once its analysis is there */
+    private func updateSmart() {
+        let on = store?.settings.smartEq ?? true
+        for d in decks where d.file != nil {
+            if on {
+                guard d.smartFor != d.trackId, let a = SongAnalyzer.shared.cached(d.trackId), let g = a.eq, g.count == SMART_BANDS.count else { continue }
+                d.smartGains = g
+                d.smartMakeup = a.eqMakeup ?? 1
+                d.smartFor = d.trackId
+                d.applySmart()
+                ramp(d, .smart, to: 1, sec: 3)
+            } else if !d.smartFor.isEmpty {
+                d.smartFor = ""
+                ramp(d, .smart, to: 0, sec: 1.5)
+            }
+        }
+    }
+
+    /** after ramps were cleared: put the smart EQ where it belongs */
+    private func settleSmart() {
+        let on = store?.settings.smartEq ?? true
+        for d in decks { d.set(.smart, on && !d.smartFor.isEmpty ? 1 : 0) }
     }
 
     // MARK: engine plumbing
@@ -413,7 +516,7 @@ final class LocalEngine {
         setPlaying(false)
     }
 
-    // MARK: ticker (50×/s: glides, transition timeline, beat lock, 8D; 4×/s: position to the store)
+    // MARK: ticker (50×/s: glides, transition timeline, beat lock, 8D; 10×/s: mix controller; 4×/s: position)
 
     private func startTimer() {
         if timer != nil { return }
@@ -452,11 +555,15 @@ final class LocalEngine {
             for a in due where a.gen == trGen { a.fn() }
         }
         beatLock()
-        // 8D: the music circles slowly around the head (one turn ≈ 8 s), a little softer behind you
+        if tr != nil && now - lastCtl >= 0.1 {
+            lastCtl = now
+            mixControl()
+        }
+        // 8D: half of the music circles slowly around the head (one turn ≈ 8 s), a little softer behind you
         if eightD && playing {
             eightDPhase += dt * 2 * .pi / 8
-            bus.pan = Float(sin(eightDPhase) * 0.88)
-            bus.outputVolume = Float(0.93 + 0.07 * cos(eightDPhase))
+            bus.pan = Float(sin(eightDPhase) * 0.5)
+            bus.outputVolume = Float(0.96 + 0.04 * cos(eightDPhase))
         } else if bus.pan != 0 || bus.outputVolume != 1 {
             // glide back to the centre instead of jumping
             bus.pan = abs(bus.pan) < 0.02 ? 0 : bus.pan * 0.85
@@ -465,6 +572,7 @@ final class LocalEngine {
         if now - lastReport >= 0.25 {
             lastReport = now
             if active.file != nil { store?.localTime(active.position, active.duration) }
+            updateSmart()
             checkTransition()
         }
         if !playing && ramps.isEmpty && tr == nil && actions.isEmpty && bus.pan == 0 && bus.outputVolume == 1 {
@@ -483,29 +591,47 @@ final class LocalEngine {
         for (k, v) in vals { ramp(d, k, to: v, sec: sec) }
     }
 
-    // MARK: AI transition
+    // MARK: AI Transition 2.0
+
+    private static let KILL = -26.0
+    private static let MIX_END = 2.5
+
+    enum Strategy: String { case blend, bridge, build, atmos }
 
     private struct Plan {
         let next: Track
-        let ratio: Double
+        let strategy: Strategy
+        let ratio: Double     // B's speed relative to A (tempo match)
         let matched: Bool
-        let startA: Double   // A's song time where the mix starts (a downbeat when matched)
-        let startB: Double   // B's song time it starts from (its first downbeat)
-        let mix: Double      // audible length (output seconds)
-        let bars: Int
+        let useTP: Bool       // > 8 % apart: B is time-stretched (key kept); otherwise both meet halfway
+        let bridgeA: Double
+        let bridgeB: Double
+        let N: Int            // bars of the mix (0 for atmos)
+        let len: Double       // atmos length (output s)
+        let startA: Double    // A's song time where the mix starts (a phrase downbeat when matched)
+        let startB: Double    // B's song time it starts from (its first downbeat)
         let barOut: Double
         let beatOut: Double
         let trim: Double
-        let beatA: Double    // beat length in song seconds
-        let beatB: Double
+        let beatA: Double     // beat length in A's song seconds
+        let anA: SongAnalysis
+        let anB: SongAnalysis
     }
     private struct Tr {
         let from: Int
         let to: Int
         let plan: Plan
-        let t0: Double       // host seconds when the mix starts
+        let t0: Double        // host seconds when the mix starts
         var committed = false
-        var locked = true    // beat lock active (until the old song fades)
+        var locked = true     // beat lock active
+        var swapPending = false
+        var swapped = false
+        var swapAt: Double = 0
+        var aVoxOut = false
+        var bVoxAt: Double? = nil
+        var bVoxIn = false
+        var outStarted = false
+        var endAt: Double? = nil
     }
     private var plan: Plan?
     private var planFor = ""
@@ -555,6 +681,7 @@ final class LocalEngine {
     }
 
     private func makePlan(_ a: SongAnalysis, _ b: SongAnalysis, next: Track, pos: Double, speed: Double) -> Plan? {
+        let MIX_END = LocalEngine.MIX_END
         // tempo: B is matched to A when the tempi are within 10 % (half / double time allowed)
         var ratio = 1.0, matched = false
         if a.hasBeat && b.hasBeat {
@@ -562,38 +689,76 @@ final class LocalEngine {
             let r = cands.min { abs($0 - 1) < abs($1 - 1) }!
             if abs(r - 1) <= 0.1 { ratio = r; matched = true }
         }
-        let MIX_END = 2.5
         let beatOut = a.hasBeat ? a.beatSec / speed : 0
         let barOut = beatOut * 4
-        var bars = 0
-        var mix = 6.0
-        if matched && barOut > 0.8 && barOut < 4 {
-            bars = max(3, min(6, Int((8 / barOut).rounded())))
-            mix = Double(bars) * barOut
-        } else {
-            matched = false
-            ratio = 1
+        let hasBars = matched && barOut > 0.8 && barOut < 4
+        if !hasBars { matched = false; ratio = 1 }
+        // strategy (desktop Transition 2.0)
+        var clash = false
+        if let ka = a.songKey, let kb = b.songKey { clash = MusicKey.fit(ka, kb) == .clash }
+        var strategy: Strategy
+        if !hasBars { strategy = .atmos }
+        else if clash { strategy = .bridge }
+        else if ratio < 1 / 1.025 || b.lvlAvg > a.lvlAvg + 1.5 { strategy = .build }
+        else { strategy = .blend }
+        // tempo bridge: both songs meet halfway (a touch of pitch, like a DJ's pitch faders)
+        var useTP = false, bridgeA = 1.0, bridgeB = 1.0
+        if matched && abs(ratio - 1) > 0.008 {
+            if (strategy == .blend || strategy == .build) && abs(ratio - 1) <= 0.08 {
+                bridgeA = pow(ratio, -0.5)
+                bridgeB = pow(ratio, 0.5)
+            } else {
+                useTP = true
+            }
         }
+        let rateAmax = max(1, bridgeA)
         let end = min(a.lastSound, a.dur)
-        // latest start so the old song is gone MIX_END before its real end (skips fade-out tails)
-        var latest = end - (MIX_END + mix * 0.85) * speed
-        if matched { latest = a.downbeat(atOrBefore: latest) }
-        var startA = latest
-        // the outro (energy clearly below the average) is the natural place – if it comes earlier
-        if a.outroAt < latest - 1, a.outroAt > a.dur * 0.72 {
-            startA = matched ? a.downbeat(atOrAfter: a.outroAt) : a.outroAt
-            if startA > latest { startA = latest }
+        let barSong = a.beatSec * 4
+        // phrase-aligned start: a 4-bar line of A's grid
+        func phraseBefore(_ t: Double) -> Double {
+            guard hasBars else { return t }
+            let k = floor((t - a.bar0) / (barSong * 4))
+            return max(a.bar0, a.bar0 + k * barSong * 4)
         }
-        // never in the middle of the song
-        if startA < a.dur * 0.7 { startA = max(latest, a.dur * 0.7) }
-        if startA < pos + 3 * speed {
-            // too late for the planned spot (seek near the end): a short blend soon, if there is still time
-            let left = (end - pos) / speed - MIX_END
-            if left < 7 { return nil }
-            startA = matched ? a.downbeat(atOrAfter: pos + 3 * speed) : pos + 3 * speed
-            if (end - startA) / speed - MIX_END < 4 { return nil }
-            mix = min(mix, max(4, (end - startA) / speed - MIX_END))
-            if matched { bars = max(2, Int(mix / barOut)); mix = Double(bars) * barOut }
+
+        var N = 0, len = 0.0, startA: Double
+        if strategy == .atmos {
+            len = 11
+            let latest = end - (MIX_END + len) * speed
+            startA = latest
+            if a.outroAt < latest - 1, a.outroAt > a.dur * 0.72 { startA = a.outroAt }
+            if startA < a.dur * 0.7 { startA = max(latest, a.dur * 0.7) }
+            if startA < pos + 3 * speed { startA = pos + 3 * speed }
+            let room = (end - startA) / speed - MIX_END
+            if room < 5 { return nil }
+            len = max(5, min(11, room))
+        } else {
+            let sizes = strategy == .blend ? [16, 12, 8, 6, 4] : [8, 6, 4]
+            let maxSec: Double = strategy == .blend ? 22 : strategy == .bridge ? 20 : 17
+            N = sizes.first { Double($0) * barOut <= maxSec } ?? 4
+            func need(_ n: Int) -> Double { (MIX_END + (Double(n) + 2.5) * barOut) * speed * rateAmax }
+            var latest = phraseBefore(end - need(N))
+            if latest < a.dur * 0.55 { latest = a.downbeat(atOrBefore: end - need(N)) }
+            startA = latest
+            // the outro (energy clearly below the average) is the natural place – if it comes earlier
+            if a.outroAt < latest - 1, a.outroAt > a.dur * 0.72 {
+                startA = min(latest, a.downbeat(atOrAfter: a.outroAt))
+            }
+            if startA < a.dur * 0.7 { startA = max(latest, a.downbeat(atOrAfter: a.dur * 0.7)) }
+            if startA < pos + 3 * speed {
+                // too late for the planned spot (seek near the end): a shorter mix soon, if there is still time
+                startA = a.downbeat(atOrAfter: pos + 3 * speed)
+                let avail = (end - startA) / (speed * rateAmax) - MIX_END - 2.5 * barOut
+                if let n = (sizes + [2]).first(where: { Double($0) * barOut <= avail }) {
+                    N = n
+                } else {
+                    // no room for bars – a short atmospheric blend
+                    let room = (end - startA) / speed - MIX_END
+                    if room < 5 { return nil }
+                    strategy = .atmos; len = min(11, room); N = 0
+                    useTP = false; bridgeA = 1; bridgeB = 1; matched = false; ratio = 1
+                }
+            }
         }
         // B starts on its first downbeat (where the music begins), or where its sound starts
         var startB = max(0, b.firstSound - 0.03)
@@ -604,8 +769,9 @@ final class LocalEngine {
         }
         // loudness: a louder incoming song is trimmed to the playing one (never boosted)
         let trim = max(0.6, min(1, pow(10, (a.lvlAvg - b.lvlAvg) / 20)))
-        return Plan(next: next, ratio: ratio, matched: matched, startA: startA, startB: startB, mix: mix, bars: bars,
-                    barOut: barOut, beatOut: beatOut, trim: trim, beatA: a.beatSec, beatB: b.beatSec)
+        return Plan(next: next, strategy: strategy, ratio: ratio, matched: matched, useTP: useTP, bridgeA: bridgeA, bridgeB: bridgeB,
+                    N: N, len: len, startA: startA, startB: startB, barOut: barOut, beatOut: beatOut, trim: trim,
+                    beatA: a.beatSec, anA: a, anB: b)
     }
 
     /** load the next song on the free deck and start it exactly when A reaches the planned point */
@@ -619,10 +785,20 @@ final class LocalEngine {
         attach(f, to: B)
         B.trackId = p.next.id
         syncMode(B)
-        // the new song comes in as instrumental: no bass, vocals down, a little reverb
+        // the new song's adaptive EQ is already in place (it is silent now)
+        B.resetSmart()
+        if store?.settings.smartEq ?? true, let g = p.anB.eq, g.count == SMART_BANDS.count {
+            B.smartGains = g; B.smartMakeup = p.anB.eqMakeup ?? 1; B.smartFor = B.trackId
+            B.set(.smart, 1)
+        }
+        // cue: B comes in without bass, body and vocal, with a little room
         B.resetFx()
-        B.tp.bypass = !p.matched
-        B.set(.gain, 0); B.set(.cut, 1); B.set(.vox, -9); B.set(.rev, 0.22); B.set(.rate, p.ratio)
+        B.tp.bypass = !p.useTP
+        B.set(.gain, 0)
+        B.set(.lo, LocalEngine.KILL); B.set(.mid, -14); B.set(.hi, -3); B.set(.vox, -18); B.set(.rev, 0.12)
+        B.set(.rate, p.useTP ? p.ratio : 1)
+        // with a tempo bridge B starts at A's tempo; both then glide to the middle
+        B.set(.bridge, p.matched && !p.useTP ? p.ratio : 1)
         schedule(B, from: p.startB)
         B.pausedPos = p.startB
         // host time when A reaches startA
@@ -635,65 +811,220 @@ final class LocalEngine {
         runMix()
     }
 
-    /** the audible mix – the desktop's AI Transition timeline (all times in output seconds from the start) */
+    private func at(_ sec: Double, _ fn: @escaping () -> Void) {
+        guard let t = tr else { return }
+        actions.append((t.t0 + sec, trGen, fn))
+        startTimer()
+    }
+
+    /** the opening moves of each strategy (all times in output seconds from the start) */
     private func runMix() {
         guard let t = tr else { return }
         let p = t.plan
         let A = decks[t.from], B = decks[t.to]
-        let mix = p.mix
-        let tSwap = p.bars > 0 ? Double(max(1, Int((Double(p.bars) * 0.375).rounded()))) * p.barOut : mix * 0.35
-        let tOut = tSwap + mix * 0.15
-        let tVox = tSwap + mix * 0.2
-        let tEnd = tOut + mix * 0.3 + 0.3
-        let swapSec = p.beatOut > 0 ? max(0.25, min(0.6, p.beatOut * 0.9)) : 0.6
-        let g = trGen
-        func at(_ sec: Double, _ fn: @escaping () -> Void) { actions.append((t.t0 + sec, g, fn)) }
+        let bar = p.barOut, N = Double(p.N)
+        let K = LocalEngine.KILL
 
         at(0) { [weak self] in
             guard let self else { return }
-            // the new instrumental comes up under the old song; the old one steps back a little (headroom)
-            self.post(B, tSwap * 0.85, [.gain: p.trim])
-            self.post(A, tSwap, [.gain: 0.84, .rev: 0.15])
+            let len = p.strategy == .atmos ? p.len : N * bar
+            self.store?.mixStarted(bpm: p.beatOut > 0 ? 60 / p.beatOut : 0, len: len + 2.5 * max(bar, 1))
+            if p.matched && !p.useTP {
+                // tempo bridge: both glide to the middle tempo over the first bars
+                self.post(A, 2 * bar, [.bridge: p.bridgeA])
+                self.post(B, 2 * bar, [.bridge: p.bridgeB])
+            }
         }
-        at(tSwap) { [weak self] in
-            guard let self else { return }
-            // bass swap on the bar line: the old song loses its bass and body, its vocal rings out in reverb
-            self.post(A, swapSec, [.cut: 1])
-            self.post(A, mix * 0.18, [.lo: -18, .hi: -8, .rev: 0.34])
-            self.post(B, swapSec, [.cut: 0])
-            self.post(B, mix * 0.3, [.rev: 0.09])
-            self.commit()
+
+        switch p.strategy {
+        case .blend:
+            at(0) { [weak self] in
+                self?.post(B, 2 * bar, [.gain: p.trim * 0.85])
+                self?.post(A, 2 * bar, [.gain: 0.92, .hi: -3])
+            }
+            at(N * 0.25 * bar) { [weak self] in
+                self?.post(B, 2 * bar, [.mid: -5, .hi: 0])
+                self?.post(A, 2 * bar, [.mid: -2])
+            }
+        case .bridge:
+            at(0) { [weak self] in
+                self?.post(B, bar, [.gain: p.trim * 0.9, .mid: -16, .hi: 0])
+                self?.post(A, 2 * bar, [.mid: -14, .hi: -2, .vox: -14])
+            }
+        case .build:
+            at(0) { [weak self] in
+                self?.post(B, N * 0.5 * bar, [.gain: p.trim * 0.7, .mid: -12, .hi: -4])
+                self?.post(A, (N - 1) * bar, [.cut: 1.0])
+                self?.post(A, N * bar, [.rev: 0.32, .hi: 2])
+            }
+            at((N - 1) * bar) { [weak self] in
+                guard let self, self.tr?.swapped != true else { return }
+                self.post(A, 0.9 * bar, [.gain: 0.6])
+                self.post(B, bar, [.hi: 0, .mid: -6])
+            }
+        case .atmos:
+            let len = p.len
+            at(0) { [weak self] in
+                self?.post(A, len * 0.4, [.rev: 0.55])
+                self?.post(A, len * 0.7, [.cut: 0.85])
+                self?.post(A, len * 0.6, [.hi: -4])
+            }
+            at(0.15 * len) { [weak self] in
+                self?.post(B, len * 0.5, [.gain: p.trim, .rev: 0.3, .lo: -12, .mid: -6, .hi: -2])
+            }
+            at(0.3 * len) { [weak self] in
+                self?.post(A, len * 0.6, [.gain: 0])
+                self?.post(A, len * 0.3, [.lo: K])
+                self?.post(B, len * 0.5, [.lo: 0, .mid: 0, .hi: 0])
+            }
+            at(0.5 * len) { [weak self] in
+                guard let self else { return }
+                self.tr?.swapped = true
+                self.store?.mixSwapped()
+                self.commit()
+            }
+            at(0.6 * len) { [weak self] in
+                self?.post(B, len * 0.2, [.vox: 0])
+                self?.post(B, len * 0.35, [.rev: 0])
+            }
+            tr?.endAt = len + 0.3
+            tr?.locked = false
         }
-        at(tVox) { [weak self] in
-            guard let self else { return }
-            // the old vocal ducks first, then the new one comes in – two singers never clash
-            self.post(A, mix * 0.12, [.vox: -10])
-            self.post(B, mix * 0.18, [.vox: 0])
-        }
-        at(tOut) { [weak self] in
-            guard let self else { return }
-            // fade + high-pass sweep the lingering vocal out; from here B runs free
-            self.post(A, mix * 0.3, [.gain: 0, .cut: 1.5])
-            if var t = self.tr { t.locked = false; self.tr = t }
-        }
-        at(tEnd) { [weak self] in self?.finishTail() }
         startTimer()
     }
 
-    /** keeps B on A's beat grid while both are audible: a tiny tempo nudge (≤ 3 %, key kept), like a DJ on the jog wheel */
+    // telemetry (the desktop measures this live; the iPhone reads it from the song's envelope)
+    private func vocalOn(_ s: SongEnvelope.Stats) -> Bool { s.vmS > -58 && s.voxS - s.voxL + 0.5 * (s.vmS - s.vmL) > 1.5 }
+    private func bassIn(_ b: SongEnvelope.Stats, _ a: SongEnvelope.Stats) -> Bool { b.loS > a.loS - 8 || b.loS > b.loL + 6 }
+    private func dropIn(_ s: SongEnvelope.Stats) -> Bool { s.loS > s.loL + 6 && s.allS > s.allL + 2.5 }
+    private func breakdown(_ s: SongEnvelope.Stats) -> Bool { s.loS < s.loL - 9 }
+
+    /** 10×/s: decides when the bass swaps, when vocals hand over and when the old song leaves */
+    private func mixControl() {
+        guard let t = tr else { return }
+        let now = LocalEngine.now()
+        let el = now - t.t0
+        if el < 0 { return }
+        let p = t.plan
+        let A = decks[t.from], B = decks[t.to]
+        if let e = t.endAt, el >= e { finishTail(); return }
+        // safety net: never longer than the planned bars + 10
+        if el > max(40, (Double(p.N) + 10) * p.barOut) { finishTail(); return }
+        if p.strategy == .atmos { return }
+        let bar = p.barOut, N = Double(p.N), bars = el / bar
+        let sa = p.anA.env?.stats(at: A.position, since: 0)
+        let sb = p.anB.env?.stats(at: B.position, since: p.startB)
+
+        if !t.swapped {
+            guard !t.swapPending else { return }
+            let leftA = (min(p.anA.lastSound, p.anA.dur) - A.position) / max(0.1, A.speed)
+            let sMin = max(2, N * 0.25 + 1)
+            let sPlan = p.strategy == .build ? N : N * 0.5
+            let sMax = p.strategy == .build ? N : N * 0.75
+            var why: String? = nil
+            if leftA < LocalEngine.MIX_END + 2.5 * bar { why = "end" }
+            else if bars >= sMin {
+                if let b = sb, dropIn(b) { why = "drop" }
+                else if let a = sa, breakdown(a) { why = "breakdown" }
+                else if bars >= sPlan, let a = sa, let b = sb, bassIn(b, a) { why = "plan" }
+                else if bars >= sPlan, sa == nil || sb == nil { why = "plan" }
+                else if bars >= sMax { why = "max" }
+            }
+            guard let w = why else { return }
+            // on A's next downbeat
+            let db = p.anA.downbeat(atOrAfter: A.position + 0.03)
+            let wait = max(0, min(bar, (db - A.position) / max(0.1, A.speed)))
+            tr?.swapPending = true
+            at(el + wait) { [weak self] in self?.doSwap(w) }
+            return
+        }
+
+        guard p.strategy == .blend else { return }
+        // vocals: the old one leaves between two sung lines, the new one comes half a bar later
+        if !t.aVoxOut {
+            let quiet = sa.map { !vocalOn($0) } ?? true
+            if (el >= t.swapAt + 0.5 * bar && quiet) || el >= t.swapAt + 2.5 * bar {
+                post(A, bar, [.vox: -18])
+                tr?.aVoxOut = true
+                tr?.bVoxAt = el + 0.5 * bar
+            }
+        } else if !t.bVoxIn, let bAt = t.bVoxAt, el >= bAt {
+            post(B, bar, [.vox: 0])
+            tr?.bVoxIn = true
+        }
+        if !t.outStarted && bars >= max(t.swapAt / bar + 2, N - 3) {
+            startOut(2 * bar)
+        }
+    }
+
+    /** the bass swap – the moment the new song takes over */
+    private func doSwap(_ why: String) {
+        guard let t = tr, !t.swapped else { return }
+        let p = t.plan
+        let A = decks[t.from], B = decks[t.to]
+        let el = LocalEngine.now() - t.t0
+        let bar = p.barOut, beat = p.beatOut
+        tr?.swapped = true
+        tr?.swapPending = false
+        tr?.swapAt = el
+        store?.mixSwapped()
+        if p.strategy == .build {
+            // the drop: everything at once, the old song is pulled away in a beat
+            post(B, 0.06, [.lo: 0, .mid: 0, .hi: 0])
+            post(B, 0.08, [.gain: p.trim])
+            post(B, 0.5 * bar, [.vox: 0])
+            post(B, 0.4, [.rev: 0.06])
+            post(A, beat, [.gain: 0, .rev: 0.45, .cut: 1.5])
+            commit()
+            tr?.aVoxOut = true; tr?.bVoxIn = true; tr?.outStarted = true
+            tr?.endAt = el + 1.5 * bar + 0.3
+            return
+        }
+        let swapSec = max(0.25, min(0.6, beat * 0.9))
+        post(A, swapSec, [.lo: LocalEngine.KILL])
+        post(B, swapSec, [.lo: 0])
+        post(B, bar, [.gain: p.trim])
+        post(B, 0.5, [.rev: 0.04])
+        commit()
+        if p.strategy == .blend {
+            at(el + swapSec + 0.05) { [weak self] in
+                self?.post(A, 2 * bar, [.mid: -6, .hi: -5, .gain: 0.75, .rev: 0.15])
+                self?.post(B, 2 * bar, [.mid: 0, .hi: 0])
+            }
+        } else {
+            // bridge (keys clash): the old song leaves right away, the new one opens up after two bars
+            startOut(2 * bar)
+            at(el + 2 * bar) { [weak self] in self?.post(B, bar, [.mid: 0, .vox: 0]) }
+            tr?.aVoxOut = true; tr?.bVoxIn = true
+            tr?.endAt = el + 4 * bar + 0.3
+        }
+    }
+
+    private func startOut(_ sec: Double) {
+        guard let t = tr, !t.outStarted else { return }
+        let A = decks[t.from]
+        let el = LocalEngine.now() - t.t0
+        post(A, sec, [.gain: 0, .hi: -6])
+        post(A, min(sec, t.plan.barOut), [.cut: 1.2, .rev: 0.32])
+        tr?.outStarted = true
+        let e = el + sec + 0.3
+        if tr?.endAt == nil || (tr?.endAt ?? 0) < e { tr?.endAt = e }
+    }
+
+    /** keeps B on A's beat grid while both are audible: a tiny nudge (≤ 2 %), like a DJ on the jog wheel */
     private func beatLock() {
         guard let t = tr, t.locked, t.plan.matched else { return }
         let A = decks[t.from], B = decks[t.to]
         guard A.player.isPlaying, B.player.isPlaying else { return }
         let pa = A.position, pb = B.position
         guard pb > t.plan.startB + 0.05 else { return }
-        // beats since the mix point on both decks; they should be equal
+        // beats since the mix point on both decks (B's beat as heard against A's tempo); they should be equal
         let ba = (pa - t.plan.startA) / t.plan.beatA
-        let bb = (pb - t.plan.startB) / t.plan.beatB
+        let bb = (pb - t.plan.startB) / (t.plan.beatA * t.plan.ratio)
         if ba < 0 { return }
         let errSec = (bb - ba) * t.plan.beatOut   // > 0: B is ahead
-        let corr = abs(errSec) < 0.004 ? 0 : max(-0.03, min(0.03, -errSec * 0.8))
-        B.set(.rate, t.plan.ratio * (1 + corr))
+        let corr = abs(errSec) < 0.004 ? 0 : max(-0.02, min(0.02, -errSec * 0.8))
+        B.set(.nudge, 1 + corr)
     }
 
     /** the incoming song becomes the current one (UI, lock screen, history follow) */
@@ -711,21 +1042,27 @@ final class LocalEngine {
         tr = nil
         plan = nil
         failedFor = ""
+        trGen += 1
         let A = decks[t.from], B = decks[t.to]
+        ramps.removeAll { $0.deck == A.n }
         A.set(.gain, 0)
         stopDeck(A)
         A.file = nil
         A.trackId = ""
         // A is silent now (its fader sits after the reverb); reset it for its next song
         A.resetFx()
+        A.resetSmart()
         A.set(.gain, 0)
         A.tp.bypass = true
         // a loudness trim glides back to unity slowly; like a DJ letting the pitch fader drift back,
         // the new song returns to its own tempo
         post(B, t.plan.trim < 0.999 ? 6 : 0.3, [.gain: 1])
-        post(B, 0.3, [.cut: 0, .lo: 0, .mid: 0, .hi: 0, .vox: 0])
+        post(B, 1, [.cut: 0, .lo: 0, .mid: 0, .hi: 0, .vox: 0])
         post(B, 2.5, [.rev: 0])
-        post(B, abs(t.plan.ratio - 1) > 0.001 ? 10 : 1.5, [.rate: 1])
+        let back = abs(B.v(.bridge) - 1) > 0.001 || abs(B.v(.rate) - 1) > 0.001
+        post(B, back ? 10 : 1.5, [.rate: 1, .bridge: 1])
+        post(B, 0.5, [.nudge: 1])
+        store?.mixEnded()
     }
 
     /** stop a running transition right now (skip, seek, pause) */
@@ -739,12 +1076,14 @@ final class LocalEngine {
         let A = decks[t.from], B = decks[t.to]
         if t.committed || keepNew {
             if !t.committed { cur = t.to; store?.transitionCommitted(to: t.plan.next) }
-            stopDeck(A); A.file = nil; A.trackId = ""; A.resetFx()
-            post(B, 0.25, [.gain: 1, .cut: 0, .lo: 0, .mid: 0, .hi: 0, .vox: 0, .rev: 0])
-            post(B, 1.2, [.rate: 1])
+            stopDeck(A); A.file = nil; A.trackId = ""; A.resetFx(); A.resetSmart()
+            post(B, 0.25, [.gain: 1, .cut: 0, .lo: 0, .mid: 0, .hi: 0, .vox: 0, .rev: 0, .nudge: 1])
+            post(B, 1.2, [.rate: 1, .bridge: 1])
         } else {
-            stopDeck(B); B.file = nil; B.trackId = ""; B.resetFx(); B.tp.bypass = true
-            post(A, 0.2, [.gain: 1, .cut: 0, .lo: 0, .mid: 0, .hi: 0, .vox: 0, .rev: 0, .rate: 1])
+            stopDeck(B); B.file = nil; B.trackId = ""; B.resetFx(); B.resetSmart(); B.tp.bypass = true
+            post(A, 0.2, [.gain: 1, .cut: 0, .lo: 0, .mid: 0, .hi: 0, .vox: 0, .rev: 0, .rate: 1, .bridge: 1, .nudge: 1])
         }
+        settleSmart()
+        store?.mixEnded()
     }
 }

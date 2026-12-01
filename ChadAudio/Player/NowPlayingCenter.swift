@@ -77,7 +77,7 @@ final class NowPlayingCenter {
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
         ]
         if s.settings.mode != .normal {
-            info[MPMediaItemPropertyAlbumTitle] = s.settings.mode == .slowed ? "Slowed + Reverb" : "Speed Up"
+            info[MPMediaItemPropertyAlbumTitle] = s.settings.mode == .slowed ? "Slowed + Reverb" : "Nightcore"
         }
         if artworkId == t.id, let a = artwork { info[MPMediaItemPropertyArtwork] = a }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info

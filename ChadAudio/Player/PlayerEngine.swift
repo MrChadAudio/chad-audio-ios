@@ -3,7 +3,7 @@ import UIKit
 import WebKit
 
 // The player: one persistent WKWebView that hosts the official YouTube IFrame player (like the
-// desktop app's VideoHost). The playback modes (Slowed + Reverb / Speed Up) work the same way as
+// desktop app's VideoHost). The playback modes (Slowed + Reverb / Nightcore) work the same way as
 // on the desktop: a script inside the YouTube frame changes the <video> element's playbackRate,
 // turns pitch preservation off and routes the audio through a Web Audio reverb.
 

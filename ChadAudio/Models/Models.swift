@@ -123,6 +123,10 @@ struct Settings: Codable, Equatable {
     var eightD: Bool = false
     /** desktop colour design (polar, flamingo, crimson, forest, stars) – nil = the normal look */
     var design: String? = nil
+    /** Pro: searched songs (not in a playlist / favourites) are deleted 1 day after they were last played */
+    var autoCleanSearched: Bool = true
+    /** Pro: Intelligent Mixing Engine – adaptive EQ per song */
+    var smartEq: Bool = true
 
     init() {}
 
@@ -146,6 +150,8 @@ struct Settings: Codable, Equatable {
         aiTransition = (try? c.decodeIfPresent(Bool.self, forKey: .aiTransition)) ?? d.aiTransition
         eightD = (try? c.decodeIfPresent(Bool.self, forKey: .eightD)) ?? d.eightD
         design = (try? c.decodeIfPresent(String.self, forKey: .design)) ?? d.design
+        autoCleanSearched = (try? c.decodeIfPresent(Bool.self, forKey: .autoCleanSearched)) ?? d.autoCleanSearched
+        smartEq = (try? c.decodeIfPresent(Bool.self, forKey: .smartEq)) ?? d.smartEq
     }
 }
 

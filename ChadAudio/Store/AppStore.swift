@@ -19,6 +19,14 @@ struct PromptState: Identifiable {
     var onSubmit: (String) -> Void
 }
 
+struct MixFxState: Equatable {
+    let id: Int
+    let bpm: Double
+    let len: Double
+    let start: Date
+    var swapAt: Date? = nil
+}
+
 struct ConfirmState: Identifiable {
     let id = UUID()
     var title: String
@@ -80,6 +88,26 @@ final class AppStore: ObservableObject {
     @Published var sheet: SheetKind? = nil
     /** playlists being imported right now (id → progress) */
     @Published var porting: [String: PortProgress] = [:]
+    /** AI transition running right now (drives the liquid-glass mix animation) */
+    @Published var mixFx: MixFxState? = nil
+    private var mixSeq = 0
+
+    func mixStarted(bpm: Double, len: Double) {
+        mixSeq += 1
+        withAnimation(.easeOut(duration: 0.6)) {
+            mixFx = MixFxState(id: mixSeq, bpm: bpm > 0 ? bpm : 80, len: max(4, len), start: Date())
+        }
+    }
+    func mixSwapped() {
+        guard var m = mixFx else { return }
+        m.swapAt = Date()
+        mixFx = m
+        Haptics.soft()
+    }
+    func mixEnded() {
+        guard mixFx != nil else { return }
+        withAnimation(.easeOut(duration: 0.9)) { mixFx = nil }
+    }
 
     enum SheetKind: String, Identifiable { case queue, lyrics; var id: String { rawValue } }
 
@@ -166,6 +194,15 @@ final class AppStore: ObservableObject {
             position = resumeAt
             duration = cur.duration
             updateAccent()
+        }
+        // searched songs: deleted 1 day after they were last played (shortly after start, then hourly)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            while true {
+                guard let self else { return }
+                self.cleanSearched()
+                try? await Task.sleep(nanoseconds: 3600 * 1_000_000_000)
+            }
         }
         // persist the playback position every few seconds
         Task { @MainActor [weak self] in
@@ -290,6 +327,16 @@ final class AppStore: ObservableObject {
         awaitingDownload = nil
         toast(L("Dieses Video darf nicht eingebettet werden") + " – " + L("nächster Song"), .error)
         Task { await next(auto: true) }
+    }
+
+    /** deletes downloaded songs that were only searched and haven't been played for a day –
+        songs in playlists, favourites and the songs around the current one stay */
+    func cleanSearched() {
+        guard settings.autoCleanSearched else { return }
+        var keep = Set(favorites.map(\.id))
+        for p in playlists { for t in p.tracks { keep.insert(t.id) } }
+        if index >= 0 { for i in max(0, index - 1)..<min(queue.count, index + 4) { keep.insert(queue[i].id) } }
+        Downloads.shared.cleanSearched(keep: keep)
     }
 
     /** the song after the current one (what the AI transition mixes into) */
