@@ -369,6 +369,10 @@ final class LyricsGameModel: ObservableObject {
     private var tickAt = 0.0
     private var quiet = 0.0
     private var cd = 4
+    // the countdown runs on the real clock once the run-up plays steadily (a stale engine / web-player
+    // position right after the seek used to skip it straight to 0)
+    private var goAt = 0.0
+    private var steadySince = 0.0
     private var flowOn = false
     private var expOn = false
     private var flowSec = 0.0
@@ -496,13 +500,14 @@ final class LyricsGameModel: ObservableObject {
         streak = nil
         flow = false; expert = false
         cd = 4
+        goAt = 0; steadySince = 0
         flowSec = 0
         mul = 1
         flowOn = false; expOn = false
         count = nil
         pops = []
         // a run-up of ~3.4 real seconds before the first word (for the countdown), whatever the speed
-        startAt = max(0, targets[0].t - 3.4 * rate())
+        startAt = max(0, targets[0].t - 4.0 * rate())
         basePos = startAt; baseAt = CACurrentMediaTime()
         s.seek(startAt)
         if !s.playing { s.resume() }
@@ -582,11 +587,16 @@ final class LyricsGameModel: ObservableObject {
     private func tick() {
         guard phase == .play, let s = store else { return }
         let pos = songPos()
-        if !armed {
-            // wait until the seek to the run-up has landed and the song plays
-            if s.playing && !s.buffering && abs(pos - startAt) < 2.5 { armed = true } else { return }
-        }
         let tnow = CACurrentMediaTime()
+        if !armed {
+            // wait until the seek to the run-up has landed and the song plays near it for a moment
+            // (a streamed song: long enough for the web player to report once after the seek)
+            guard s.playing && !s.buffering && abs(pos - startAt) < 2.5 else { steadySince = 0; return }
+            if steadySince == 0 { steadySince = tnow }
+            guard tnow - steadySince >= (s.isLocal ? 0.15 : 0.6) else { return }
+            armed = true
+            goAt = tnow + max(0, (targets.first?.t ?? pos) - pos) / rate()
+        }
         let step = tickAt > 0 ? min(0.25, tnow - tickAt) : 0
         tickAt = tnow
         let lastT = targets.last?.t ?? 0
@@ -597,13 +607,22 @@ final class LyricsGameModel: ObservableObject {
         }
         if !s.playing || s.buffering { return }
         // countdown: 3, 2, 1 with a soft bell each, the brighter one at 0 when the first word lights up
-        if cd > 0, let first = targets.first {
-            let left = (first.t - pos) / rate()
+        if cd > 0 {
+            let left = goAt - tnow
             let n = left > 0 ? Int(ceil(left)) : 0
             if n <= 3 && n < cd {
                 cd = n
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { count = n > 0 ? n : nil }
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { count = n }
                 GameSfx.shared.cue(n == 0)
+                Haptics.tap()
+                if n == 0 {
+                    // the 0 shows briefly with the first word, then goes
+                    Task { @MainActor [weak self] in
+                        try? await Task.sleep(nanoseconds: 550_000_000)
+                        guard let self, self.count == 0 else { return }
+                        withAnimation(.easeOut(duration: 0.25)) { self.count = nil }
+                    }
+                }
             }
         }
         // a flow state held for long slows the song down, slowly, up to 10 % (from 8 s in, all of it after ~50 s)
@@ -903,6 +922,7 @@ struct LyricsGameView: View {
                     .foregroundStyle(.white)
                     .shadow(color: store.glowA.opacity(0.8), radius: 24)
                     .id(c)
+                    .allowsHitTesting(false)
                     .transition(.asymmetric(insertion: .scale(scale: 1.6).combined(with: .opacity), removal: .scale(scale: 0.6).combined(with: .opacity)))
             }
         }
