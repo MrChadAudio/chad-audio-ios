@@ -293,10 +293,10 @@ final class LocalEngine {
             engine.connect(d.fader, to: bus, format: stdFormat)
             d.fileFormat = stdFormat
         }
-        // distortion on the whole mix (after the 8D pan, so it saturates what you hear), with its own make-up level
+        // distortion on the whole mix (after the 8D pan, so it saturates what you hear); no level make-up
         engine.attach(dist)
         engine.attach(distOut)
-        dist.loadFactoryPreset(.multiDistortedCubed)
+        dist.loadFactoryPreset(.multiDistortedSquared) // the hard one: real clipping, not just a fuller sound
         dist.wetDryMix = 0
         dist.bypass = true
         engine.connect(bus, to: dist, format: stdFormat)
@@ -458,9 +458,10 @@ final class LocalEngine {
     private func applyDist() {
         dist.bypass = distCur <= 0.001
         dist.wetDryMix = Float(distCur * 100)
-        // more drive the higher it is set; the level is brought back down so it doesn't just get louder
-        dist.preGain = Float(-8 + 14 * distCur)
-        distOut.outputVolume = Float(1 - 0.32 * distCur)
+        // more drive the higher it is set (up to +18 dB into the hard squared clipper). No level make-up: the
+        // distortion is meant to get louder and dirtier, so nothing pulls it back down
+        dist.preGain = Float(-2 + 20 * distCur)
+        distOut.outputVolume = 1
     }
 
     // MARK: lyrics game
