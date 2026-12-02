@@ -4,7 +4,8 @@ import AudioToolbox
 
 // The distortion switch: the "TikTok" sound, rebuilt from a real distorted clip (same as the desktop app).
 //   full-band soft clip per channel: tanh(+15 dB · x), 4× oversampled (97-tap Kaiser FIR up and down,
-//   cut-off 18.5 kHz), then +3 dB air above 7 kHz (RBJ high shelf), at 80 % level so the shelf has room.
+//   cut-off 18.5 kHz), then +3 dB air above 7 kHz (RBJ high shelf); a slow make-up gain (≈1.5 s RMS) holds it at the
+//   loudness of the undistorted song, so it is dense like the clip but not louder (TikTok turned it down too).
 // On / off crossfades dry ↔ distorted over ~20 ms. The dry path is delayed by the wet path's latency
 // (24 samples, 0.5 ms), so the crossfade never combs.
 // It runs as an in-process AUAudioUnit (registered once), so AVAudioEngine can use it like any effect node.
@@ -18,7 +19,6 @@ final class TikDistDSP {
     static let taps = 97
     static let latency = 24 // (taps − 1) / 2 at 4× for the up and the down filter = 2 · 12 base samples
     static let drive: Float = powf(10, 15 / 20)
-    static let wetLevel: Float = 0.8
 
     /** 0 = off, 1 = on – written by the main thread, read by the render thread (a whole Float) */
     let target = UnsafeMutablePointer<Float>.allocate(capacity: 1)
@@ -36,6 +36,9 @@ final class TikDistDSP {
     private let bq = UnsafeMutablePointer<Float>.allocate(capacity: 8)
     private var g: Float = 0
     private var gStep: Float = 0.001
+    // loudness match: slow RMS of the input and of the distorted signal (both channels), make-up gain = their ratio
+    private var envIn: Float = 0, envWet: Float = 0, mk: Float = 0.5, mkTarget: Float = 0.5
+    private var sr: Float = 44100
 
     init() {
         target.pointee = 0
@@ -79,6 +82,7 @@ final class TikDistDSP {
         a1 = Float(2 * ((A - 1) - (A + 1) * c) / a0)
         a2 = Float(((A + 1) - (A - 1) * c - sA) / a0)
         gStep = Float(1 - exp(-1 / (0.02 * sr)))
+        self.sr = Float(sr)
         reset()
     }
 
@@ -99,12 +103,16 @@ final class TikDistDSP {
         let wetOn = !(tgt == 0 && g < 1e-5)
         if !wetOn { g = 0 }
         if wetOn && g == 0 {
-            // switching on: no stale distorted samples from the last time
+            // switching on: no stale distorted samples from the last time, the level match starts fresh
             sh.update(repeating: 0, count: 2 * 2 * TikDistDSP.taps)
             bq.update(repeating: 0, count: 8)
+            envIn = 0; envWet = 0; mk = 0.5; mkTarget = 0.5
         }
+        var sumIn: Float = 0, sumWet: Float = 0
+        let mkStep = Float(1 - exp(-1 / (0.1 * Double(sr)))) // the gain itself glides (0.1 s)
+        var mkEnd = mk
         let N = TikDistDSP.taps, U = upLen, L = TikDistDSP.latency
-        let drive = TikDistDSP.drive, wl = TikDistDSP.wetLevel
+        let drive = TikDistDSP.drive
         var gEnd = g
         for c in 0..<chans {
             guard let p = list[c].mData?.assumingMemoryBound(to: Float.self) else { continue }
@@ -112,6 +120,7 @@ final class TikDistDSP {
             var xp = pos[c], sp = pos[2 + c], dp = pos[4 + c]
             var x1 = bq[c * 4], x2 = bq[c * 4 + 1], y1 = bq[c * 4 + 2], y2 = bq[c * 4 + 3]
             var gg = g
+            var m = mk
             for i in 0..<frames {
                 let x = p[i]
                 // input history, newest first: write at xp and xp + U, read xb[xp ..< xp + U]
@@ -141,14 +150,30 @@ final class TikDistDSP {
                 // air shelf
                 let y = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
                 x2 = x1; x1 = v; y2 = y1; y1 = y
+                sumIn += x * x
+                sumWet += y * y
+                m += (mkTarget - m) * mkStep
                 gg += (tgt - gg) * gStep
-                p[i] = dry * (1 - gg) + y * wl * gg
+                p[i] = dry * (1 - gg) + y * m * gg
             }
+            mkEnd = m
             pos[c] = xp; pos[2 + c] = sp; pos[4 + c] = dp
             bq[c * 4] = x1; bq[c * 4 + 1] = x2; bq[c * 4 + 2] = y1; bq[c * 4 + 3] = y2
             gEnd = gg
         }
         g = gEnd
+        mk = mkEnd
+        // level match, once per block: slow RMS (≈1.5 s) of input and distorted signal → make-up gain
+        if wetOn && frames > 0 && sumWet > 1e-9 * Float(frames) {
+            let n = Float(frames * max(1, chans))
+            let ei = sumIn / n, ew = sumWet / n
+            if envWet == 0 { envIn = ei; envWet = ew } else {
+                let k = 1 - expf(-Float(frames) / (1.5 * sr))
+                envIn += (ei - envIn) * k
+                envWet += (ew - envWet) * k
+            }
+            mkTarget = max(0.05, min(2, (envIn / envWet).squareRoot()))
+        }
     }
 }
 
