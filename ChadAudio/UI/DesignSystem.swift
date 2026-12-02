@@ -1,5 +1,14 @@
 import SwiftUI
 
+/// Frame rate of the background effects (galaxy, stars, glow, light effects): 60 fps, or 24 fps in the
+/// Low Performance Mode (Settings). The store keeps `low` in sync with the setting.
+final class FrameRate: ObservableObject {
+    static let shared = FrameRate()
+    @Published var low = false
+    /** minimum interval between frames of a background animation */
+    var bg: Double { low ? 1 / 24 : 1 / 60 }
+}
+
 /// Central design tokens (colours, glass, radii, spacing, type, motion).
 /// Direction: dark anthracite, real backdrop-blur glass, calm lavender accent – like the desktop app.
 enum DS {

@@ -12,10 +12,14 @@ struct DownloadedTrack: Codable, Hashable {
     var pinned: Bool        // part of a downloaded playlist / favourites → never cleaned up
 }
 
+/** videos longer than this are never saved */
+let MAX_DOWNLOAD_SECONDS: Double = 600
+
 enum DLError: LocalizedError {
-    case noAudio(String), http(Int)
+    case noAudio(String), http(Int), tooLong
     var errorDescription: String? {
         switch self {
+        case .tooLong: return L("Länger als 10 Minuten – wird nicht gespeichert")
         case .noAudio(let r): return r.isEmpty ? L("Kein Audio gefunden") : r
         case .http(let c): return L("YouTube antwortet mit {s}", ["s": c])
         }
@@ -38,6 +42,8 @@ final class Downloads: ObservableObject {
     private var running = Set<String>()
     private var failed: [String: Date] = [:]
     private let maxParallel = 2
+    /** ids that turned out to be longer than 10 minutes (the track had no duration) */
+    private var tooLong = Set<String>()
     /** unpinned songs kept at most (≈ 4 MB each) */
     private let keepUnpinned = 400
 
@@ -65,7 +71,14 @@ final class Downloads: ObservableObject {
     func localURL(_ id: String) -> URL? { has(id) ? file(id) : nil }
     var totalBytes: Int { done.values.reduce(0) { $0 + $1.bytes } }
     func count(of tracks: [Track]) -> Int { tracks.filter { has($0.id) }.count }
-    func allPinned(_ tracks: [Track]) -> Bool { !tracks.isEmpty && tracks.allSatisfy { done[$0.id]?.pinned == true } }
+    /** every song of the list that may be saved (≤ 10 min) is pinned */
+    func allPinned(_ tracks: [Track]) -> Bool {
+        let s = savable(tracks)
+        return !s.isEmpty && s.allSatisfy { done[$0.id]?.pinned == true }
+    }
+    func savable(_ tracks: [Track]) -> [Track] { tracks.filter { !isTooLong($0) } }
+    /** longer than 10 minutes → never downloaded (mixes, podcasts, full albums would only fill the storage) */
+    func isTooLong(_ t: Track) -> Bool { t.duration > MAX_DOWNLOAD_SECONDS || tooLong.contains(t.id) }
 
     // MARK: actions
 
@@ -76,6 +89,11 @@ final class Downloads: ObservableObject {
             if pin { d.pinned = true }
             done[t.id] = d
             save()
+            return
+        }
+        // over 10 minutes: never saved (the playing song just keeps streaming)
+        if isTooLong(t) {
+            if urgent { let id = t.id; Task { @MainActor in self.onFailed?(id) } }
             return
         }
         // a song that failed just now is not retried for a while (geo block, age gate …)
@@ -164,6 +182,7 @@ final class Downloads: ObservableObject {
             save()
             onFinished?(id)
         } catch {
+            if case DLError.tooLong = error { tooLong.insert(id) }
             failed[id] = Date()
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(".\(id).part"))
             NSLog("[ChadAudio] download \(id) failed: \(error.localizedDescription)")
@@ -257,6 +276,10 @@ final class AudioFetcher {
                 return try await audioURL(videoId, retry: false)
             }
             throw DLError.noAudio((ps?["reason"] as? String) ?? status)
+        }
+        // the track may not have known its length (playlist imports) – checked before anything is downloaded
+        if let len = Double(((j["videoDetails"] as? [String: Any])?["lengthSeconds"] as? String) ?? ""), len > MAX_DOWNLOAD_SECONDS {
+            throw DLError.tooLong
         }
         let formats = ((j["streamingData"] as? [String: Any])?["adaptiveFormats"] as? [[String: Any]]) ?? []
         for itag in [140, 139] {

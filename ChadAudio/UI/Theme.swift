@@ -285,6 +285,7 @@ struct AmbientBackground: View {
 }
 
 struct StarField: View {
+    @ObservedObject private var fps = FrameRate.shared
     private struct Star { var x, y, r, a, speed: Double }
     @State private var visible = false
     @ObservedObject private var scroll = ScrollActivity.shared
@@ -293,7 +294,7 @@ struct StarField: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 24, paused: !visible || scroll.scrolling)) { tl in
+        TimelineView(.animation(minimumInterval: fps.bg, paused: !visible || scroll.scrolling)) { tl in
             Canvas(rendersAsynchronously: true) { ctx, size in
                 let t = tl.date.timeIntervalSinceReferenceDate
                 for s in StarField.stars {

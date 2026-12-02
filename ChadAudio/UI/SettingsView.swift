@@ -70,6 +70,11 @@ struct SettingsView: View {
                             .onChange(of: Int(store.settings.bgReact / 10)) { _, _ in Haptics.tick() }
                         Text(L("Wie stark das Licht im Hintergrund pulsiert, während Musik läuft. Ganz links = ruhig.")).font(.caption).foregroundStyle(Color.dim)
                     }
+                    Toggle("Low Performance Mode", isOn: $store.settings.lowPerf)
+                        .tint(store.colorful ? store.accentInk : Color(white: 0.42))
+                        .onChange(of: store.settings.lowPerf) { _, _ in Haptics.select() }
+                    Text(L("Galaxie, Sterne und Leucht-Effekte im Hintergrund laufen mit 24 statt 60 fps – spart Akku auf älteren iPhones."))
+                        .font(.caption).foregroundStyle(Color.dim)
                 }
 
                 group(store.lang == .de ? "Sprache · Language" : "Language · Sprache", icon: "globe") {
@@ -112,7 +117,21 @@ struct SettingsView: View {
                     Toggle("8D Audio", isOn: $store.settings.eightD)
                         .tint(store.colorful ? store.accentInk : Color(white: 0.42))
                         .onChange(of: store.settings.eightD) { _, _ in Haptics.select() }
-                    Text(L("50 % Mix mit etwas Raum (15 % Hall). Mit Slowed + Reverb kommt kein extra Hall dazu."))
+                    Text(L("60 % Mix in einem großen Raum (30 % Hall). Mit mehr Hall bei Slowed + Reverb kommt kein extra Hall dazu."))
+                        .font(.caption).foregroundStyle(Color.dim)
+                    Toggle("Distortion", isOn: $store.settings.distortion)
+                        .tint(store.colorful ? store.accentInk : Color(white: 0.42))
+                        .onChange(of: store.settings.distortion) { _, _ in Haptics.select() }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(L("Stärke")).font(.subheadline)
+                            Spacer()
+                            Text("\(Int((store.settings.distAmount * 100).rounded())) %").font(.subheadline.monospacedDigit()).foregroundStyle(Color.dim)
+                        }
+                        Slider(value: $store.settings.distAmount, in: 0.05...1, step: 0.01)
+                            .onChange(of: Int(store.settings.distAmount * 20)) { _, _ in Haptics.tick() }
+                    }
+                    Text(L("Im Player: Tippen schaltet Distortion an und aus, lange drücken stellt die Stärke ein."))
                         .font(.caption).foregroundStyle(Color.dim)
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
@@ -141,6 +160,19 @@ struct SettingsView: View {
                         .tint(store.colorful ? store.accentInk : Color(white: 0.42))
                         .onChange(of: store.settings.lyricsCinema) { _, _ in Haptics.select() }
                     Text(L("Live-Lyrics im Vollbild: Cover als Hintergrund, Sternenstaub und jedes Wort leuchtet auf, sobald es gesungen wird. Öffnen über den Kino-Knopf im Lyrics-Tab."))
+                        .font(.caption).foregroundStyle(Color.dim)
+                }
+
+                group(L("Lyrics-Game"), icon: "gamecontroller.fill") {
+                    Picker("", selection: $store.settings.gameMode) {
+                        Text(L("Klassisch")).tag("classic")
+                        Text(L("Tasten")).tag("keys")
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: store.settings.gameMode) { _, _ in Haptics.select() }
+                    Text(store.settings.gameMode == "keys"
+                         ? L("Tasten: Unten liegen vier Tasten. Die Wörter fallen auf vier unsichtbaren Bahnen herunter – tippe die Taste genau dann, wenn das Wort sie erreicht.")
+                         : L("Klassisch: Tippe jedes Wort genau dann, wenn es gesungen wird."))
                         .font(.caption).foregroundStyle(Color.dim)
                 }
 

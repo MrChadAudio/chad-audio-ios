@@ -146,16 +146,26 @@ private extension View {
     }
 }
 
-// MARK: - the row under the transport: [mode] [8D] [AI transition] · status
+// MARK: - the row under the transport: [mode] [8D] [distortion] [AI transition]
+// All four share one height and one gap, the mode capsule has a fixed width (its content is centred in it),
+// so the row sits exactly centred under the play button and doesn't shift when the mode changes.
+
+enum FxMetrics {
+    static let height: CGFloat = 38
+    static let gap: CGFloat = 8
+    static let modeWidth: CGFloat = 122
+}
 
 struct FxRow: View {
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: FxMetrics.gap) {
             ModeButton()
             EightDButton()
+            DistortionButton()
             AiMixButton()
         }
-        .frame(maxWidth: .infinity)
+        .frame(height: FxMetrics.height)
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 }
 
@@ -197,46 +207,45 @@ struct ModeButton: View {
     var body: some View {
         let m = store.settings.mode
         let mc = m.tint.map { Color(rgb: $0) } ?? store.accentInk
-        HStack(spacing: 0) {
-            Button {
-                Haptics.select()
-                spin = -120
-                withAnimation(.spring(response: 0.45, dampingFraction: 0.62)) {
-                    store.setMode(m.next)
-                    spin = 0
-                }
-            } label: {
-                HStack(spacing: 7) {
-                    ModeGlyph(mode: m, size: 17)
-                        .rotationEffect(.degrees(spin))
-                        .foregroundStyle(m == .normal ? DS.C.text : Color.white)
-                    Text(m.title)
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundStyle(m == .normal ? DS.C.text2 : Color.white)
-                        .lineLimit(1)
-                        .id(m)
-                        .transition(.asymmetric(insertion: .offset(y: 10).combined(with: .opacity),
-                                                removal: .offset(y: -10).combined(with: .opacity)))
-                }
-                .padding(.leading, 12)
-                .frame(height: 36)
-                .clipped()
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(PlainPress())
-            .accessibilityLabel(L("Modus: {m}", ["m": m.longTitle]))
-            Button { Haptics.select(); open = true } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .heavy))
-                    .foregroundStyle(m == .normal ? DS.C.text3 : Color.white.opacity(0.8))
-                    .rotationEffect(.degrees(open ? 180 : 0))
-                    .frame(width: 28, height: 36)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PlainPress())
-            .accessibilityLabel(L("Alle Modi"))
+        // what you see (icon, name, chevron) is one group centred in the capsule; the taps lie on top:
+        // the right part opens all modes, the rest cycles to the next mode
+        HStack(spacing: 6) {
+            ModeGlyph(mode: m, size: 17)
+                .rotationEffect(.degrees(spin))
+                .foregroundStyle(m == .normal ? DS.C.text : Color.white)
+            Text(m.title)
+                .font(.system(size: 12.5, weight: .bold))
+                .foregroundStyle(m == .normal ? DS.C.text2 : Color.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .id(m)
+                .transition(.asymmetric(insertion: .offset(y: 10).combined(with: .opacity),
+                                        removal: .offset(y: -10).combined(with: .opacity)))
+            Image(systemName: "chevron.down")
+                .font(.system(size: 9.5, weight: .heavy))
+                .foregroundStyle(m == .normal ? DS.C.text3 : Color.white.opacity(0.8))
+                .rotationEffect(.degrees(open ? 180 : 0))
         }
-        .frame(minWidth: 122, alignment: .leading)
+        .frame(width: FxMetrics.modeWidth, height: FxMetrics.height)
+        .clipped()
+        .overlay {
+            HStack(spacing: 0) {
+                Button {
+                    Haptics.select()
+                    spin = -120
+                    withAnimation(.spring(response: 0.45, dampingFraction: 0.62)) {
+                        store.setMode(m.next)
+                        spin = 0
+                    }
+                } label: { Color.clear.contentShape(Rectangle()) }
+                .buttonStyle(PlainPress())
+                .accessibilityLabel(L("Modus: {m}", ["m": m.longTitle]))
+                Button { Haptics.select(); open = true } label: { Color.clear.contentShape(Rectangle()) }
+                    .buttonStyle(PlainPress())
+                    .frame(width: 36)
+                    .accessibilityLabel(L("Alle Modi"))
+            }
+        }
         .glassButton(Capsule(), tint: m == .normal ? nil : mc.opacity(0.55)) {
             ZStack {
                 Capsule().fill(Color.black.opacity(0.25))
@@ -366,17 +375,17 @@ struct EightDButton: View {
                     Circle().strokeBorder(Color.white.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
                         .padding(4)
                         .transition(.scale(scale: 0.4).combined(with: .opacity))
-                    TimelineView(.animation(minimumInterval: 1 / 30)) { tl in
+                    TimelineView(.animation(minimumInterval: FrameRate.shared.bg)) { tl in
                         let a = tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 8) / 8 * 2 * .pi
                         Circle().fill(Color.white).frame(width: 5, height: 5)
                             .shadow(color: .white, radius: 3)
-                            .offset(x: cos(a) * 13.5, y: sin(a) * 13.5)
+                            .offset(x: cos(a) * 14.5, y: sin(a) * 14.5)
                     }
                     .transition(.opacity)
                 }
                 Text("8D").font(.system(size: 11.5, weight: .heavy)).foregroundStyle(on ? Color.white : DS.C.text2)
             }
-            .frame(width: 36, height: 36)
+            .frame(width: FxMetrics.height, height: FxMetrics.height)
             .glassButton(Circle(), tint: on ? ac.opacity(0.55) : nil) {
                 ZStack {
                     Circle().fill(Color.black.opacity(0.25))
@@ -394,6 +403,117 @@ struct EightDButton: View {
         .buttonStyle(PressScale())
         .accessibilityLabel("8D Audio")
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/** a clipped wave – the sine with its tops cut flat, like an overdriven signal */
+struct DistortionGlyph: Shape {
+    var drive: Double = 1
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        let steps = 40
+        let clip = 0.55 - 0.25 * min(1, max(0, drive))
+        for i in 0...steps {
+            let x = Double(i) / Double(steps)
+            let s = sin(x * 2 * .pi * 1.5)
+            let y = max(-clip, min(clip, s)) / clip
+            let pt = CGPoint(x: r.minX + r.width * x, y: r.midY - r.height / 2 * y)
+            if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+        }
+        return p
+    }
+}
+
+/** distortion: tap = on / off, long press = set how much (popover with the percentage) */
+struct DistortionButton: View {
+    @EnvironmentObject var store: AppStore
+    @State private var open = false
+    @State private var pressed = false
+
+    var body: some View {
+        let on = store.settings.distortion
+        let ac = store.colorful ? store.accentColor : Color.clear
+        ZStack {
+            DistortionGlyph(drive: on ? store.settings.distAmount : 0.3)
+                .stroke(on ? Color.white : DS.C.text2, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                .frame(width: 17, height: 10)
+                .shadow(color: on ? .white.opacity(0.7) : .clear, radius: 3)
+        }
+        .frame(width: FxMetrics.height, height: FxMetrics.height)
+        .glassButton(Circle(), tint: on ? ac.opacity(0.55) : nil) {
+            ZStack {
+                Circle().fill(Color.black.opacity(0.25))
+                if on {
+                    Circle().fill(LinearGradient(colors: [ac.opacity(0.55), ac.opacity(0.25)], startPoint: .top, endPoint: .bottom))
+                        .shadow(color: ac.opacity(0.55), radius: 10)
+                        .transition(.opacity)
+                }
+                Circle().strokeBorder(LinearGradient(colors: [.white.opacity(on ? 0.45 : 0.2), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+            }
+        }
+        .burst(on, color: store.accentInk, radius: 18, sparks: false, duration: 0.65)
+        .contentShape(Circle())
+        .scaleEffect(pressed ? 0.9 : 1)
+        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: pressed)
+        // short tap toggles, holding opens the amount (a Button would swallow the long press)
+        .onTapGesture {
+            Haptics.select()
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { store.settings.distortion.toggle() }
+        }
+        .onLongPressGesture(minimumDuration: 0.35, perform: {
+            Haptics.tap()
+            open = true
+        }, onPressingChanged: { pressed = $0 })
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            DistortionPicker()
+                .environmentObject(store)
+                .presentationCompactAdaptation(.popover)
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Distortion")
+        .accessibilityValue(on ? "\(Int((store.settings.distAmount * 100).rounded())) %" : L("Aus"))
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(named: L("Stärke einstellen")) { open = true }
+    }
+}
+
+/** the long-press popover: on / off and the amount in % */
+struct DistortionPicker: View {
+    @EnvironmentObject var store: AppStore
+
+    var body: some View {
+        let on = store.settings.distortion
+        let pct = Int((store.settings.distAmount * 100).rounded())
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Distortion").font(.system(size: 15, weight: .bold)).foregroundStyle(DS.C.text)
+                Spacer()
+                Toggle("", isOn: Binding(get: { store.settings.distortion }, set: { v in
+                    Haptics.select()
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { store.settings.distortion = v }
+                }))
+                .labelsHidden()
+                .tint(store.colorful ? store.accentInk : Color(white: 0.42))
+            }
+            HStack(alignment: .lastTextBaseline, spacing: 3) {
+                Text("\(pct)")
+                    .font(.system(size: 34, weight: .heavy).monospacedDigit())
+                    .contentTransition(.numericText())
+                    .animation(.snappy(duration: 0.15), value: pct)
+                Text("%").font(.system(size: 15, weight: .bold)).foregroundStyle(DS.C.text2)
+            }
+            .foregroundStyle(on ? DS.C.text : DS.C.text3)
+            Slider(value: Binding(get: { store.settings.distAmount }, set: { v in
+                store.settings.distAmount = (v * 100).rounded() / 100
+                // moving the amount switches it on
+                if !store.settings.distortion { store.settings.distortion = true }
+            }), in: 0.05...1)
+            .tint(.white)
+            .onChange(of: pct / 5) { _, _ in Haptics.tick() }
+            Text(L("Tippen: an / aus · Lange drücken: Stärke")).font(.system(size: 11.5)).foregroundStyle(DS.C.text3)
+        }
+        .padding(16)
+        .frame(width: 260)
     }
 }
 
@@ -415,11 +535,11 @@ struct AiMixButton: View {
                     .rotationEffect(.degrees(on ? 18 : 0))
                     .scaleEffect(on ? 1.1 : 1)
                     .symbolEffect(.pulse, options: .repeating, isActive: mixing)
-                Text(L("KI-Übergang")).font(.system(size: 12.5, weight: .bold)).lineLimit(1)
+                Text(L("KI-Übergang")).font(.system(size: 12.5, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
             }
             .foregroundStyle(on ? Color.white : DS.C.text2)
             .padding(.horizontal, 13)
-            .frame(height: 36)
+            .frame(height: FxMetrics.height)
             .glassButton(Capsule(), tint: on ? ac.opacity(mixing ? 0.7 : 0.55) : nil) {
                 ZStack {
                     Capsule().fill(Color.black.opacity(0.25))
@@ -457,7 +577,7 @@ struct MixFxOverlay: View {
         if let fx = store.mixFx {
             let ac = store.accentInk
             let ac2 = store.colorful ? store.accent2Color : store.accentInk
-            TimelineView(.animation(minimumInterval: 1 / 30)) { tl in
+            TimelineView(.animation(minimumInterval: FrameRate.shared.bg)) { tl in
                 let now = tl.date
                 Canvas(rendersAsynchronously: true) { ctx, size in
                     draw(&ctx, size: size, fx: fx, now: now, ac: ac, ac2: ac2)
@@ -571,7 +691,7 @@ struct MixPulse: ViewModifier {
 
     func body(content: Content) -> some View {
         if let fx = store.mixFx {
-            TimelineView(.animation(minimumInterval: 1 / 30)) { tl in
+            TimelineView(.animation(minimumInterval: FrameRate.shared.bg)) { tl in
                 let beat = 60 / max(60, min(200, fx.bpm))
                 let x = tl.date.timeIntervalSince(fx.start) / beat
                 let p = x - floor(x)

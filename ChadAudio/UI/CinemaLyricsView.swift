@@ -208,7 +208,7 @@ private struct CinemaStarDust: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { tl in
+        TimelineView(.animation(minimumInterval: FrameRate.shared.bg)) { tl in
             Canvas(rendersAsynchronously: true) { ctx, size in
                 let t = tl.date.timeIntervalSinceReferenceDate
                 for m in Self.motes {

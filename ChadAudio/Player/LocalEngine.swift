@@ -1,10 +1,11 @@
 import Foundation
 import AVFoundation
+import AudioToolbox
 import QuartzCore
 
 // Pro: plays downloaded songs through the app's own audio engine, so the sound can be shaped:
 //   • Slowed + Reverb / Nightcore (varispeed like a record + a real hall)
-//   • 8D audio (half of the music circles around your head, with a little room)
+//   • 8D audio (60 % of the music circles around your head, in a big room) and a distortion switch
 //   • Intelligent Mixing Engine: a gentle adaptive EQ per song (from the offline analysis)
 //   • AI Transition 2.0: two decks like a DJ setup – port of the desktop's Transition 2.0. It picks a
 //     strategy (blend / bridge / build / atmos) from tempo, key and loudness, meets both songs halfway in
@@ -13,7 +14,8 @@ import QuartzCore
 //   • a live, self-normalising level meter with drop detection for the background
 //
 // Graph per deck: player → pmix (sample rate) → varispeed (mode × tempo bridge) → timePitch (tempo match)
-//                 → EQ (5 mix bands + 7 smart bands) → reverb → fader ─→ bus (8D pan, meter) → main mixer
+//                 → EQ (5 mix bands + 7 smart bands) ─┬→ dry ─────────────────────┬→ fader ─→ bus (8D pan, meter)
+//                                                     └→ send (HP/LP) → hall → wet ┘        → distortion → main mixer
 
 /** live level of the music for the background, written on the audio thread.
     It normalises itself to the song (a loud master no longer sits at 100 %), so builds, kicks and
@@ -82,7 +84,13 @@ final class Deck {
     let vari = AVAudioUnitVarispeed()
     let tp = AVAudioUnitTimePitch()
     let eq = AVAudioUnitEQ(numberOfBands: 5 + SMART_BANDS.count)
+    /** the dry song: stays (almost) at full level, the hall is added on top – a send like on a mixing desk,
+        so the song keeps its punch and the room gets big instead of the whole mix turning washed out */
+    let dry = AVAudioMixerNode()
+    /** before the hall: no sub bass (keeps the low end tight) and softer highs (no fizz in the tail) */
+    let send = AVAudioUnitEQ(numberOfBands: 2)
     let rev = AVAudioUnitReverb()
+    let wet = AVAudioMixerNode()
     let fader = AVAudioMixerNode()
 
     var file: AVAudioFile?
@@ -123,8 +131,23 @@ final class Deck {
             x.bypass = false
         }
         eq.globalGain = 0
-        rev.loadFactoryPreset(.largeHall)
-        rev.wetDryMix = 0
+        let s = send.bands
+        s[0].filterType = .highPass; s[0].frequency = 240; s[0].bypass = false
+        s[1].filterType = .lowPass; s[1].frequency = 8500; s[1].bypass = false
+        // a big, wide hall: long tail, the first reflections arrive late (pre-delay → the voice stays clear),
+        // the highs die sooner than the lows like in a real large room
+        rev.loadFactoryPreset(.cathedral)
+        rev.wetDryMix = 100
+        let au = rev.audioUnit
+        let g = kAudioUnitScope_Global
+        AudioUnitSetParameter(au, AudioUnitParameterID(kReverb2Param_MinDelayTime), g, 0, 0.032, 0)
+        AudioUnitSetParameter(au, AudioUnitParameterID(kReverb2Param_MaxDelayTime), g, 0, 0.14, 0)
+        AudioUnitSetParameter(au, AudioUnitParameterID(kReverb2Param_DecayTimeAt0Hz), g, 0, 5.2, 0)
+        AudioUnitSetParameter(au, AudioUnitParameterID(kReverb2Param_DecayTimeAtNyquist), g, 0, 2.2, 0)
+        AudioUnitSetParameter(au, AudioUnitParameterID(kReverb2Param_RandomizeReflections), g, 0, 900, 0)
+        AudioUnitSetParameter(au, AudioUnitParameterID(kReverb2Param_Gain), g, 0, 0, 0)
+        wet.outputVolume = 0
+        dry.outputVolume = 1
         vari.rate = 1
         tp.rate = 1
         tp.pitch = 0
@@ -177,8 +200,13 @@ final class Deck {
         }
     }
 
+    /** hall amount 0…1 → send level of the big hall; the dry song only dips a little, so it stays dynamic */
     func applyWet() {
-        rev.wetDryMix = Float(max(0, min(1, max(modeWet, floorWet) + v(.rev))) * 100)
+        let w = max(0, min(1, max(modeWet, floorWet) + v(.rev)))
+        wet.outputVolume = Float(min(1.15, w * 1.9))
+        dry.outputVolume = Float(1 - 0.28 * w)
+        // nothing to hear → the hall doesn't need to run (an empty tail, so it can't cut anything off)
+        rev.bypass = w <= 0.001 && wet.outputVolume == 0
     }
 
     func applyVari() {
@@ -222,6 +250,11 @@ final class LocalEngine {
 
     private let engine = AVAudioEngine()
     private let bus = AVAudioMixerNode()
+    private let dist = AVAudioUnitDistortion()
+    private let distOut = AVAudioMixerNode()
+    /** distortion amount now / wanted (0 = off) – glides so switching never clicks */
+    private var distCur: Double = 0
+    private var distTarget: Double = 0
     private(set) var decks = [Deck(0), Deck(1)]
     private(set) var cur = 0
     private(set) var playing = false
@@ -244,17 +277,31 @@ final class LocalEngine {
     init() {
         engine.attach(bus)
         for d in decks {
-            for node in [d.player, d.pmix, d.vari, d.tp, d.eq, d.rev, d.fader] as [AVAudioNode] { engine.attach(node) }
+            for node in [d.player, d.pmix, d.vari, d.tp, d.eq, d.dry, d.send, d.rev, d.wet, d.fader] as [AVAudioNode] { engine.attach(node) }
             engine.connect(d.player, to: d.pmix, format: stdFormat)
             engine.connect(d.pmix, to: d.vari, format: stdFormat)
             engine.connect(d.vari, to: d.tp, format: stdFormat)
             engine.connect(d.tp, to: d.eq, format: stdFormat)
-            engine.connect(d.eq, to: d.rev, format: stdFormat)
-            engine.connect(d.rev, to: d.fader, format: stdFormat)
+            // EQ splits: dry path + hall send, both meet again in the fader (the fader sits after the hall,
+            // so muting a deck also mutes its tail)
+            engine.connect(d.eq, to: [AVAudioConnectionPoint(node: d.dry, bus: 0), AVAudioConnectionPoint(node: d.send, bus: 0)],
+                           fromBus: 0, format: stdFormat)
+            engine.connect(d.dry, to: d.fader, fromBus: 0, toBus: 0, format: stdFormat)
+            engine.connect(d.send, to: d.rev, format: stdFormat)
+            engine.connect(d.rev, to: d.wet, format: stdFormat)
+            engine.connect(d.wet, to: d.fader, fromBus: 0, toBus: 1, format: stdFormat)
             engine.connect(d.fader, to: bus, format: stdFormat)
             d.fileFormat = stdFormat
         }
-        engine.connect(bus, to: engine.mainMixerNode, format: stdFormat)
+        // distortion on the whole mix (after the 8D pan, so it saturates what you hear), with its own make-up level
+        engine.attach(dist)
+        engine.attach(distOut)
+        dist.loadFactoryPreset(.multiDistortedCubed)
+        dist.wetDryMix = 0
+        dist.bypass = true
+        engine.connect(bus, to: dist, format: stdFormat)
+        engine.connect(dist, to: distOut, format: stdFormat)
+        engine.connect(distOut, to: engine.mainMixerNode, format: stdFormat)
         bus.installTap(onBus: 0, bufferSize: 1024, format: nil) { buf, _ in
             guard let data = buf.floatChannelData else { return }
             let n = Int(buf.frameLength)
@@ -392,14 +439,28 @@ final class LocalEngine {
         }
     }
 
-    /** 8D: half of the signal circles (50 % mix) and it gets ~15 % room – only when the mode's reverb is lower */
+    /** 8D: 60 % of the signal circles and it gets a big room (30 % hall) – only when the mode's hall is lower */
     func set8D(_ on: Bool) {
         eightD = on
         for d in decks {
-            d.floorWet = on ? 0.15 : 0
+            d.floorWet = on ? 0.3 : 0
             d.applyWet()
         }
         if on { startTimer() }
+    }
+
+    /** distortion: on/off and how much (0.05 … 1 = the wet share in %) */
+    func setDistortion(_ on: Bool, amount: Double) {
+        distTarget = on ? max(0.05, min(1, amount)) : 0
+        if distCur != distTarget { startTimer() }
+    }
+
+    private func applyDist() {
+        dist.bypass = distCur <= 0.001
+        dist.wetDryMix = Float(distCur * 100)
+        // more drive the higher it is set; the level is brought back down so it doesn't just get louder
+        dist.preGain = Float(-8 + 14 * distCur)
+        distOut.outputVolume = Float(1 - 0.32 * distCur)
     }
 
     // MARK: lyrics game
@@ -612,10 +673,15 @@ final class LocalEngine {
             lastCtl = now
             mixControl()
         }
-        // 8D: half of the music circles slowly around the head (one turn ≈ 8 s), a little softer behind you
+        if distCur != distTarget {
+            distCur += (distTarget - distCur) * min(1, dt * 14)
+            if abs(distTarget - distCur) < 0.004 { distCur = distTarget }
+            applyDist()
+        }
+        // 8D: 60 % of the music circles slowly around the head (one turn ≈ 8 s), a little softer behind you
         if eightD && playing {
             eightDPhase += dt * 2 * .pi / 8
-            bus.pan = Float(sin(eightDPhase) * 0.5)
+            bus.pan = Float(sin(eightDPhase) * 0.6)
             bus.outputVolume = Float(0.96 + 0.04 * cos(eightDPhase))
         } else if bus.pan != 0 || bus.outputVolume != 1 {
             // glide back to the centre instead of jumping
@@ -628,7 +694,7 @@ final class LocalEngine {
             updateSmart()
             checkTransition()
         }
-        if !playing && ramps.isEmpty && tr == nil && actions.isEmpty && bus.pan == 0 && bus.outputVolume == 1 {
+        if !playing && ramps.isEmpty && tr == nil && actions.isEmpty && bus.pan == 0 && bus.outputVolume == 1 && distCur == distTarget {
             timer?.cancel(); timer = nil
         }
     }

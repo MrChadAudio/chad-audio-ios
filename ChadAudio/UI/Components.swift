@@ -253,7 +253,10 @@ struct TrackMenuItems: View {
                 else { store.toast(L("Läuft gerade – nach dem Song entfernen")) }
             } label: { Label(L("Download entfernen"), systemImage: "arrow.down.circle.dotted") }
         } else {
-            Button { Downloads.shared.download([track]); store.toast(L("Wird gespeichert …"), .success) } label: { Label(L("Herunterladen"), systemImage: "arrow.down.circle") }
+            Button {
+                if Downloads.shared.isTooLong(track) { store.toast(L("Länger als 10 Minuten – wird nicht gespeichert")); return }
+                Downloads.shared.download([track]); store.toast(L("Wird gespeichert …"), .success)
+            } label: { Label(L("Herunterladen"), systemImage: "arrow.down.circle") }
         }
         Button { Task { await store.songRadio(track) } } label: { Label(L("Song-Radio starten"), systemImage: "dot.radiowaves.left.and.right") }
         if let cid = track.channelId, !cid.isEmpty {

@@ -194,6 +194,7 @@ private final class SkyArt {
 
 /** the "Stars" design's sky: star layers that drift very slowly, the turning galaxy, twinkling cross stars */
 struct StarsSky: View {
+    @ObservedObject private var fps = FrameRate.shared
     var react: Double = 0.5
     var active = true
     @State private var visible = false
@@ -207,7 +208,7 @@ struct StarsSky: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 24, paused: !visible || !ready || !active || scroll.scrolling)) { tl in
+        TimelineView(.animation(minimumInterval: fps.bg, paused: !visible || !ready || !active || scroll.scrolling)) { tl in
             Canvas(rendersAsynchronously: true) { ctx, size in
                 let t = tl.date.timeIntervalSinceReferenceDate
                 let art = SkyArt.shared

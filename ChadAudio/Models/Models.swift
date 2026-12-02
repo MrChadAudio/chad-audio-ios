@@ -134,6 +134,13 @@ struct Settings: Codable, Equatable {
     var aiTransition: Bool = true
     /** Pro: 8D audio on downloaded songs */
     var eightD: Bool = false
+    /** Pro: distortion on downloaded songs (tap the button) and how much (long press, 0.05 … 1) */
+    var distortion: Bool = false
+    var distAmount: Double = 0.4
+    /** Low Performance Mode: background effects at 24 fps instead of 60 (saves battery on older iPhones) */
+    var lowPerf: Bool = false
+    /** lyrics game: "classic" (tap the words) | "keys" (four keys, the words fall down onto them) */
+    var gameMode: String = "classic"
     /** desktop colour design (polar, flamingo, crimson, forest, stars) – nil = the normal look */
     var design: String? = nil
     /** Pro: searched songs (not in a playlist / favourites) are deleted 1 day after they were last played */
@@ -170,6 +177,10 @@ struct Settings: Codable, Equatable {
         bgReact = (try? c.decodeIfPresent(Double.self, forKey: .bgReact)) ?? d.bgReact
         aiTransition = (try? c.decodeIfPresent(Bool.self, forKey: .aiTransition)) ?? d.aiTransition
         eightD = (try? c.decodeIfPresent(Bool.self, forKey: .eightD)) ?? d.eightD
+        distortion = (try? c.decodeIfPresent(Bool.self, forKey: .distortion)) ?? d.distortion
+        distAmount = (try? c.decodeIfPresent(Double.self, forKey: .distAmount)) ?? d.distAmount
+        lowPerf = (try? c.decodeIfPresent(Bool.self, forKey: .lowPerf)) ?? d.lowPerf
+        gameMode = (try? c.decodeIfPresent(String.self, forKey: .gameMode)) ?? d.gameMode
         design = (try? c.decodeIfPresent(String.self, forKey: .design)) ?? d.design
         autoCleanSearched = (try? c.decodeIfPresent(Bool.self, forKey: .autoCleanSearched)) ?? d.autoCleanSearched
         smartEq = (try? c.decodeIfPresent(Bool.self, forKey: .smartEq)) ?? d.smartEq

@@ -78,11 +78,19 @@ struct GameStatsView: View {
 
     private var songs: [GSSong] {
         var by: [String: [GSRun]] = [:]
-        for (k, v) in store.settings.gameBest {
+        for (k0, v) in store.settings.gameBest {
+            // keys mode runs are saved as "id:diff:keys" – counted with the same difficulty, the better run wins
+            let k = k0.hasSuffix(":keys") ? String(k0.dropLast(5)) : k0
             guard let i = k.lastIndex(of: ":") else { continue }
             let id = String(k[..<i]), diff = String(k[k.index(after: i)...])
             guard !id.isEmpty, GS_DIFFS.contains(diff) else { continue }
-            by[id, default: []].append(GSRun(diff: diff, p: v.p, a: v.a))
+            let run = GSRun(diff: diff, p: v.p, a: v.a)
+            if let j = by[id]?.firstIndex(where: { $0.diff == diff }) {
+                let old = by[id]![j]
+                if run.p * 0.6 + run.a * 0.4 > old.p * 0.6 + old.a * 0.4 { by[id]![j] = run }
+            } else {
+                by[id, default: []].append(run)
+            }
         }
         var out: [GSSong] = []
         for (id, runs) in by {

@@ -202,6 +202,7 @@ final class AppStore: ObservableObject {
     private func applyLocalFx() {
         local.setMode(rate: fxConfig.rate, reverb: localWet)
         local.set8D(settings.eightD)
+        local.setDistortion(settings.distortion, amount: settings.distAmount)
     }
 
     init() {
@@ -212,6 +213,7 @@ final class AppStore: ObservableObject {
         nowPlaying.setup(self)
         engine.setFx(fxConfig)
         applyLocalFx()
+        FrameRate.shared.low = settings.lowPerf
         Downloads.shared.onFinished = { [weak self] id in self?.downloadFinished(id) }
         Downloads.shared.onFailed = { [weak self] id in self?.downloadFailed(id) }
         if let cur = current {
@@ -350,7 +352,8 @@ final class AppStore: ObservableObject {
     private func downloadFailed(_ id: String) {
         guard awaitingDownload == id, current?.id == id else { return }
         awaitingDownload = nil
-        toast(L("Dieses Video darf nicht eingebettet werden") + " – " + L("nächster Song"), .error)
+        let why = current.map { Downloads.shared.isTooLong($0) } == true ? L("Länger als 10 Minuten – wird nicht gespeichert") : L("Dieses Video darf nicht eingebettet werden")
+        toast(why + " – " + L("nächster Song"), .error)
         Task { await next(auto: true) }
     }
 
@@ -754,9 +757,10 @@ final class AppStore: ObservableObject {
             engine.setFx(fxConfig)
             nowPlaying.update()
         }
-        if fxKeys || old.eightD != settings.eightD { applyLocalFx() }
+        if fxKeys || old.eightD != settings.eightD || old.distortion != settings.distortion || old.distAmount != settings.distAmount { applyLocalFx() }
         if old.design != settings.design { updateAccent() }
         if old.accent != settings.accent { updateAccent() }
+        if old.lowPerf != settings.lowPerf { FrameRate.shared.low = settings.lowPerf }
     }
 
     // MARK: persistence

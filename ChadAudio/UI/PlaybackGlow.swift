@@ -9,6 +9,7 @@ import SwiftUI
  *  pulses softly with the play state.
  *  Drawn in one Canvas at 30 fps, paused while off screen or covered by the full player. */
 struct PlaybackGlow: View {
+    @ObservedObject private var fps = FrameRate.shared
     @EnvironmentObject var store: AppStore
     var strength: Double = 1
     /** false while something opaque lies on top (the full player over the tabs) */
@@ -31,7 +32,7 @@ struct PlaybackGlow: View {
         let ca = store.glowA
         let cb = store.glowB
         let k = strength * max(0, min(100, store.settings.bgReact)) / 50
-        TimelineView(.animation(minimumInterval: 1 / 24, paused: !store.playing || !visible || !active || scroll.scrolling)) { tl in
+        TimelineView(.animation(minimumInterval: fps.bg, paused: !store.playing || !visible || !active || scroll.scrolling)) { tl in
             let t = tl.date.timeIntervalSinceReferenceDate
             Canvas(rendersAsynchronously: true) { ctx, size in
                 let w = Double(size.width), h = Double(size.height)

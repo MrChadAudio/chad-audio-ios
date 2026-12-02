@@ -76,7 +76,12 @@ struct GameTarget {
     let x: Double
     let y: Double
     let first: Bool
+    /** keys mode: the lane (0…3) the word falls down in; -1 in the classic mode */
+    var lane: Int = -1
 }
+
+/** keys mode: four lanes, one key under each */
+let GAME_LANES = 4
 
 struct LiveWord: Identifiable {
     let target: GameTarget
@@ -214,6 +219,34 @@ private func placeTargets(_ groups: [WordGroup], W: Double, H: Double, vis: Doub
         }
         px = best.x; py = best.y
         out.append(GameTarget(i: i, text: g.text, t: g.t, n: g.n, x: best.x / W, y: best.y / H, first: g.n == 1))
+    }
+    return out
+}
+
+/** keys mode: every word gets a random lane (seeded – the same song always falls the same way). Two words in one
+    lane are at least `minGap` real seconds apart, so they never stack on top of each other; the same lane twice
+    in a row is rare. */
+private func placeLanes(_ groups: [WordGroup], songRate: Double, seed: String) -> [GameTarget] {
+    var rnd = SeededRandom(seed + ":keys")
+    let minGap = 0.34 * songRate
+    var lastT = [Double](repeating: -100, count: GAME_LANES)
+    var prev = -1
+    var out: [GameTarget] = []
+    for (i, g) in groups.enumerated() {
+        var order = Array(0..<GAME_LANES)
+        for k in stride(from: order.count - 1, to: 0, by: -1) {
+            let j = Int(rnd.next() * Double(k + 1))
+            order.swapAt(k, j)
+        }
+        // free lanes first, the previous lane last (only if nothing else is free)
+        let free = order.filter { g.t - lastT[$0] >= minGap }
+        let oldest: Int = (0..<GAME_LANES).min(by: { lastT[$0] < lastT[$1] }) ?? 0
+        let lane: Int = free.first(where: { $0 != prev }) ?? free.first ?? oldest
+        lastT[lane] = g.t
+        prev = lane
+        var t = GameTarget(i: i, text: g.text, t: g.t, n: g.n, x: (Double(lane) + 0.5) / Double(GAME_LANES), y: 0, first: g.n == 1)
+        t.lane = lane
+        out.append(t)
     }
     return out
 }
@@ -423,7 +456,26 @@ final class LyricsGameModel: ObservableObject {
 
     var diff: GameDiff { GameDiff(rawValue: store?.settings.gameDiff ?? "normal") ?? .normal }
     var cfg: (mode: PlayMode, gap: Double, late: Double, rate: Double?) { diff.cfg }
-    var best: GameBest? { store?.settings.gameBest["\(trackId):\(diff.rawValue)"] }
+    /** second mode (Settings → Lyrics-Game): the words fall down four lanes onto four keys */
+    var keys: Bool { store?.settings.gameMode == "keys" }
+    private var keysFor: Bool?
+    /** keys mode: real seconds a word takes from the top to the key */
+    var fall: Double {
+        switch diff {
+        case .easy: return 2.0
+        case .normal: return 1.7
+        case .nightcore: return 1.45
+        case .extreme: return 1.25
+        }
+    }
+    /** keys mode: how far off the beat a press may be (real s) for perfect / good / still ok */
+    var keyWin: (perfect: Double, good: Double, ok: Double) {
+        let l = cfg.late
+        return (l * 0.12, l * 0.2, l * 0.28)
+    }
+    /** best runs are kept apart per mode (the keys mode is a different game) */
+    private var bestKey: String { "\(trackId):\(diff.rawValue)" + (keys ? ":keys" : "") }
+    var best: GameBest? { store?.settings.gameBest[bestKey] }
     var noLyrics: Bool { targets.isEmpty && size.width > 50 }
     /** the lyrics don't match the song's length – the game is not started on them */
     @Published var badSync = false
@@ -477,10 +529,15 @@ final class LyricsGameModel: ObservableObject {
         guard size.width > 50 else { return }
         let c = cfg
         groups = groupWords(lines, gap: c.gap)
-        // on screen together: the time to tap and the hit fade (in song seconds)
-        let vis = (c.late + 0.75) * songRate
-        targets = placeTargets(groups, W: Double(size.width), H: Double(size.height), vis: vis, seed: trackId + diff.rawValue)
+        if keys {
+            targets = placeLanes(groups, songRate: songRate, seed: trackId + diff.rawValue)
+        } else {
+            // on screen together: the time to tap and the hit fade (in song seconds)
+            let vis = (c.late + 0.75) * songRate
+            targets = placeTargets(groups, W: Double(size.width), H: Double(size.height), vis: vis, seed: trackId + diff.rawValue)
+        }
         diffFor = diff
+        keysFor = keys
     }
 
     private var span: (a: Double, b: Double) { targets.isEmpty ? (0, 1) : (targets[0].t, targets[targets.count - 1].t) }
@@ -512,7 +569,7 @@ final class LyricsGameModel: ObservableObject {
 
     func start() {
         guard let s = store else { return }
-        if diffFor != diff || targets.isEmpty { relayout() }
+        if diffFor != diff || keysFor != keys || targets.isEmpty { relayout() }
         guard !targets.isEmpty else { return }
         s.gameEnded = false
         let c = cfg
@@ -571,7 +628,7 @@ final class LyricsGameModel: ObservableObject {
         let p = how == .done ? 1 : prog
         let a = stats.judged > 0 ? stats.acc : 0
         reached = p
-        let key = "\(trackId):\(diff.rawValue)"
+        let key = bestKey
         let old = s.settings.gameBest[key]
         let better = p > 0.005 && (old == nil || p > old!.p + 0.0001 || (abs(p - old!.p) <= 0.0001 && a > old!.a))
         record = better && old != nil
@@ -697,8 +754,11 @@ final class LyricsGameModel: ObservableObject {
             }
         }
         let rt = rate()
+        // keys mode: a word shows up at the top `fall` seconds before it reaches its key
+        let lead = keys ? fall * rt : 0
+        let lateBy = keys ? keyWin.ok : cfg.late
         var added: [LiveWord] = []
-        while next < targets.count && targets[next].t <= pos {
+        while next < targets.count && targets[next].t - lead <= pos {
             added.append(LiveWord(target: targets[next]))
             next += 1
         }
@@ -713,7 +773,7 @@ final class LyricsGameModel: ObservableObject {
         if changed { live = keep }
         for i in live.indices where live[i].hit == nil {
             let dt = (live[i].target.t - pos) / rt
-            if dt < -cfg.late {
+            if dt < -lateBy {
                 if miss(i) { fail(); return }
             }
         }
@@ -731,7 +791,31 @@ final class LyricsGameModel: ObservableObject {
         // accuracy grows the faster the word is tapped (~0.15 s still counts as full; a slow tap loses ≤ 72.3 %)
         let slow: Double = min(1.0, max(0.0, after - 0.1) / (c.late - 0.1))
         let score: Double = 300.0 * (1.0 - 0.723 * slow)
-        let pts = Int(score.rounded())
+        judge(idx, kind, Int(score.rounded()), at: at)
+    }
+
+    /** keys mode: a key was pressed – the word in its lane nearest to the key counts if it is close enough
+        (early or late). A press with no word there costs nothing. */
+    func press(_ lane: Int, at: CGPoint) {
+        guard phase == .play, armed else { return }
+        let pos = songPos(), rt = rate()
+        let w = keyWin
+        var pick: (idx: Int, err: Double)?
+        for i in live.indices where live[i].hit == nil && live[i].target.lane == lane {
+            let err = (live[i].target.t - pos) / rt
+            if abs(err) <= w.ok && (pick == nil || abs(err) < abs(pick!.err)) { pick = (i, err) }
+        }
+        guard let p = pick else { return }
+        let e = abs(p.err)
+        let kind: GameHit = e <= w.perfect ? .perfect : e <= w.good ? .good : .ok
+        // right on the line counts in full; at the edge of the window a press loses ≤ 72.3 % (like a slow tap)
+        let off: Double = min(1.0, max(0.0, e - 0.035) / max(0.05, w.ok - 0.035))
+        let score: Double = 300.0 * (1.0 - 0.723 * off)
+        judge(p.idx, kind, Int(score.rounded()), at: at)
+    }
+
+    /** a word was hit: score, combo, sound and the streak / flow / heaven / expert logic */
+    private func judge(_ idx: Int, _ kind: GameHit, _ pts: Int, at: CGPoint?) {
         live[idx].hit = kind
         live[idx].at = Date()
         stats.judged += 1
@@ -825,7 +909,11 @@ struct LyricsGameView: View {
                 ZStack {
                     if m.phase == .play {
                         SungLine(lines: m.lines, pos: { m.songPos() }, glow: store.glowA)
-                        words
+                        if m.keys {
+                            keyField
+                        } else {
+                            words
+                        }
                         pops
                         hud
                         progress
@@ -893,6 +981,33 @@ struct LyricsGameView: View {
                             if w.hit == nil { m.tap(w.target.i, at: v.location) }
                         })
                 }
+            }
+        }
+    }
+
+    // MARK: keys mode – the words fall down four invisible lanes onto four keys
+
+    private var keyField: some View {
+        let geo = KeyGeo(W: m.size.width, H: m.size.height)
+        return ZStack {
+            TimelineView(.animation) { _ in
+                let pos = m.songPos()
+                let rt = m.rate()
+                let fall = m.fall
+                ZStack {
+                    ForEach(m.live) { w in
+                        let dt = (w.target.t - pos) / rt
+                        // hit words stay on the line while they flash; missed ones keep falling
+                        let k: Double = w.hit != nil && w.hit != .miss ? 0 : dt / fall
+                        let y = geo.hitY - CGFloat(k) * (geo.hitY - geo.topY)
+                        FallWord(word: w, near: max(0, min(1, 1 - abs(dt) / fall)), width: geo.laneW, glow: store.glowA)
+                            .position(x: geo.x(w.target.lane), y: y)
+                    }
+                }
+            }
+            .allowsHitTesting(false)
+            GameKeys(geo: geo, glow: store.glowA) { lane in
+                m.press(lane, at: CGPoint(x: geo.x(lane), y: geo.hitY))
             }
         }
     }
@@ -999,7 +1114,8 @@ struct LyricsGameView: View {
                 }
             }
             .frame(height: 50)
-            .padding(.bottom, 34)
+            // keys mode: above the keys
+            .padding(.bottom, m.keys ? KeyGeo.bottom + KeyGeo.keyH + 18 : 34)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.spring(response: 0.4, dampingFraction: 0.75), value: m.streak?.id)
@@ -1025,8 +1141,12 @@ struct LyricsGameView: View {
                 .frame(width: 50, height: 50)
                 .background(Circle().fill(store.glowA.opacity(0.3)))
             Text(L("Lyrics Game")).font(.system(size: 24, weight: .heavy))
-            Text(L("Tippe jedes Wort genau dann, wenn es gesungen wird. Beim dritten Fehler stoppt der Song."))
+            Text(m.keys
+                 ? L("Die Wörter fallen auf vier Bahnen herunter. Drück die Taste darunter genau, wenn das Wort die Linie erreicht. Beim dritten Fehler stoppt der Song.")
+                 : L("Tippe jedes Wort genau dann, wenn es gesungen wird. Beim dritten Fehler stoppt der Song."))
                 .font(.system(size: 14)).foregroundStyle(DS.C.text2).multilineTextAlignment(.center)
+            Label(m.keys ? L("Modus: Tasten") : L("Modus: Klassisch"), systemImage: m.keys ? "pianokeys" : "hand.tap")
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(DS.C.text3)
             DiffPicker(value: m.diff) { d in Haptics.select(); withAnimation(DS.A.spring) { m.setDiff(d) } }
             Text(m.diff.sub).font(.system(size: 12.5, weight: .medium)).foregroundStyle(DS.C.text3)
             if let r = m.rank {
@@ -1223,6 +1343,115 @@ private struct GameWord: View {
         .animation(.spring(response: 0.28, dampingFraction: 0.7), value: shown)
         .animation(hit == .miss ? .easeIn(duration: 0.45) : .easeOut(duration: 0.35), value: hit)
         .onAppear { shown = true }
+    }
+}
+
+// MARK: - keys mode views
+
+/** where the lanes and keys sit in the game field */
+private struct KeyGeo {
+    let W: CGFloat, H: CGFloat
+    static let gap: CGFloat = 8
+    static let keyH: CGFloat = 84
+    /** room under the keys for the progress bar */
+    static let bottom: CGFloat = 34
+    var laneW: CGFloat { max(10, (W - KeyGeo.gap * CGFloat(GAME_LANES - 1)) / CGFloat(GAME_LANES)) }
+    func x(_ lane: Int) -> CGFloat { CGFloat(lane) * (laneW + KeyGeo.gap) + laneW / 2 }
+    var keyTop: CGFloat { H - KeyGeo.bottom - KeyGeo.keyH }
+    /** the line on the keys the words have to be hit on */
+    var hitY: CGFloat { keyTop + 22 }
+    /** the words appear under the sung line */
+    var topY: CGFloat { 150 }
+}
+
+/** a falling word: clear glass with the word glowing in it; the glow grows as it nears its key.
+    Hit → it flashes up on the line; missed → red, it falls on and fades. */
+private struct FallWord: View {
+    let word: LiveWord
+    /** 0 far away … 1 on the line */
+    let near: Double
+    let width: CGFloat
+    let glow: Color
+    @State private var shown = false
+
+    var body: some View {
+        let hit = word.hit
+        let t = word.target
+        Text(t.text)
+            .font(.system(size: t.text.count <= 3 ? 21 : 19, weight: .heavy))
+            .foregroundStyle(hit == .miss ? Color(rgb: [255, 100, 110]) : .white)
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            .shadow(color: glow.opacity((t.first ? 0.6 : 0.45) + 0.4 * near), radius: 6 + 6 * near)
+            .padding(.horizontal, 6)
+            .frame(width: width - 4, height: 40)
+            .background {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(RadialGradient(colors: [glow.opacity(0.08 + 0.22 * near), glow.opacity(0.02)],
+                                         center: .center, startRadius: 0, endRadius: width * 0.6))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(LinearGradient(colors: [.white.opacity(0.14 + 0.3 * near), glow.opacity(0.08 + 0.3 * near)],
+                                                     startPoint: .top, endPoint: .bottom), lineWidth: 1))
+            }
+            .scaleEffect(hit == nil ? (shown ? 1 : 0.7) : hit == .miss ? 0.92 : 1.22)
+            .opacity(hit == nil ? (shown ? 1 : 0) : 0)
+            .animation(.spring(response: 0.3, dampingFraction: 0.75), value: shown)
+            .animation(hit == .miss ? .easeIn(duration: 0.45) : .easeOut(duration: 0.3), value: hit)
+            .onAppear { shown = true }
+    }
+}
+
+/** the four keys: clear glass, a thin light line marks where the word has to be; they light up while held.
+    Each key has its own touch, so two fingers can press two keys at once. */
+private struct GameKeys: View {
+    let geo: KeyGeo
+    let glow: Color
+    let press: (Int) -> Void
+    @State private var down: Set<Int> = []
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            HStack(spacing: KeyGeo.gap) {
+                ForEach(0..<GAME_LANES, id: \.self) { l in
+                    key(l, on: down.contains(l))
+                }
+            }
+            .frame(height: KeyGeo.keyH)
+            .padding(.bottom, KeyGeo.bottom)
+        }
+        .animation(.easeOut(duration: 0.09), value: down)
+    }
+
+    private func key(_ l: Int, on: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return shape
+            .fill(LinearGradient(colors: [(on ? glow.opacity(0.34) : Color.white.opacity(0.05)), (on ? glow.opacity(0.12) : Color.white.opacity(0.015))],
+                                 startPoint: .top, endPoint: .bottom))
+            .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(on ? 0.6 : 0.22), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
+            .overlay(alignment: .top) {
+                Capsule()
+                    .fill(Color.white.opacity(on ? 0.95 : 0.4))
+                    .frame(height: 2)
+                    .shadow(color: glow.opacity(on ? 0.9 : 0.5), radius: on ? 8 : 4)
+                    .padding(.horizontal, 12)
+                    .padding(.top, geo.hitY - geo.keyTop - 1)
+            }
+            .shadow(color: on ? glow.opacity(0.55) : .clear, radius: 16)
+            .scaleEffect(on ? 0.96 : 1)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    if !down.contains(l) {
+                        down.insert(l)
+                        press(l)
+                    }
+                }
+                .onEnded { _ in down.remove(l) })
+            .accessibilityElement()
+            .accessibilityLabel(L("Taste {n}", ["n": l + 1]))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { press(l) }
     }
 }
 

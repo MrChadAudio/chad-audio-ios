@@ -8,7 +8,7 @@ struct DownloadListButton: View {
     var tracks: [Track]
 
     var body: some View {
-        let total = tracks.count
+        let total = dl.savable(tracks).count
         let have = dl.count(of: tracks)
         let complete = dl.allPinned(tracks) && have == total
         let busy = !complete && tracks.contains { dl.progress[$0.id] != nil }
@@ -47,9 +47,13 @@ struct DownloadListButton: View {
         }
         if !complete {
             Haptics.tap()
-            let missing = list.count - dl.count(of: list)
-            dl.download(list)
-            store.toast(missing > 0 ? L("{n} Songs werden geladen", ["n": missing]) : L("Alle Songs auf dem iPhone"))
+            let ok = dl.savable(list)
+            let missing = ok.count - dl.count(of: ok)
+            dl.download(ok)
+            let skipped = list.count - ok.count
+            var msg = missing > 0 ? L("{n} Songs werden geladen", ["n": missing]) : L("Alle Songs auf dem iPhone")
+            if skipped > 0 { msg += " · " + L("{n} über 10 Min. übersprungen", ["n": skipped]) }
+            store.toast(msg)
             return
         }
         store.confirm = ConfirmState(title: L("Downloads entfernen?"), text: L("Die Songs dieser Liste werden vom iPhone gelöscht. Streamen geht weiterhin."), confirm: L("Entfernen"), danger: true) {
@@ -66,9 +70,10 @@ struct DownloadStatusLine: View {
     var tracks: [Track]
     var body: some View {
         let have = dl.count(of: tracks)
+        let total = dl.savable(tracks).count
         if have > 0 {
-            Label(have == tracks.count ? L("Alle Songs auf dem iPhone") : L("{n}/{m} geladen", ["n": have, "m": tracks.count]),
-                  systemImage: have == tracks.count ? "arrow.down.circle.fill" : "arrow.down.circle")
+            Label(have >= total ? L("Alle Songs auf dem iPhone") : L("{n}/{m} geladen", ["n": have, "m": total]),
+                  systemImage: have >= total ? "arrow.down.circle.fill" : "arrow.down.circle")
                 .font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.dim)
         }
     }
