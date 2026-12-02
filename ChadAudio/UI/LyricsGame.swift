@@ -283,6 +283,11 @@ final class GameSfx {
     static let shared = GameSfx()
     private var pool: [String: [AVAudioPlayer]] = [:]
     private var voice: AVAudioPlayer?
+    /** the announcer clips, loaded once (reading them from disk on a callout made the game hitch) */
+    private var voices: [String: Data] = [:]
+    /** everything is played from here, never on the main thread: AVAudioPlayer.play() can block for a few ms
+        (a player that just finished prepares itself again), and that was felt as a short lag on a key press */
+    private let q = DispatchQueue(label: "chad.game.sfx", qos: .userInteractive)
 
     private init() {
         let sr = 44100.0
@@ -359,14 +364,21 @@ final class GameSfx {
                 return p
             }
         }
+        for name in ["flow", "expert", "heaven", "streak"] {
+            if let url = Bundle.main.url(forResource: name, withExtension: "wav"), let d = try? Data(contentsOf: url) { voices[name] = d }
+        }
     }
 
     private func play(_ k: String, volume: Float) {
         guard let ps = pool[k], !ps.isEmpty else { return }
-        let p = ps.first { !$0.isPlaying } ?? ps[0]
-        p.currentTime = 0
-        p.volume = volume
-        p.play()
+        q.async {
+            let p = ps.first { !$0.isPlaying } ?? ps[0]
+            p.currentTime = 0
+            p.volume = volume
+            p.play()
+            // get the others ready again right away, so the next hit starts without a hitch
+            for o in ps where o !== p && !o.isPlaying { o.prepareToPlay() }
+        }
     }
 
     /** -1 miss, 0 ok, 1 good, 2 perfect */
@@ -375,11 +387,16 @@ final class GameSfx {
 
     /** announcer callouts: the newest one cuts off the one before */
     func say(_ name: String) {
-        guard let url = Bundle.main.url(forResource: name, withExtension: "wav") else { return }
-        voice?.stop()
-        voice = try? AVAudioPlayer(contentsOf: url)
-        voice?.volume = 0.61
-        voice?.play()
+        let cached = voices[name]
+        q.async { [weak self] in
+            guard let self else { return }
+            let d = cached ?? Bundle.main.url(forResource: name, withExtension: "wav").flatMap { try? Data(contentsOf: $0) }
+            guard let d else { return }
+            self.voice?.stop()
+            self.voice = try? AVAudioPlayer(data: d)
+            self.voice?.volume = 0.61
+            self.voice?.play()
+        }
     }
 }
 

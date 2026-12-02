@@ -1185,9 +1185,34 @@ final class LocalEngine {
         post(B, 1, [.cut: 0, .lo: 0, .mid: 0, .hi: 0, .vox: 0])
         post(B, 2.5, [.rev: 0])
         let back = abs(B.v(.bridge) - 1) > 0.001 || abs(B.v(.rate) - 1) > 0.001
-        post(B, back ? 10 : 1.5, [.rate: 1, .bridge: 1])
+        let backSec = back ? 10.0 : 1.5
+        post(B, backSec, [.rate: 1, .bridge: 1])
         post(B, 0.5, [.nudge: 1])
+        unstretch(B, after: max(backSec, t.plan.trim < 0.999 ? 6 : 0.3) + 0.3)
         store?.mixEnded()
+    }
+
+    /** the time-stretch (timePitch) is only for the mix: left in the path at rate 1 it still smears the sound
+        (the song after a big-tempo-gap transition sounded muddy). Once the tempo is back, take it out –
+        under a very short volume dip, so the switch doesn't click. */
+    private func unstretch(_ d: Deck, after sec: Double) {
+        guard !d.tp.bypass else { return }
+        let gen = trGen
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(sec * 1_000_000_000))
+            guard let self, self.tr == nil, self.trGen == gen, d === self.active, !d.tp.bypass else { return }
+            // a ramp still running on the rate? wait for it
+            if self.ramps.contains(where: { $0.deck == d.n && ($0.key == .rate || $0.key == .gain) }) {
+                self.unstretch(d, after: 0.5); return
+            }
+            let g = d.v(.gain)
+            self.ramp(d, .gain, to: g * 0.08, sec: 0.04)
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            guard self.trGen == gen, d === self.active else { d.set(.gain, g); return }
+            d.set(.rate, 1)
+            d.tp.bypass = true
+            self.ramp(d, .gain, to: g, sec: 0.08)
+        }
     }
 
     /** stop a running transition right now (skip, seek, pause) */
@@ -1204,6 +1229,7 @@ final class LocalEngine {
             stopDeck(A); A.file = nil; A.trackId = ""; A.resetFx(); A.resetSmart()
             post(B, 0.25, [.gain: 1, .cut: 0, .lo: 0, .mid: 0, .hi: 0, .vox: 0, .rev: 0, .nudge: 1])
             post(B, 1.2, [.rate: 1, .bridge: 1])
+            unstretch(B, after: 1.5)
         } else {
             stopDeck(B); B.file = nil; B.trackId = ""; B.resetFx(); B.resetSmart(); B.tp.bypass = true
             post(A, 0.2, [.gain: 1, .cut: 0, .lo: 0, .mid: 0, .hi: 0, .vox: 0, .rev: 0, .rate: 1, .bridge: 1, .nudge: 1])
