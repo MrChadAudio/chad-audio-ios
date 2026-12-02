@@ -462,16 +462,17 @@ final class LyricsGameModel: ObservableObject {
     /** keys mode: real seconds a word takes from the top to the key */
     var fall: Double {
         switch diff {
-        case .easy: return 2.0
-        case .normal: return 1.7
-        case .nightcore: return 1.45
-        case .extreme: return 1.25
+        case .easy: return 1.85
+        case .normal: return 1.55
+        case .nightcore: return 1.33
+        case .extreme: return 1.15
         }
     }
     /** keys mode: how far off the beat a press may be (real s) for perfect / good / still ok */
     var keyWin: (perfect: Double, good: Double, ok: Double) {
         let l = cfg.late
-        return (l * 0.12, l * 0.2, l * 0.28)
+        // tighter than at first (0.12 / 0.2 / 0.28): Normal ≈ 105 / 180 / 245 ms
+        return (l * 0.1, l * 0.17, l * 0.235)
     }
     /** best runs are kept apart per mode (the keys mode is a different game) */
     private var bestKey: String { "\(trackId):\(diff.rawValue)" + (keys ? ":keys" : "") }
@@ -549,10 +550,25 @@ final class LyricsGameModel: ObservableObject {
     /** the song's position right now */
     func songPos() -> Double {
         guard let s = store else { return 0 }
-        if s.isLocal { return s.local.position }
+        if s.isLocal { return smoothPos(s.local.position, playing: s.playing && !s.buffering) }
         let now = CACurrentMediaTime()
         if s.position != basePos { basePos = s.position; baseAt = now }
         return s.playing ? basePos + min(0.6, now - baseAt) * rate() : basePos
+    }
+
+    /** the file engine reports its position once per audio buffer (~20 ms steps, now and then a bigger one), which
+        made the falling words judder. The game runs its own clock at the song's speed and pulls it gently
+        towards the engine; a seek or a big gap snaps it. It never runs backwards. */
+    private var smPos = 0.0, smAt = 0.0
+    private func smoothPos(_ raw: Double, playing: Bool) -> Double {
+        let now = CACurrentMediaTime()
+        defer { smAt = now }
+        guard playing, smAt > 0, now - smAt < 0.25 else { smPos = raw; return raw }
+        let pred = smPos + (now - smAt) * rate()
+        let err = raw - pred
+        if abs(err) > 0.15 { smPos = raw; return raw }
+        smPos = max(smPos, pred + err * min(1, (now - smAt) * 6))
+        return smPos
     }
 
     // MARK: engine hooks (the file engine; a streamed song just pauses)
@@ -832,8 +848,11 @@ final class LyricsGameModel: ObservableObject {
         // Nightcore + Extreme are fast: their flow, expert and heaven need ~20 % less (shorter streaks, earlier in
         // the song, 20 % more room below 100 % accuracy)
         let fast = diff == .nightcore || diff == .extreme
-        func n(_ v: Int) -> Int { fast ? Int((Double(v) * 0.8).rounded()) : v }
-        func acc(_ v: Double) -> Double { fast ? 1 - (1 - v) * 1.2 : v }
+        // keys mode is more precise than tapping, so its flow, heaven and expert need ~25 % more:
+        // longer streaks and 25 % less room below 100 % accuracy
+        let kx = keys ? 1.25 : 1.0
+        func n(_ v: Int) -> Int { Int((Double(v) * (fast ? 0.8 : 1) * kx).rounded()) }
+        func acc(_ v: Double) -> Double { 1 - (1 - v) * (fast ? 1.2 : 1) / kx }
         func early(_ v: Double) -> Double { fast ? v * 0.8 : v }
         let flowN = n(FLOW), heavenN = n(60)
         let rv = cmb >= 16 && a >= 0.6 ? min(0.0766, 0.036 + Double(cmb - 16) * 0.0018) : 0
@@ -1382,7 +1401,7 @@ private struct FallWord: View {
             .foregroundStyle(hit == .miss ? Color(rgb: [255, 100, 110]) : .white)
             .lineLimit(1)
             .minimumScaleFactor(0.5)
-            .shadow(color: glow.opacity((t.first ? 0.6 : 0.45) + 0.4 * near), radius: 6 + 6 * near)
+            .shadow(color: glow.opacity((t.first ? 0.45 : 0.32) + 0.55 * near), radius: 9)
             .padding(.horizontal, 6)
             .frame(width: width - 4, height: 40)
             .background {
