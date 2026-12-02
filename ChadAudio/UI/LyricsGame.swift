@@ -1236,6 +1236,7 @@ struct LyricsGameView: View {
                 .font(.system(size: 76, weight: .black))
                 .foregroundStyle(LinearGradient(colors: [.white, store.glowA], startPoint: .top, endPoint: .bottom))
                 .shadow(color: store.glowA.opacity(0.7), radius: 20)
+                .background { DoneSparks(color: store.glowA) } // centred on the grade, stays inside the card
             Text(pct(m.stats.acc)).font(.system(size: 28, weight: .heavy).monospacedDigit())
             if m.record { Text(L("Neuer Rekord")).font(.system(size: 13, weight: .heavy)).foregroundStyle(store.accentInk) }
             HStack(spacing: 14) {
@@ -1247,7 +1248,6 @@ struct LyricsGameView: View {
         }
         .padding(22)
         .frame(maxWidth: 340)
-        .background { DoneSparks(color: store.glowA) }
         .glass(DS.R.xl, strong: true)
         .padding(.horizontal, 24)
     }
@@ -1543,22 +1543,29 @@ private struct HurtFlash: View {
 /** run won: sparks fly out behind the card */
 private struct DoneSparks: View {
     let color: Color
-    @State private var e = 0.0
+    @State private var t0 = Date()
     var body: some View {
+        // a Canvas does not animate with withAnimation – the burst runs on its own clock and then stops drawing
+        TimelineView(.animation(minimumInterval: FrameRate.shared.bg)) { tl in
+        let lin = min(1, tl.date.timeIntervalSince(t0) / 0.9)
+        let e = 1 - pow(1 - lin, 3)
         Canvas { ctx, size in
-            let c = CGPoint(x: size.width / 2, y: size.height * 0.3)
-            for k in 0..<18 {
-                let a = Double(k) * 20 * .pi / 180
-                let d0 = 40 + 30 * e, d1 = 60 + 170 * e
+            guard e < 1 else { return }
+            let c = CGPoint(x: size.width / 2, y: size.height / 2)
+            for k in 0..<16 {
+                let a = (Double(k) + 0.5) * 22.5 * .pi / 180
+                // rays leave the letter and fade out before they reach the title or the card edge
+                let d0 = 50 + 22 * e, d1 = 58 + 46 * e
                 var p = Path()
-                p.move(to: CGPoint(x: c.x + cos(a) * d0, y: c.y + sin(a) * d0))
-                p.addLine(to: CGPoint(x: c.x + cos(a) * d1, y: c.y + sin(a) * d1))
+                p.move(to: CGPoint(x: c.x + cos(a) * d0, y: c.y + sin(a) * d0 * 0.55)) // flat: clear of the title and the %
+                p.addLine(to: CGPoint(x: c.x + cos(a) * d1, y: c.y + sin(a) * d1 * 0.55))
                 ctx.stroke(p, with: .color((k % 2 == 0 ? Color.white : color).opacity(0.8 * (1 - e))), style: StrokeStyle(lineWidth: 2, lineCap: .round))
             }
         }
-        .padding(-120)
+        }
+        .frame(width: 230, height: 230)
         .allowsHitTesting(false)
-        .onAppear { withAnimation(.easeOut(duration: 1.1)) { e = 1 } }
+        .onAppear { t0 = Date() }
     }
 }
 
