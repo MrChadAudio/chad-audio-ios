@@ -202,7 +202,7 @@ final class AppStore: ObservableObject {
     private func applyLocalFx() {
         local.setMode(rate: fxConfig.rate, reverb: localWet)
         local.set8D(settings.eightD)
-        local.setDistortion(settings.distortion, amount: DIST_AMOUNT)
+        local.setDistortion(settings.distortion)
     }
 
     init() {

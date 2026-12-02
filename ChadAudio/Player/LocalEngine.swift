@@ -17,9 +17,6 @@ import QuartzCore
 //                 → EQ (5 mix bands + 7 smart bands) ─┬→ dry ─────────────────────┬→ fader ─→ bus (8D pan, meter)
 //                                                     └→ send (HP/LP) → hall → wet ┘        → distortion → main mixer
 
-/** the distortion is a fixed amount: 38 % (picked by ear), the button only switches it on and off */
-let DIST_AMOUNT: Double = 0.38
-
 /** live level of the music for the background, written on the audio thread.
     It normalises itself to the song (a loud master no longer sits at 100 %), so builds, kicks and
     drops stay visible. */
@@ -253,11 +250,12 @@ final class LocalEngine {
 
     private let engine = AVAudioEngine()
     private let bus = AVAudioMixerNode()
-    private let dist = AVAudioUnitDistortion()
+    /** the distortion switch ("TikTok" sound, see TikDistortion.swift); it crossfades itself on the audio thread */
+    private let dist: AVAudioUnitEffect = {
+        TikDistUnit.register()
+        return AVAudioUnitEffect(audioComponentDescription: TikDistUnit.desc)
+    }()
     private let distOut = AVAudioMixerNode()
-    /** distortion amount now / wanted (0 = off) – glides so switching never clicks */
-    private var distCur: Double = 0
-    private var distTarget: Double = 0
     private(set) var decks = [Deck(0), Deck(1)]
     private(set) var cur = 0
     private(set) var playing = false
@@ -296,12 +294,9 @@ final class LocalEngine {
             engine.connect(d.fader, to: bus, format: stdFormat)
             d.fileFormat = stdFormat
         }
-        // distortion on the whole mix (after the 8D pan, so it saturates what you hear); no level make-up
+        // distortion on the whole mix (after the 8D pan, so it saturates what you hear)
         engine.attach(dist)
         engine.attach(distOut)
-        dist.loadFactoryPreset(.multiDistortedSquared) // the hard one: real clipping, not just a fuller sound
-        dist.wetDryMix = 0
-        dist.bypass = true
         engine.connect(bus, to: dist, format: stdFormat)
         engine.connect(dist, to: distOut, format: stdFormat)
         engine.connect(distOut, to: engine.mainMixerNode, format: stdFormat)
@@ -452,19 +447,9 @@ final class LocalEngine {
         if on { startTimer() }
     }
 
-    /** distortion: on/off and how much (0.05 … 1 = the wet share in %); the app always uses DIST_AMOUNT */
-    func setDistortion(_ on: Bool, amount: Double) {
-        distTarget = on ? max(0.05, min(1, amount)) : 0
-        if distCur != distTarget { startTimer() }
-    }
-
-    private func applyDist() {
-        dist.bypass = distCur <= 0.001
-        dist.wetDryMix = Float(distCur * 100)
-        // more drive the higher it is set (up to +18 dB into the hard squared clipper). No level make-up: the
-        // distortion is meant to get louder and dirtier, so nothing pulls it back down
-        dist.preGain = Float(-2 + 20 * distCur)
-        distOut.outputVolume = 1
+    /** distortion: on / off (one fixed strength, the "TikTok" sound); the unit fades itself in and out */
+    func setDistortion(_ on: Bool) {
+        (dist.auAudioUnit as? TikDistUnit)?.dsp.target.pointee = on ? 1 : 0
     }
 
     // MARK: lyrics game
@@ -677,11 +662,6 @@ final class LocalEngine {
             lastCtl = now
             mixControl()
         }
-        if distCur != distTarget {
-            distCur += (distTarget - distCur) * min(1, dt * 14)
-            if abs(distTarget - distCur) < 0.004 { distCur = distTarget }
-            applyDist()
-        }
         // 8D: 60 % of the music circles slowly around the head (one turn ≈ 8 s), a little softer behind you
         if eightD && playing {
             eightDPhase += dt * 2 * .pi / 8
@@ -698,7 +678,7 @@ final class LocalEngine {
             updateSmart()
             checkTransition()
         }
-        if !playing && ramps.isEmpty && tr == nil && actions.isEmpty && bus.pan == 0 && bus.outputVolume == 1 && distCur == distTarget {
+        if !playing && ramps.isEmpty && tr == nil && actions.isEmpty && bus.pan == 0 && bus.outputVolume == 1 {
             timer?.cancel(); timer = nil
         }
     }

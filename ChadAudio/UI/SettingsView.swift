@@ -122,7 +122,7 @@ struct SettingsView: View {
                     Toggle("Distortion", isOn: $store.settings.distortion)
                         .tint(store.colorful ? store.accentInk : Color(white: 0.42))
                         .onChange(of: store.settings.distortion) { _, _ in Haptics.select() }
-                    Text(L("Feste Verzerrung (38 %). Im Player schaltet der Knopf rechts neben 8D sie an und aus."))
+                    Text(L("Harte TikTok-Verzerrung (wie in Speed-up-Edits). Im Player schaltet der Knopf rechts neben 8D sie an und aus."))
                         .font(.caption).foregroundStyle(Color.dim)
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {

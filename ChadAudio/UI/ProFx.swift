@@ -425,7 +425,7 @@ struct DistortionGlyph: Shape {
     }
 }
 
-/** distortion: a fixed amount (DIST_AMOUNT), the button only switches it on and off.
+/** distortion: one fixed strength (the "TikTok" sound, TikDistortion.swift), the button only switches it on and off.
     While on, the clipped wave runs through the button, kicks a little like an overdriven signal,
     and a glow ring with a faint red-hot edge breathes around it. */
 struct DistortionButton: View {

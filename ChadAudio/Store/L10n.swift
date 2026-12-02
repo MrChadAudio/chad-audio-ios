@@ -87,7 +87,7 @@ private let EN: [String: String] = [
     "Stärke": "Amount",
     "Aus": "Off",
     "Stärke einstellen": "Set amount",
-    "Feste Verzerrung (38 %). Im Player schaltet der Knopf rechts neben 8D sie an und aus.": "Fixed distortion (38 %). In the player, the button to the right of 8D turns it on and off.",
+    "Harte TikTok-Verzerrung (wie in Speed-up-Edits). Im Player schaltet der Knopf rechts neben 8D sie an und aus.": "Hard TikTok distortion (like in sped-up edits). In the player, the button to the right of 8D turns it on and off.",
     "An": "On",
     "Tippen: an / aus · Lange drücken: Stärke": "Tap: on / off · Long press: amount",
     "Lyrics-Game": "Lyrics game",
