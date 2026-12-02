@@ -122,16 +122,7 @@ struct SettingsView: View {
                     Toggle("Distortion", isOn: $store.settings.distortion)
                         .tint(store.colorful ? store.accentInk : Color(white: 0.42))
                         .onChange(of: store.settings.distortion) { _, _ in Haptics.select() }
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(L("Stärke")).font(.subheadline)
-                            Spacer()
-                            Text("\(Int((store.settings.distAmount * 100).rounded())) %").font(.subheadline.monospacedDigit()).foregroundStyle(Color.dim)
-                        }
-                        Slider(value: $store.settings.distAmount, in: 0.05...1, step: 0.01)
-                            .onChange(of: Int(store.settings.distAmount * 20)) { _, _ in Haptics.tick() }
-                    }
-                    Text(L("Im Player: Tippen schaltet Distortion an und aus, lange drücken stellt die Stärke ein."))
+                    Text(L("Feste Verzerrung (38 %). Im Player schaltet der Knopf rechts neben 8D sie an und aus."))
                         .font(.caption).foregroundStyle(Color.dim)
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {

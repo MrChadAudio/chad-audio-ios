@@ -17,6 +17,9 @@ import QuartzCore
 //                 → EQ (5 mix bands + 7 smart bands) ─┬→ dry ─────────────────────┬→ fader ─→ bus (8D pan, meter)
 //                                                     └→ send (HP/LP) → hall → wet ┘        → distortion → main mixer
 
+/** the distortion is a fixed amount: 38 % (picked by ear), the button only switches it on and off */
+let DIST_AMOUNT: Double = 0.38
+
 /** live level of the music for the background, written on the audio thread.
     It normalises itself to the song (a loud master no longer sits at 100 %), so builds, kicks and
     drops stay visible. */
@@ -449,7 +452,7 @@ final class LocalEngine {
         if on { startTimer() }
     }
 
-    /** distortion: on/off and how much (0.05 … 1 = the wet share in %) */
+    /** distortion: on/off and how much (0.05 … 1 = the wet share in %); the app always uses DIST_AMOUNT */
     func setDistortion(_ on: Bool, amount: Double) {
         distTarget = on ? max(0.05, min(1, amount)) : 0
         if distCur != distTarget { startTimer() }

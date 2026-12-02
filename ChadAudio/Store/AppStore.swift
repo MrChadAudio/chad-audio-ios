@@ -202,7 +202,7 @@ final class AppStore: ObservableObject {
     private func applyLocalFx() {
         local.setMode(rate: fxConfig.rate, reverb: localWet)
         local.set8D(settings.eightD)
-        local.setDistortion(settings.distortion, amount: settings.distAmount)
+        local.setDistortion(settings.distortion, amount: DIST_AMOUNT)
     }
 
     init() {
@@ -757,7 +757,7 @@ final class AppStore: ObservableObject {
             engine.setFx(fxConfig)
             nowPlaying.update()
         }
-        if fxKeys || old.eightD != settings.eightD || old.distortion != settings.distortion || old.distAmount != settings.distAmount { applyLocalFx() }
+        if fxKeys || old.eightD != settings.eightD || old.distortion != settings.distortion { applyLocalFx() }
         if old.design != settings.design { updateAccent() }
         if old.accent != settings.accent { updateAccent() }
         if old.lowPerf != settings.lowPerf { FrameRate.shared.low = settings.lowPerf }

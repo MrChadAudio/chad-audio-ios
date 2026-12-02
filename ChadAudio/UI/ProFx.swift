@@ -406,16 +406,17 @@ struct EightDButton: View {
     }
 }
 
-/** a clipped wave – the sine with its tops cut flat, like an overdriven signal */
+/** a clipped wave – the sine with its tops cut flat, like an overdriven signal; `phase` scrolls it */
 struct DistortionGlyph: Shape {
     var drive: Double = 1
+    var phase: Double = 0
     func path(in r: CGRect) -> Path {
         var p = Path()
         let steps = 40
         let clip = 0.55 - 0.25 * min(1, max(0, drive))
         for i in 0...steps {
             let x = Double(i) / Double(steps)
-            let s = sin(x * 2 * .pi * 1.5)
+            let s = sin((x * 1.5 + phase) * 2 * .pi)
             let y = max(-clip, min(clip, s)) / clip
             let pt = CGPoint(x: r.minX + r.width * x, y: r.midY - r.height / 2 * y)
             if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
@@ -424,96 +425,70 @@ struct DistortionGlyph: Shape {
     }
 }
 
-/** distortion: tap = on / off, long press = set how much (popover with the percentage) */
+/** distortion: a fixed amount (DIST_AMOUNT), the button only switches it on and off.
+    While on, the clipped wave runs through the button, kicks a little like an overdriven signal,
+    and a glow ring with a faint red-hot edge breathes around it. */
 struct DistortionButton: View {
     @EnvironmentObject var store: AppStore
-    @State private var open = false
-    @State private var pressed = false
 
     var body: some View {
         let on = store.settings.distortion
         let ac = store.colorful ? store.accentColor : Color.clear
-        ZStack {
-            DistortionGlyph(drive: on ? store.settings.distAmount : 0.3)
-                .stroke(on ? Color.white : DS.C.text2, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
-                .frame(width: 17, height: 10)
-                .shadow(color: on ? .white.opacity(0.7) : .clear, radius: 3)
-        }
-        .frame(width: FxMetrics.height, height: FxMetrics.height)
-        .glassButton(Circle(), tint: on ? ac.opacity(0.55) : nil) {
-            ZStack {
-                Circle().fill(Color.black.opacity(0.25))
-                if on {
-                    Circle().fill(LinearGradient(colors: [ac.opacity(0.55), ac.opacity(0.25)], startPoint: .top, endPoint: .bottom))
-                        .shadow(color: ac.opacity(0.55), radius: 10)
-                        .transition(.opacity)
-                }
-                Circle().strokeBorder(LinearGradient(colors: [.white.opacity(on ? 0.45 : 0.2), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
-            }
-        }
-        .burst(on, color: store.accentInk, radius: 18, sparks: false, duration: 0.65)
-        .contentShape(Circle())
-        .scaleEffect(pressed ? 0.9 : 1)
-        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: pressed)
-        // short tap toggles, holding opens the amount (a Button would swallow the long press)
-        .onTapGesture {
+        let hot = Color(rgb: [255, 96, 72])
+        Button {
             Haptics.select()
             withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { store.settings.distortion.toggle() }
+        } label: {
+            ZStack {
+                if on {
+                    TimelineView(.animation(minimumInterval: FrameRate.shared.bg)) { tl in
+                        let t = tl.date.timeIntervalSinceReferenceDate
+                        // a pulse every ~0.9 s that spikes and falls off fast, like a hit through a clipper
+                        let beat = t.truncatingRemainder(dividingBy: 0.9) / 0.9
+                        let kick = exp(-beat * 7)
+                        let jitter = sin(t * 47) * 0.6 * kick
+                        ZStack {
+                            Circle()
+                                .strokeBorder(AngularGradient(colors: [hot.opacity(0.7), .white.opacity(0.5), hot.opacity(0.15), .white.opacity(0.5), hot.opacity(0.7)],
+                                                              center: .center, angle: .radians(t * 2.2)), lineWidth: 1.3)
+                                .padding(2.5)
+                                .opacity(0.45 + 0.5 * kick)
+                            DistortionGlyph(drive: 0.55 + 0.45 * kick, phase: t * 0.9)
+                                .stroke(Color.white, style: StrokeStyle(lineWidth: 1.8 + 0.5 * kick, lineCap: .round, lineJoin: .round))
+                                .frame(width: 18, height: 10 + 3 * kick)
+                                .offset(x: jitter)
+                                .shadow(color: hot.opacity(0.35 + 0.55 * kick), radius: 3 + 4 * kick)
+                                .shadow(color: .white.opacity(0.5), radius: 2)
+                        }
+                        .scaleEffect(1 + 0.05 * kick)
+                    }
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                } else {
+                    DistortionGlyph(drive: 0.3)
+                        .stroke(DS.C.text2, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                        .frame(width: 17, height: 10)
+                        .transition(.opacity)
+                }
+            }
+            .frame(width: FxMetrics.height, height: FxMetrics.height)
+            .glassButton(Circle(), tint: on ? ac.opacity(0.55) : nil) {
+                ZStack {
+                    Circle().fill(Color.black.opacity(0.25))
+                    if on {
+                        Circle().fill(LinearGradient(colors: [ac.opacity(0.55), ac.opacity(0.25)], startPoint: .top, endPoint: .bottom))
+                            .shadow(color: ac.opacity(0.55), radius: 10)
+                            .transition(.opacity)
+                    }
+                    Circle().strokeBorder(LinearGradient(colors: [.white.opacity(on ? 0.45 : 0.2), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                }
+            }
+            .burst(on, color: store.accentInk, radius: 18, sparks: false, duration: 0.65)
+            .contentShape(Circle())
         }
-        .onLongPressGesture(minimumDuration: 0.35, perform: {
-            Haptics.tap()
-            open = true
-        }, onPressingChanged: { pressed = $0 })
-        .popover(isPresented: $open, arrowEdge: .bottom) {
-            DistortionPicker()
-                .environmentObject(store)
-                .presentationCompactAdaptation(.popover)
-        }
-        .accessibilityElement()
+        .buttonStyle(PressScale())
         .accessibilityLabel("Distortion")
-        .accessibilityValue(on ? "\(Int((store.settings.distAmount * 100).rounded())) %" : L("Aus"))
-        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction(named: L("Stärke einstellen")) { open = true }
-    }
-}
-
-/** the long-press popover: on / off and the amount in % */
-struct DistortionPicker: View {
-    @EnvironmentObject var store: AppStore
-
-    var body: some View {
-        let on = store.settings.distortion
-        let pct = Int((store.settings.distAmount * 100).rounded())
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Distortion").font(.system(size: 15, weight: .bold)).foregroundStyle(DS.C.text)
-                Spacer()
-                Toggle("", isOn: Binding(get: { store.settings.distortion }, set: { v in
-                    Haptics.select()
-                    withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { store.settings.distortion = v }
-                }))
-                .labelsHidden()
-                .tint(store.colorful ? store.accentInk : Color(white: 0.42))
-            }
-            HStack(alignment: .lastTextBaseline, spacing: 3) {
-                Text("\(pct)")
-                    .font(.system(size: 34, weight: .heavy).monospacedDigit())
-                    .contentTransition(.numericText())
-                    .animation(.snappy(duration: 0.15), value: pct)
-                Text("%").font(.system(size: 15, weight: .bold)).foregroundStyle(DS.C.text2)
-            }
-            .foregroundStyle(on ? DS.C.text : DS.C.text3)
-            Slider(value: Binding(get: { store.settings.distAmount }, set: { v in
-                store.settings.distAmount = (v * 100).rounded() / 100
-                // moving the amount switches it on
-                if !store.settings.distortion { store.settings.distortion = true }
-            }), in: 0.05...1)
-            .tint(.white)
-            .onChange(of: pct / 5) { _, _ in Haptics.tick() }
-            Text(L("Tippen: an / aus · Lange drücken: Stärke")).font(.system(size: 11.5)).foregroundStyle(DS.C.text3)
-        }
-        .padding(16)
-        .frame(width: 260)
+        .accessibilityValue(on ? L("An") : L("Aus"))
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
