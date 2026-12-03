@@ -222,7 +222,7 @@ final class AppStore: ObservableObject {
             duration = cur.duration
             updateAccent()
         }
-        // searched songs: deleted 1 day after they were last played (shortly after start, then hourly)
+        // searched songs: deleted 12 hours after they were last played (shortly after start, then hourly)
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 8_000_000_000)
             while true {
@@ -357,14 +357,32 @@ final class AppStore: ObservableObject {
         Task { await next(auto: true) }
     }
 
-    /** deletes downloaded songs that were only searched and haven't been played for a day –
+    /** deletes downloaded songs that were only searched and haven't been played for 12 hours –
         songs in playlists, favourites and the songs around the current one stay */
     func cleanSearched() {
         guard settings.autoCleanSearched else { return }
-        var keep = Set(favorites.map(\.id))
-        for p in playlists { for t in p.tracks { keep.insert(t.id) } }
+        var keep = libraryIds
         if index >= 0 { for i in max(0, index - 1)..<min(queue.count, index + 4) { keep.insert(queue[i].id) } }
         Downloads.shared.cleanSearched(keep: keep)
+    }
+
+    /** songs in playlists and favourites */
+    private var libraryIds: Set<String> {
+        var ids = Set(favorites.map(\.id))
+        for p in playlists { for t in p.tracks { ids.insert(t.id) } }
+        return ids
+    }
+
+    /** saved songs the settings button removes: all but playlists, favourites, the playing song and the next one */
+    var searchedSaved: [DownloadedTrack] {
+        var keep = libraryIds
+        if let c = current { keep.insert(c.id) }
+        if let n = peekNext() { keep.insert(n.id) }
+        return Downloads.shared.saved(except: keep)
+    }
+
+    func deleteSearched() {
+        Downloads.shared.remove(searchedSaved.map(\.track))
     }
 
     /** the song after the current one (what the AI transition mixes into) */
@@ -400,7 +418,12 @@ final class AppStore: ObservableObject {
     func transitionCommitted(to t: Track) {
         var i = -1
         if index + 1 < queue.count && queue[index + 1].id == t.id { i = index + 1 }
-        else if let j = queue.indices.first(where: { $0 > index && queue[$0].id == t.id }) { i = j }
+        else if let j = queue.indices.first(where: { $0 > index && queue[$0].id == t.id }) {
+            // a song was queued while the transition was running: it stays up next instead of being skipped
+            let moved = queue.remove(at: j)
+            queue.insert(moved, at: index + 1)
+            i = index + 1
+        }
         else if let j = queue.firstIndex(where: { $0.id == t.id }) { i = j }
         else { queue.insert(t, at: index + 1); i = index + 1 }
         index = i
@@ -421,9 +444,11 @@ final class AppStore: ObservableObject {
         toast(L("„{title}“ wird als Nächstes gespielt", ["title": String(t.title.prefix(40))]), .success)
     }
 
+    /** queued songs go to the top of the queue: they play right after the current song */
     func addToQueue(_ list: [Track]) {
         guard index >= 0 else { playList(list); return }
-        queue += list
+        queue.insert(contentsOf: list, at: index + 1)
+        prefetch()
         Haptics.soft()
         toast(list.count == 1 ? L("Zur Warteschlange hinzugefügt") : L("{n} Songs zur Warteschlange hinzugefügt", ["n": list.count]), .success)
     }

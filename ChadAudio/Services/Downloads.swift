@@ -190,14 +190,19 @@ final class Downloads: ObservableObject {
         }
     }
 
-    /** deletes unpinned songs that were last played more than a day ago, except the ids in `keep`
+    /** deletes unpinned songs that were last played more than 12 hours ago, except the ids in `keep`
         (songs in playlists / favourites / the one playing). Returns how many were removed. */
     @discardableResult
-    func cleanSearched(keep: Set<String>, olderThan hours: Double = 24) -> Int {
+    func cleanSearched(keep: Set<String>, olderThan hours: Double = 12) -> Int {
         let limit = now() - hours * 3600 * 1000
         let old = done.values.filter { !$0.pinned && $0.usedAt < limit && !keep.contains($0.track.id) && !running.contains($0.track.id) }
         for d in old { remove(d.track.id) }
         return old.count
+    }
+
+    /** every saved song except these ids (the ones being written right now stay out too) */
+    func saved(except keep: Set<String>) -> [DownloadedTrack] {
+        done.values.filter { !keep.contains($0.track.id) && !running.contains($0.track.id) }
     }
 
     private func cleanup() {

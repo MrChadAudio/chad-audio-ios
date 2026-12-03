@@ -143,7 +143,7 @@ struct Settings: Codable, Equatable {
     var gameMode: String = "classic"
     /** desktop colour design (polar, flamingo, crimson, forest, stars) – nil = the normal look */
     var design: String? = nil
-    /** Pro: searched songs (not in a playlist / favourites) are deleted 1 day after they were last played */
+    /** Pro: searched songs (not in a playlist / favourites) are deleted 12 hours after they were last played */
     var autoCleanSearched: Bool = true
     /** Pro: Intelligent Mixing Engine – adaptive EQ per song */
     var smartEq: Bool = true

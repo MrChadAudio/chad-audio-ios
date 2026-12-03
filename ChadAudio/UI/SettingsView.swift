@@ -135,7 +135,7 @@ struct SettingsView: View {
                     }
                     Text(L("Effekte, 8D und Übergänge wirken auf gespeicherte Songs. Jeder Song wird beim ersten Abspielen automatisch gespeichert und wechselt dann sekundengenau auf die Datei."))
                         .font(.caption).foregroundStyle(Color.dim)
-                    Toggle(L("Gesuchte Songs nach 1 Tag löschen"), isOn: $store.settings.autoCleanSearched)
+                    Toggle(L("Gesuchte Songs nach 12 Stunden löschen"), isOn: $store.settings.autoCleanSearched)
                         .tint(store.colorful ? store.accentInk : Color(white: 0.42))
                         .onChange(of: store.settings.autoCleanSearched) { _, on in
                             Haptics.select()
@@ -232,6 +232,24 @@ struct SettingsView: View {
                         .presentationDetents([.large])
                         .sheetGlass()
                 }
+                let searched = store.searchedSaved
+                let size = ByteCountFormatter.string(fromByteCount: Int64(searched.reduce(0) { $0 + $1.bytes }), countStyle: .file)
+                Button(role: .destructive) {
+                    store.confirm = ConfirmState(title: L("Alle gesuchten Songs löschen?"),
+                                                 text: L("{n} Songs werden entfernt, {size} werden frei. Songs aus Playlists und Favoriten bleiben gespeichert.", ["n": searched.count, "size": size]),
+                                                 confirm: L("Löschen"), danger: true) {
+                        store.deleteSearched()
+                    }
+                } label: {
+                    HStack {
+                        Text(L("Alle gesuchten Songs löschen"))
+                        Spacer()
+                        Text(searched.isEmpty ? "0 MB" : size).monospacedDigit().foregroundStyle(Color.dim)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .font(.subheadline.weight(.semibold))
+                .disabled(searched.isEmpty)
                 Button(L("Gespeicherte Songs löschen"), role: .destructive) {
                     store.confirm = ConfirmState(title: L("Gespeicherte Songs löschen?"),
                                                  text: L("Alle gespeicherten Audiodateien werden entfernt. Deine Playlists bleiben, die Songs werden beim nächsten Abspielen neu geladen."),
