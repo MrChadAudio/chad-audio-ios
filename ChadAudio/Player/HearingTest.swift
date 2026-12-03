@@ -33,11 +33,12 @@ private final class ToneDSP {
         if seen != p[3] { seen = p[3]; n = 0; ph = 0; env = 0 }
         let sr = 44100.0
         let dp = 2 * Double.pi * Double(p[0]) / sr
+        let step: Float = 1.0 / 882.0
         for i in 0..<frames {
             // 220 ms on, 140 ms off, three times
             let on = p[4] > 0.5 && n < 47600 && n % 15876 < 9702
             // 20 ms ramps: no click that would give the tone away
-            env += on ? min(1 - env, 1 / 882) : -min(env, 1 / 882)
+            if on { env = min(1, env + step) } else { env = max(0, env - step) }
             let w = 0.5 - 0.5 * cosf(Float.pi * env)
             let s = Float(sin(ph)) * w
             ph += dp
@@ -114,7 +115,8 @@ private struct Estimate {
     }
     mutating func answer(level: Double, heard: Bool) {
         for i in 0..<p.count {
-            let see = 0.03 + 0.94 / (1 + exp(-(level - Estimate.levels[i]) / 1.6))
+            let x: Double = (Estimate.levels[i] - level) / 1.6
+            let see: Double = 0.03 + 0.94 / (1 + exp(x))
             p[i] *= heard ? see : 1 - see
         }
         norm()
@@ -209,7 +211,9 @@ final class HearingTest: ObservableObject {
             // a value that sticks out from its neighbours is measured again
             for i in 0..<F.count {
                 let nb = [i - 1, i + 1].filter { $0 >= 0 && $0 < F.count }
-                let mid = nb.reduce(0.0) { $0 + v[$1] - ref[$1] } / Double(nb.count) + ref[i]
+                var mid: Double = 0
+                for j in nb { mid += v[j] - ref[j] }
+                mid = mid / Double(nb.count) + ref[i]
                 guard abs(v[i] - mid) > 11 else { continue }
                 let again = try await measure(F[i], ear: e, Estimate(around: mid, sd: 14))
                 if abs(again - v[i]) < 5 {
