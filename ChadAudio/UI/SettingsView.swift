@@ -109,6 +109,11 @@ struct SettingsView: View {
                         .onChange(of: store.settings.aiTransition) { _, _ in Haptics.select() }
                     Text(L("Transition 2.0 wie am PC: wählt je nach Tempo, Tonart und Lautstärke Blend, Bridge, Build oder Atmos, gleicht das Tempo in der Mitte an und tauscht den Bass auf dem Drop."))
                         .font(.caption).foregroundStyle(Color.dim)
+                    Toggle(L("Riser im Übergang"), isOn: $store.settings.riser)
+                        .tint(store.colorful ? store.accentInk : Color(white: 0.42))
+                        .onChange(of: store.settings.riser) { _, _ in Haptics.select() }
+                    Text(L("Ein Effekt steigt in der Transition an und hört genau dann auf, wenn der neue Song übernimmt."))
+                        .font(.caption).foregroundStyle(Color.dim)
                     Toggle(L("Mixing Engine (adaptiver EQ)"), isOn: $store.settings.smartEq)
                         .tint(store.colorful ? store.accentInk : Color(white: 0.42))
                         .onChange(of: store.settings.smartEq) { _, _ in Haptics.select() }
@@ -119,7 +124,7 @@ struct SettingsView: View {
                         .onChange(of: store.settings.eightD) { _, _ in Haptics.select() }
                     Text(L("60 % Mix in einem großen Raum (30 % Hall). Mit mehr Hall bei Slowed + Reverb kommt kein extra Hall dazu."))
                         .font(.caption).foregroundStyle(Color.dim)
-                    Toggle("Distortion", isOn: $store.settings.distortion)
+                    Toggle("BP", isOn: $store.settings.distortion)
                         .tint(store.colorful ? store.accentInk : Color(white: 0.42))
                         .onChange(of: store.settings.distortion) { _, _ in Haptics.select() }
                     Text(L("Harte TikTok-Verzerrung (wie in Speed-up-Edits). Im Player schaltet der Knopf rechts neben 8D sie an und aus."))
@@ -145,6 +150,8 @@ struct SettingsView: View {
                         .font(.caption).foregroundStyle(Color.dim)
                     StorageRow()
                 }
+
+                group(L("Hörprofil"), icon: "ear.fill") { HearingSettings() }
 
                 group("Lyrics", icon: "quote.bubble.fill") {
                     Toggle(L("Kino-Modus"), isOn: $store.settings.lyricsCinema)

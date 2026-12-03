@@ -205,6 +205,14 @@ final class AppStore: ObservableObject {
         local.setDistortion(settings.distortion)
     }
 
+    /** the hearing profile of the headphones that play right now (none for the speaker or other headphones) */
+    func applyHearing() {
+        let p = HearRoute.current.flatMap { settings.hearing[$0.id] }
+        local.setHearing(settings.hearingOn ? p?.curve(strength: settings.hearingStrength) : nil)
+    }
+    /** fine tuning: listen to a candidate */
+    func previewHearing(_ p: HearingProfile) { local.setHearing(p.curve(strength: settings.hearingStrength)) }
+
     init() {
         load()
         Lang.current = lang
@@ -213,6 +221,7 @@ final class AppStore: ObservableObject {
         nowPlaying.setup(self)
         engine.setFx(fxConfig)
         applyLocalFx()
+        applyHearing()
         FrameRate.shared.low = settings.lowPerf
         Downloads.shared.onFinished = { [weak self] id in self?.downloadFinished(id) }
         Downloads.shared.onFailed = { [weak self] id in self?.downloadFailed(id) }
@@ -783,6 +792,7 @@ final class AppStore: ObservableObject {
             nowPlaying.update()
         }
         if fxKeys || old.eightD != settings.eightD || old.distortion != settings.distortion { applyLocalFx() }
+        if old.hearing != settings.hearing || old.hearingOn != settings.hearingOn || old.hearingStrength != settings.hearingStrength { applyHearing() }
         if old.design != settings.design { updateAccent() }
         if old.accent != settings.accent { updateAccent() }
         if old.lowPerf != settings.lowPerf { FrameRate.shared.low = settings.lowPerf }

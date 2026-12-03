@@ -406,30 +406,20 @@ struct EightDButton: View {
     }
 }
 
-/** a clipped wave – the sine with its tops cut flat, like an overdriven signal; `phase` scrolls it */
-struct DistortionGlyph: Shape {
-    var drive: Double = 1
-    var phase: Double = 0
-    func path(in r: CGRect) -> Path {
-        var p = Path()
-        let steps = 40
-        let clip = 0.55 - 0.25 * min(1, max(0, drive))
-        for i in 0...steps {
-            let x = Double(i) / Double(steps)
-            let s = sin((x * 1.5 + phase) * 2 * .pi)
-            let y = max(-clip, min(clip, s)) / clip
-            let pt = CGPoint(x: r.minX + r.width * x, y: r.midY - r.height / 2 * y)
-            if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
-        }
-        return p
-    }
-}
-
-/** distortion: one fixed strength (the "TikTok" sound, TikDistortion.swift), the button only switches it on and off.
-    While on, the clipped wave runs through the button, kicks a little like an overdriven signal,
-    and a glow ring with a faint red-hot edge breathes around it. */
+/** BP (the distortion, one fixed strength, see TikDistortion.swift): the button only switches it on and off.
+    Switching on slams the letters into the button: they come in huge, tear apart into red and cyan, shake
+    and throw off two shock waves. While on they keep kicking a little, like a speaker at its limit. */
 struct DistortionButton: View {
     @EnvironmentObject var store: AppStore
+    @State private var slams = 0
+
+    private struct Slam {
+        var scale = 1.0
+        var split = 0.0
+        var shake = 0.0
+        var flash = 0.0
+        var wave = 1.0
+    }
 
     var body: some View {
         let on = store.settings.distortion
@@ -439,35 +429,60 @@ struct DistortionButton: View {
             Haptics.select()
             withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { store.settings.distortion.toggle() }
         } label: {
-            ZStack {
-                if on {
-                    TimelineView(.animation(minimumInterval: FrameRate.shared.bg)) { tl in
-                        let t = tl.date.timeIntervalSinceReferenceDate
-                        // a pulse every ~0.9 s that spikes and falls off fast, like a hit through a clipper
-                        let beat = t.truncatingRemainder(dividingBy: 0.9) / 0.9
-                        let kick = exp(-beat * 7)
-                        let jitter = sin(t * 47) * 0.6 * kick
-                        ZStack {
-                            Circle()
-                                .strokeBorder(AngularGradient(colors: [hot.opacity(0.7), .white.opacity(0.5), hot.opacity(0.15), .white.opacity(0.5), hot.opacity(0.7)],
-                                                              center: .center, angle: .radians(t * 2.2)), lineWidth: 1.3)
-                                .padding(2.5)
-                                .opacity(0.45 + 0.5 * kick)
-                            DistortionGlyph(drive: 0.55 + 0.45 * kick, phase: t * 0.9)
-                                .stroke(Color.white, style: StrokeStyle(lineWidth: 1.8 + 0.5 * kick, lineCap: .round, lineJoin: .round))
-                                .frame(width: 18, height: 10 + 3 * kick)
-                                .offset(x: jitter)
+            KeyframeAnimator(initialValue: Slam(), trigger: slams) { v in
+                ZStack {
+                    // two shock waves, one behind the other
+                    wave(v.wave, hot, 1)
+                    wave(v.wave * 1.35 - 0.35, .white, 0.7)
+                    Circle().fill(hot).blur(radius: 5).opacity(v.flash * 0.85)
+                    if on {
+                        TimelineView(.animation(minimumInterval: FrameRate.shared.bg)) { tl in
+                            let t = tl.date.timeIntervalSinceReferenceDate
+                            let kick = exp(-t.truncatingRemainder(dividingBy: 0.9) / 0.9 * 7)
+                            letters(split: v.split + 0.9 * kick, hot: hot)
+                                .scaleEffect(1 + 0.08 * kick)
                                 .shadow(color: hot.opacity(0.35 + 0.55 * kick), radius: 3 + 4 * kick)
-                                .shadow(color: .white.opacity(0.5), radius: 2)
                         }
-                        .scaleEffect(1 + 0.05 * kick)
-                    }
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
-                } else {
-                    DistortionGlyph(drive: 0.3)
-                        .stroke(DS.C.text2, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
-                        .frame(width: 17, height: 10)
                         .transition(.opacity)
+                    } else {
+                        Text("BP").font(.system(size: 12.5, weight: .black)).foregroundStyle(DS.C.text2)
+                            .transition(.opacity)
+                    }
+                }
+                .frame(width: FxMetrics.height, height: FxMetrics.height)
+                .scaleEffect(v.scale)
+                .offset(x: v.shake)
+                .rotationEffect(.degrees(v.shake * 2.5))
+            } keyframes: { _ in
+                KeyframeTrack(\.scale) {
+                    LinearKeyframe(2.7, duration: 0.01)
+                    CubicKeyframe(0.72, duration: 0.17)
+                    SpringKeyframe(1.0, duration: 0.6, spring: .bouncy)
+                }
+                KeyframeTrack(\.split) {
+                    LinearKeyframe(9.0, duration: 0.01)
+                    CubicKeyframe(1.0, duration: 0.17)
+                    LinearKeyframe(5.0, duration: 0.05)
+                    CubicKeyframe(0.0, duration: 0.5)
+                }
+                KeyframeTrack(\.shake) {
+                    LinearKeyframe(0.0, duration: 0.17)
+                    LinearKeyframe(-4.0, duration: 0.04)
+                    LinearKeyframe(3.5, duration: 0.05)
+                    LinearKeyframe(-2.5, duration: 0.05)
+                    LinearKeyframe(1.6, duration: 0.05)
+                    LinearKeyframe(-0.8, duration: 0.05)
+                    LinearKeyframe(0.0, duration: 0.06)
+                }
+                KeyframeTrack(\.flash) {
+                    LinearKeyframe(0.0, duration: 0.15)
+                    LinearKeyframe(1.0, duration: 0.03)
+                    CubicKeyframe(0.0, duration: 0.5)
+                }
+                KeyframeTrack(\.wave) {
+                    LinearKeyframe(0.0, duration: 0.01)
+                    LinearKeyframe(0.0, duration: 0.16)
+                    CubicKeyframe(1.0, duration: 0.6)
                 }
             }
             .frame(width: FxMetrics.height, height: FxMetrics.height)
@@ -482,13 +497,35 @@ struct DistortionButton: View {
                     Circle().strokeBorder(LinearGradient(colors: [.white.opacity(on ? 0.45 : 0.2), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
                 }
             }
-            .burst(on, color: store.accentInk, radius: 18, sparks: false, duration: 0.65)
+            .burst(on, color: hot, radius: 20, sparks: true, duration: 0.75)
             .contentShape(Circle())
         }
         .buttonStyle(PressScale())
-        .accessibilityLabel("Distortion")
+        .onChange(of: on) { _, now in
+            guard now else { return }
+            slams += 1
+            // the hit you feel lands together with the letters
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.17) { Haptics.like() }
+        }
+        .accessibilityLabel("BP")
         .accessibilityValue(on ? L("An") : L("Aus"))
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func wave(_ x: Double, _ color: Color, _ strength: Double) -> some View {
+        let k = max(0, min(1, x))
+        return Circle().stroke(color, lineWidth: 0.4 + 2.6 * (1 - k))
+            .scaleEffect(0.5 + 1.5 * k)
+            .opacity(k <= 0 ? 0 : (1 - k) * strength)
+    }
+
+    private func letters(split: Double, hot: Color) -> some View {
+        let t = Text("BP").font(.system(size: 13, weight: .black))
+        return ZStack {
+            t.foregroundStyle(Color(rgb: [255, 50, 70])).offset(x: -split, y: split * 0.2)
+            t.foregroundStyle(Color(rgb: [60, 225, 255])).offset(x: split, y: -split * 0.2)
+            t.foregroundStyle(Color.white)
+        }
     }
 }
 

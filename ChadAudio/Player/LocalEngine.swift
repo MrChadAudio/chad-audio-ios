@@ -15,7 +15,8 @@ import QuartzCore
 //
 // Graph per deck: player → pmix (sample rate) → varispeed (mode × tempo bridge) → timePitch (tempo match)
 //                 → EQ (5 mix bands + 7 smart bands) ─┬→ dry ─────────────────────┬→ fader ─→ bus (8D pan, meter)
-//                                                     └→ send (HP/LP) → hall → wet ┘        → distortion → main mixer
+//                                                     └→ send (HP/LP) → hall → wet ┘        → distortion ─┬→ hearing profile → main mixer
+//                                                                                    riser → small room ─┘
 
 /** live level of the music for the background, written on the audio thread.
     It normalises itself to the song (a loud master no longer sits at 100 %), so builds, kicks and
@@ -256,6 +257,13 @@ final class LocalEngine {
         return AVAudioUnitEffect(audioComponentDescription: TikDistUnit.desc)
     }()
     private let distOut = AVAudioMixerNode()
+    /** the very last step: the hearing profile (its own curve per ear) and a peak guard, see HearingDSP.swift */
+    private let hear: AVAudioUnitEffect = {
+        HearUnit.register()
+        return AVAudioUnitEffect(audioComponentDescription: HearUnit.desc)
+    }()
+    private var hearOn = false
+    private let riser: Riser
     private(set) var decks = [Deck(0), Deck(1)]
     private(set) var cur = 0
     private(set) var playing = false
@@ -276,6 +284,7 @@ final class LocalEngine {
     var duration: Double { active.duration }
 
     init() {
+        riser = Riser(format: AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!)
         engine.attach(bus)
         for d in decks {
             for node in [d.player, d.pmix, d.vari, d.tp, d.eq, d.dry, d.send, d.rev, d.wet, d.fader] as [AVAudioNode] { engine.attach(node) }
@@ -299,7 +308,11 @@ final class LocalEngine {
         engine.attach(distOut)
         engine.connect(bus, to: dist, format: stdFormat)
         engine.connect(dist, to: distOut, format: stdFormat)
-        engine.connect(distOut, to: engine.mainMixerNode, format: stdFormat)
+        for node in [hear, riser.node, riser.room] as [AVAudioNode] { engine.attach(node) }
+        engine.connect(riser.node, to: riser.room, format: stdFormat)
+        engine.connect(riser.room, to: distOut, format: stdFormat)
+        engine.connect(distOut, to: hear, format: stdFormat)
+        engine.connect(hear, to: engine.mainMixerNode, format: stdFormat)
         bus.installTap(onBus: 0, bufferSize: 1024, format: nil) { buf, _ in
             guard let data = buf.floatChannelData else { return }
             let n = Int(buf.frameLength)
@@ -328,6 +341,8 @@ final class LocalEngine {
             Task { @MainActor in self?.interrupted() }
         })
         observers.append(nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            // other headphones: their own hearing profile, or none
+            Task { @MainActor in self?.store?.applyHearing() }
             guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                   raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
             // headphones pulled out → pause, like every music app
@@ -450,6 +465,23 @@ final class LocalEngine {
     /** distortion: on / off (one fixed strength, the "TikTok" sound); the unit fades itself in and out */
     func setDistortion(_ on: Bool) {
         (dist.auAudioUnit as? TikDistUnit)?.dsp.target.pointee = on ? 1 : 0
+    }
+
+    /** hearing profile: band gains per ear (nil = off); they glide, so it can be switched while music plays */
+    func setHearing(_ c: HearingProfile.Curve?) {
+        guard let d = (hear.auAudioUnit as? HearUnit)?.dsp else { return }
+        let n = HearBands.count
+        for i in 0..<n {
+            d.want[i] = Float(c?.l[i] ?? 0)
+            d.want[n + i] = Float(c?.r[i] ?? 0)
+        }
+        d.want[2 * n] = Float(c?.pre ?? 0)
+        hearOn = c != nil
+        guardPeaks()
+    }
+
+    private func guardPeaks() {
+        (hear.auAudioUnit as? HearUnit)?.dsp.guardOn.pointee = hearOn || riser.busy ? 1 : 0
     }
 
     // MARK: lyrics game
@@ -658,6 +690,10 @@ final class LocalEngine {
             for a in due where a.gen == trGen { a.fn() }
         }
         beatLock()
+        if riser.busy {
+            riser.tick(now, dt)
+            guardPeaks()
+        }
         if tr != nil && now - lastCtl >= 0.1 {
             lastCtl = now
             mixControl()
@@ -678,7 +714,7 @@ final class LocalEngine {
             updateSmart()
             checkTransition()
         }
-        if !playing && ramps.isEmpty && tr == nil && actions.isEmpty && bus.pan == 0 && bus.outputVolume == 1 {
+        if !playing && ramps.isEmpty && tr == nil && actions.isEmpty && bus.pan == 0 && bus.outputVolume == 1 && !riser.busy {
             timer?.cancel(); timer = nil
         }
     }
@@ -984,6 +1020,7 @@ final class LocalEngine {
             }
             at(0.5 * len) { [weak self] in
                 guard let self else { return }
+                self.riser.stop()
                 self.tr?.swapped = true
                 self.store?.mixSwapped()
                 self.commit()
@@ -995,7 +1032,61 @@ final class LocalEngine {
             tr?.endAt = len + 0.3
             tr?.locked = false
         }
+        armRiser()
         startTimer()
+    }
+
+    /** the riser climbs to the moment the new song takes over – known ahead, because the song analysis is */
+    private func armRiser() {
+        guard store?.settings.riser ?? true, let t = tr else { return }
+        let p = t.plan
+        let end = p.strategy == .atmos ? p.len * 0.5 : forecastSwap(p, speed: decks[t.from].speed)
+        var len = min(end, 6)
+        var beats = 0.0
+        if p.strategy != .atmos {
+            let n = [8.0, 6, 4, 2, 1].first { $0 * p.barOut <= min(end + 0.05, 10.5) } ?? 1
+            len = min(end, n * p.barOut)
+            beats = len / p.beatOut
+        }
+        guard len > 1.2 else { return }
+        riser.arm(start: t.t0 + end - len, end: t.t0 + end, beats: beats,
+                  level: min(-9, p.anA.lvlAvg) - (p.strategy == .atmos ? 9 : 5), key: p.anB.songKey?.key)
+    }
+
+    /** plays the mix controller through in advance: seconds from the start of the mix to the bass swap */
+    private func forecastSwap(_ p: Plan, speed: Double) -> Double {
+        let va = speed * p.bridgeA
+        let vb = speed * (p.useTP ? p.ratio : p.bridgeB)
+        var el = 0.0
+        while el < Double(p.N) * p.barOut {
+            let posA = p.startA + el * va
+            let sa = p.anA.env?.stats(at: posA, since: 0)
+            let sb = p.anB.env?.stats(at: p.startB + el * vb, since: p.startB)
+            let left = (min(p.anA.lastSound, p.anA.dur) - posA) / max(0.1, va)
+            if swapReason(p, bars: el / p.barOut, leftA: left, sa, sb) != nil {
+                let db = p.anA.downbeat(atOrAfter: posA + 0.03)
+                return el + max(0, min(p.barOut, (db - posA) / max(0.1, va)))
+            }
+            el += 0.1
+        }
+        return Double(p.N) * p.barOut
+    }
+
+    /** is it time for the bass swap? */
+    private func swapReason(_ p: Plan, bars: Double, leftA: Double, _ sa: SongEnvelope.Stats?, _ sb: SongEnvelope.Stats?) -> String? {
+        let N = Double(p.N)
+        let sMin = max(2, N * 0.25 + 1)
+        let sPlan = p.strategy == .build ? N : N * 0.5
+        let sMax = p.strategy == .build ? N : N * 0.75
+        if leftA < LocalEngine.MIX_END + 2.5 * p.barOut { return "end" }
+        guard bars >= sMin else { return nil }
+        if let b = sb, dropIn(b) { return "drop" }
+        if let a = sa, breakdown(a) { return "breakdown" }
+        if bars >= sPlan {
+            guard let a = sa, let b = sb else { return "plan" }
+            if bassIn(b, a) { return "plan" }
+        }
+        return bars >= sMax ? "max" : nil
     }
 
     // telemetry (the desktop measures this live; the iPhone reads it from the song's envelope)
@@ -1023,23 +1114,12 @@ final class LocalEngine {
         if !t.swapped {
             guard !t.swapPending else { return }
             let leftA = (min(p.anA.lastSound, p.anA.dur) - A.position) / max(0.1, A.speed)
-            let sMin = max(2, N * 0.25 + 1)
-            let sPlan = p.strategy == .build ? N : N * 0.5
-            let sMax = p.strategy == .build ? N : N * 0.75
-            var why: String? = nil
-            if leftA < LocalEngine.MIX_END + 2.5 * bar { why = "end" }
-            else if bars >= sMin {
-                if let b = sb, dropIn(b) { why = "drop" }
-                else if let a = sa, breakdown(a) { why = "breakdown" }
-                else if bars >= sPlan, let a = sa, let b = sb, bassIn(b, a) { why = "plan" }
-                else if bars >= sPlan, sa == nil || sb == nil { why = "plan" }
-                else if bars >= sMax { why = "max" }
-            }
-            guard let w = why else { return }
+            guard let w = swapReason(p, bars: bars, leftA: leftA, sa, sb) else { return }
             // on A's next downbeat
             let db = p.anA.downbeat(atOrAfter: A.position + 0.03)
             let wait = max(0, min(bar, (db - A.position) / max(0.1, A.speed)))
             tr?.swapPending = true
+            riser.fix(end: now + wait)
             at(el + wait) { [weak self] in self?.doSwap(w) }
             return
         }
@@ -1069,6 +1149,7 @@ final class LocalEngine {
         let A = decks[t.from], B = decks[t.to]
         let el = LocalEngine.now() - t.t0
         let bar = p.barOut, beat = p.beatOut
+        riser.stop()
         tr?.swapped = true
         tr?.swapPending = false
         tr?.swapAt = el
@@ -1143,6 +1224,7 @@ final class LocalEngine {
 
     private func finishTail() {
         guard let t = tr else { return }
+        riser.stop()
         if !t.committed { commit() }
         tr = nil
         plan = nil
@@ -1198,6 +1280,7 @@ final class LocalEngine {
     /** stop a running transition right now (skip, seek, pause) */
     private func abortTransition(keepNew: Bool) {
         guard let t = tr else { return }
+        riser.stop()
         tr = nil
         plan = nil
         trGen += 1

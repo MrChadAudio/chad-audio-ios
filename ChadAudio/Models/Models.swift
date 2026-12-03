@@ -147,6 +147,12 @@ struct Settings: Codable, Equatable {
     var autoCleanSearched: Bool = true
     /** Pro: Intelligent Mixing Engine – adaptive EQ per song */
     var smartEq: Bool = true
+    /** Pro: a riser climbs into the AI transition and stops when the new song takes over */
+    var riser: Bool = true
+    /** hearing profiles, one per pair of headphones (key = the device's id) */
+    var hearing: [String: HearingProfile] = [:]
+    var hearingOn: Bool = true
+    var hearingStrength: Double = 1
     /** lyrics game difficulty: easy | normal | nightcore | extreme */
     var gameDiff: String = "normal"
     /** lyrics game: best run per song + difficulty (key "id:diff"), p = progress 0...1, a = accuracy */
@@ -184,6 +190,10 @@ struct Settings: Codable, Equatable {
         design = (try? c.decodeIfPresent(String.self, forKey: .design)) ?? d.design
         autoCleanSearched = (try? c.decodeIfPresent(Bool.self, forKey: .autoCleanSearched)) ?? d.autoCleanSearched
         smartEq = (try? c.decodeIfPresent(Bool.self, forKey: .smartEq)) ?? d.smartEq
+        riser = (try? c.decodeIfPresent(Bool.self, forKey: .riser)) ?? d.riser
+        hearing = (try? c.decodeIfPresent([String: HearingProfile].self, forKey: .hearing)) ?? d.hearing
+        hearingOn = (try? c.decodeIfPresent(Bool.self, forKey: .hearingOn)) ?? d.hearingOn
+        hearingStrength = (try? c.decodeIfPresent(Double.self, forKey: .hearingStrength)) ?? d.hearingStrength
         gameDiff = (try? c.decodeIfPresent(String.self, forKey: .gameDiff)) ?? d.gameDiff
         gameBest = (try? c.decodeIfPresent([String: GameBest].self, forKey: .gameBest)) ?? d.gameBest
         gameTracks = (try? c.decodeIfPresent([String: Track].self, forKey: .gameTracks)) ?? d.gameTracks
