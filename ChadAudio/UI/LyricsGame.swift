@@ -696,6 +696,7 @@ final class LyricsGameModel: ObservableObject {
     /** leaving the game: tempo, pitch and the mode from before come back; a song that ended meanwhile moves on */
     func close() {
         timer?.invalidate(); timer = nil
+        endPause()
         guard let s = store else { return }
         s.gameHold = false
         streakEnd(1)
@@ -837,6 +838,7 @@ final class LyricsGameModel: ObservableObject {
         guard !over, let s = store else { return }
         over = true
         timer?.invalidate(); timer = nil
+        endPause()
         streakEnd(how == .done ? 2.5 : 1.2)
         if mul != 1 { mul = 1; gameTempo(1, how == .done ? 2 : 0) }
         // won: the song sinks away under closing highs, from the last words to the end of the song
@@ -898,6 +900,60 @@ final class LyricsGameModel: ObservableObject {
         }
     }
 
+    // MARK: pause
+
+    @Published private(set) var paused = false
+    private var pausedAt = 0.0
+    private var resuming: Task<Void, Never>?
+
+    func togglePause() {
+        guard phase == .play, armed else { return }
+        if paused && resuming == nil { countIn() } else { pause() }
+    }
+
+    private func pause() {
+        resuming?.cancel()
+        resuming = nil
+        if !paused { pausedAt = CACurrentMediaTime() }
+        withAnimation(.easeOut(duration: 0.2)) { paused = true; count = nil }
+        store?.pauseIt()
+    }
+
+    /** 3, 2, 1, then the song goes on where it stopped */
+    private func countIn() {
+        resuming = Task { @MainActor [weak self] in
+            for n in [3, 2, 1] {
+                guard let self, !Task.isCancelled else { return }
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { self.count = n }
+                GameSfx.shared.cue(false)
+                Haptics.tap()
+                try? await Task.sleep(nanoseconds: 800_000_000)
+            }
+            guard let self, !Task.isCancelled, self.phase == .play else { return }
+            GameSfx.shared.cue(true)
+            self.store?.resume()
+            self.unpause()
+        }
+    }
+
+    private func unpause() {
+        resuming?.cancel()
+        resuming = nil
+        // the countdown before the first word runs on the real clock
+        goAt += CACurrentMediaTime() - pausedAt
+        tickAt = 0
+        withAnimation(.easeOut(duration: 0.2)) { paused = false; count = nil }
+    }
+
+    private func endPause() {
+        resuming?.cancel()
+        resuming = nil
+        if paused { paused = false; count = nil }
+    }
+
+    /** waiting for the player: shown with a play button; gone while it counts in */
+    var halted: Bool { paused && count == nil }
+
     /** a word went by untapped: one life less, the third one ends the run */
     private func miss(_ idx: Int) -> Bool {
         live[idx].hit = .miss
@@ -928,6 +984,11 @@ final class LyricsGameModel: ObservableObject {
     /** the game loop: spawn words as they come, notice a missed word, the flow, the countdown */
     private func tick() {
         guard phase == .play, let s = store else { return }
+        if paused {
+            // started again from outside (headphones, lock screen)
+            if resuming == nil && s.playing && CACurrentMediaTime() - pausedAt > 1 { unpause() }
+            return
+        }
         let pos = songPos()
         let tnow = CACurrentMediaTime()
         if !armed {
@@ -1033,7 +1094,7 @@ final class LyricsGameModel: ObservableObject {
     }
 
     func tap(_ i: Int, at: CGPoint?) {
-        guard phase == .play, armed, let idx = live.firstIndex(where: { $0.target.i == i && $0.hit == nil }) else { return }
+        guard phase == .play, armed, !paused, let idx = live.firstIndex(where: { $0.target.i == i && $0.hit == nil }) else { return }
         let c = cfg
         // how long after it appeared: quick is perfect, only being too late costs
         let after = max(0, (songPos() - live[idx].target.t) / rate())
@@ -1047,7 +1108,7 @@ final class LyricsGameModel: ObservableObject {
     /** keys mode: a key was pressed – the word in its lane nearest to the key counts if it is close enough
         (early or late). A press with no word there costs nothing. */
     func press(_ lane: Int, at: CGPoint) {
-        guard phase == .play, armed else { return }
+        guard phase == .play, armed, !paused else { return }
         let pos = songPos(), rt = rate()
         let w = keyWin
         var pick: (idx: Int, err: Double)?
@@ -1088,14 +1149,14 @@ final class LyricsGameModel: ObservableObject {
 
     /** keys mode: a finger slid sideways on its key */
     func swipe(_ lane: Int, _ dir: Int) {
-        guard phase == .play, armed else { return }
+        guard phase == .play, armed, !paused else { return }
         guard let i = live.firstIndex(where: { $0.hit == nil && $0.held && $0.target.kind == .swipe && $0.target.lane == lane && $0.target.dir == dir }) else { return }
         score(i, live[i].err, at: nil)
     }
 
     /** keys mode: a key was let go */
     func release(_ lane: Int) {
-        guard phase == .play, armed else { return }
+        guard phase == .play, armed, !paused else { return }
         guard let i = live.firstIndex(where: { $0.hit == nil && $0.held && $0.target.kind == .hold && $0.target.lane == lane }) else { return }
         let t = live[i].target
         let part = (songPos() - t.t) / max(0.1, t.hold)
@@ -1263,6 +1324,22 @@ struct LyricsGameView: View {
             }
             if m.boom > 0 && m.phase == .play {
                 DropFlash(color: store.glowA).id(m.boom).allowsHitTesting(false)
+            }
+            if m.halted && m.phase == .play {
+                Button { m.togglePause() } label: {
+                    VStack(spacing: 16) {
+                        Image(systemName: "play.fill").font(.system(size: 34, weight: .bold)).foregroundStyle(.black)
+                            .frame(width: 92, height: 92)
+                            .background(Circle().fill(.white))
+                        Text(L("Weiterspielen")).font(.system(size: 19, weight: .heavy)).foregroundStyle(.white)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.black.opacity(0.6))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .ignoresSafeArea()
+                .transition(.opacity)
             }
             cards
             closeButton
@@ -1664,6 +1741,18 @@ struct LyricsGameView: View {
                 .foregroundStyle(.white.opacity(0.8))
                 .accessibilityLabel(L("Game beenden"))
                 Spacer()
+                if m.phase == .play {
+                    Button { Haptics.touch(); m.togglePause() } label: {
+                        Image(systemName: m.halted ? "play.fill" : "pause.fill").font(.system(size: 15, weight: .bold))
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(width: 38, height: 38)
+                            .glassButton(Circle()) { Circle().fill(Color.white.opacity(0.1)) }
+                            .padding(3).contentShape(Circle()).padding(-3)
+                    }
+                    .buttonStyle(PlainPress())
+                    .foregroundStyle(.white.opacity(0.8))
+                    .accessibilityLabel(m.halted ? L("Weiterspielen") : L("Pause"))
+                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
