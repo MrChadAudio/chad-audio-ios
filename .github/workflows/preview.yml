@@ -42,7 +42,7 @@ jobs:
           done
           SIMCTL_CHILD_FEAT="$PWD/Preview/feat0.bin" SIMCTL_CHILD_DEMO=gamebeat xcrun simctl launch --terminate-running-process --stdout="$PWD/shots/game.log" --stderr="$PWD/shots/err.log" "$ID" com.chadaudio.ios || true
           xcrun simctl io "$ID" recordVideo --codec h264 shots/game.mp4 & R=$!
-          sleep 75; kill -INT $R; wait $R || true
+          sleep 45; kill -INT $R; wait $R || true
           find ~/Library/Logs/DiagnosticReports -name "ChadAudio*" -exec cp {} shots/ \; || true
       - uses: actions/upload-artifact@v4
         if: always()
