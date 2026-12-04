@@ -1,0 +1,65 @@
+import SwiftUI
+import QuartzCore
+
+let DEMO = ProcessInfo.processInfo.environment["DEMO"] ?? "home"
+let DEMO_ON = true
+let DEMO_OFF = false
+var demoT0 = 0.0
+func demoPos(_ start: Double, _ rate: Double) -> Double { demoT0 == 0 ? 0 : start + (CACurrentMediaTime() - demoT0) * rate }
+
+let DEMO_TRACKS: [Track] = [
+    ("4NRXx6U8ABQ", "Blinding Lights", "The Weeknd", 262), ("XXYlFuWEuKI", "Save Your Tears", "The Weeknd", 249),
+    ("fJ9rUzIMcZQ", "Bohemian Rhapsody", "Queen", 360), ("60ItHLz5WEA", "Faded", "Alan Walker", 213),
+    ("hT_nvWreIhg", "Counting Stars", "OneRepublic", 284), ("JGwWNGJdvx8", "Shape of You", "Ed Sheeran", 264),
+    ("OPf0YbXqDm0", "Uptown Funk", "Mark Ronson", 271), ("YQHsXMglC9A", "Hello", "Adele", 367),
+    ("RgKAFK5djSk", "See You Again", "Wiz Khalifa", 238), ("CevxZvSJLk8", "Roar", "Katy Perry", 270),
+    ("kJQP7kiw5Fk", "Despacito", "Luis Fonsi", 282), ("dQw4w9WgXcQ", "Never Gonna Give You Up", "Rick Astley", 213),
+].map { Track(id: $0.0, title: $0.1, artist: $0.2, channelId: "x", duration: Double($0.3), thumb: nil) }
+
+let DEMO_LINES: [LyricLine] = (0..<26).map { i in
+    let l = ["we run along the silver road tonight", "and I can hear the morning call", "hold", "a light above the open water", "so far away", "now everybody come and see"]
+    return LyricLine(t: 6 + Double(i) * 2.6, text: l[i % l.count])
+}
+
+struct DemoRoot: View {
+    @EnvironmentObject var store: AppStore
+    var body: some View {
+        Group {
+            if DEMO.hasPrefix("game") {
+                LyricsGameView(lines: DEMO_LINES, trackId: DEMO_TRACKS[0].id)
+            } else {
+                RootView()
+            }
+        }
+        .onAppear(perform: fill)
+    }
+
+    private func fill() {
+        let now = Date().timeIntervalSince1970 * 1000
+        store.settings.language = .de
+        store.settings.gameMode = "keys"
+        store.settings.accent = "auto"
+        store.settings.design = nil
+        if DEMO == "homewhite" { store.settings.accent = "#ffffff" }
+        if DEMO == "homestars" { store.settings.design = "stars" }
+        store.history = DEMO_TRACKS.enumerated().map { HistoryEntry(track: $1, at: now - Double($0) * 60000) }
+        store.favorites = Array(DEMO_TRACKS.prefix(7))
+        store.playlists = [Playlist(id: "p1", name: "Nachtfahrt", tracks: Array(DEMO_TRACKS.suffix(8)), createdAt: now, updatedAt: now),
+                           Playlist(id: "p2", name: "Gym", tracks: Array(DEMO_TRACKS.prefix(5)), createdAt: now, updatedAt: now)]
+        store.queue = DEMO_TRACKS
+        store.index = 0
+        store.duration = 262
+        store.position = 71
+        switch DEMO {
+        case "player", "lyrics", "queue": DispatchQueue.main.asyncAfter(deadline: .now() + 2) { store.nowPlayingOpen = true; store.duration = 262; store.position = 71 }
+        case "settings": store.tab = .settings
+        case "look": store.tab = .settings; store.open(.settings(.look))
+        case "sound": store.tab = .settings; store.open(.settings(.sound))
+        case "library": store.tab = .library
+        case "playlist": store.tab = .library; store.open(.playlist(id: "p1"))
+        case "search": store.tab = .search
+        case "stats": store.tab = .games
+        default: break
+        }
+    }
+}

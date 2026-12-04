@@ -1,0 +1,42 @@
+# Runs on the CI Mac only: puts demo data into the checkout so the simulator has something to show.
+import io
+A = 'ChadAudio/'
+def patch(f, *reps):
+    s = io.open(A + f, encoding='utf-8', newline='').read().replace('\r\n', '\n')
+    for a, b in reps:
+        assert a in s, (f, a)
+        s = s.replace(a, b)
+    io.open(A + f, 'w', encoding='utf-8', newline='').write(s)
+
+patch('App/ChadAudioApp.swift', ('            RootView()\n', '            DemoRoot()\n'))
+patch('UI/NowPlayingView.swift', ('private var tab: NPTab = .cover', 'private var tab: NPTab = DEMO == "lyrics" ? .lyrics : DEMO == "queue" ? .queue : .cover'))
+patch('UI/LyricsGame.swift',
+      ('s.playing', 'DEMO_ON'), ('s.buffering', 'DEMO_OFF'),
+      ('        if s.isLocal { return smoothPos', '        if DEMO.hasPrefix("game") { return demoPos(startAt, rate()) }\n        if s.isLocal { return smoothPos'),
+      ('        s.seek(startAt)\n', '        demoT0 = CACurrentMediaTime()\n'),
+      ('        let pr = progOf(pos)\n        if pr > prog', '        demoBot(pos, rt)\n        let pr = progOf(pos)\n        if pr > prog'),
+      ('.onAppear { m.open(store) }', '''.onAppear {
+            m.open(store)
+            if DEMO == "game" || DEMO == "gameflow" { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { m.start() } }
+        }'''),
+      ('        withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) { phase = how }\n',
+       '        withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) { phase = how }\n        print("GAME end", how, "judged", stats.judged, "of", targets.filter { $0.kind != .trap }.count, "acc", stats.acc, "lives", stats.lives, "score", stats.score, "best", stats.best)\n'))
+s = io.open(A + 'UI/LyricsGame.swift', encoding='utf-8').read()
+s += '''
+extension LyricsGameModel {
+    /** plays every word right, to see that each task can be finished */
+    func demoBot(_ pos: Double, _ rt: Double) {
+        for w in live where w.hit == nil {
+            let t = w.target
+            let dt = (t.t - pos) / rt
+            guard dt <= 0.01, t.kind != .trap, !w.held else { continue }
+            press(t.lane, at: .zero)
+            if t.kind == .both { press(t.lane2, at: .zero) }
+            if t.kind == .swipe { swipe(t.lane, t.dir) }
+            print("GAME", t.kind, "dt", Int(dt * 1000), "combo", stats.combo, "x", streakLevel(stats.combo) + 1, "score", stats.score, "shield", stats.shield, "lives", stats.lives)
+        }
+    }
+}
+'''
+io.open(A + 'UI/LyricsGame.swift', 'w', encoding='utf-8').write(s)
+io.open(A + 'Demo.swift', 'w', encoding='utf-8').write(io.open('Preview/Demo.txt', encoding='utf-8').read())
