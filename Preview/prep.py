@@ -12,6 +12,7 @@ patch('App/ChadAudioApp.swift', ('            RootView()\n', '            DemoRo
 patch('UI/NowPlayingView.swift', ('private var tab: NPTab = .cover', 'private var tab: NPTab = DEMO == "lyrics" ? .lyrics : DEMO == "queue" ? .queue : .cover'))
 patch('UI/NowPlayingView.swift', ('            .fullScreenCover(item: $game) { g in\n', '            .task { if DEMO == "pgame" { try? await Task.sleep(nanoseconds: 1_500_000_000); if let t = store.current { game = await GSLaunch.load(t, store) } } }\n            .fullScreenCover(item: $game) { g in\n'))
 patch('UI/LyricsGame.swift',
+      ('            self.store?.resume()\n', ''),
       ('resuming == nil && s.playing &&', 'resuming == nil && DEMO_OFF &&'),
       ('        store?.pauseIt()\n    }\n\n    /** 3, 2, 1', '        demoStop = CACurrentMediaTime()\n    }\n\n    /** 3, 2, 1'),
       ('        goAt += CACurrentMediaTime() - pausedAt\n', '        goAt += CACurrentMediaTime() - pausedAt\n        demoT0 += CACurrentMediaTime() - demoStop\n        demoStop = 0\n        print("GAME resumed, lives", stats.lives, "combo", stats.combo)\n'))
