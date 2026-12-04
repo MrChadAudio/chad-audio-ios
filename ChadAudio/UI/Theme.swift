@@ -283,10 +283,10 @@ struct AmbientBackground: View {
             if !stars {
                 // two strong lights in the song's colours, on top of the darkening so they keep their full colour
                 let w: Double = store.colorful ? 1 : 0
-                RadialGradient(colors: [store.glowA.opacity(0.5 * w), store.glowA.opacity(0.16 * w), .clear], center: UnitPoint(x: 0.95, y: 0.02), startRadius: 0, endRadius: 430)
-                RadialGradient(colors: [store.glowB.opacity(0.4 * w), store.glowB.opacity(0.12 * w), .clear], center: UnitPoint(x: 0.0, y: 0.78), startRadius: 0, endRadius: 400)
+                RadialGradient(colors: [store.glowA.opacity(0.85 * w), store.glowA.opacity(0.3 * w), .clear], center: UnitPoint(x: 0.95, y: 0.02), startRadius: 0, endRadius: 430)
+                RadialGradient(colors: [store.glowB.opacity(0.68 * w), store.glowB.opacity(0.22 * w), .clear], center: UnitPoint(x: 0.0, y: 0.78), startRadius: 0, endRadius: 400)
                 if !store.colorful {
-                    RadialGradient(colors: [.white.opacity(0.13), .clear], center: UnitPoint(x: 0.95, y: 0.02), startRadius: 0, endRadius: 420)
+                    RadialGradient(colors: [.white.opacity(0.2), .clear], center: UnitPoint(x: 0.95, y: 0.02), startRadius: 0, endRadius: 420)
                 }
             }
             if visible {
