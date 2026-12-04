@@ -156,7 +156,7 @@ final class YouTubeAPI {
         var playlists: [YtPlaylistRef] = [], seenP = Set<String>()
         var artists: [ArtistRef] = [], seenA = Set<String>()
         func addTrack(_ t: Track) {
-            guard !t.id.isEmpty, !t.title.isEmpty, !seenT.contains(t.id) else { return }
+            guard !t.id.isEmpty, !t.title.isEmpty, isSong(t), !seenT.contains(t.id) else { return }
             seenT.insert(t.id); tracks.append(t)
         }
 
@@ -187,9 +187,11 @@ final class YouTubeAPI {
                     let first = m.parts.first?.first ?? ""
                     let artist = first.matches("Aufrufe|views|vor \\d|ago|Zuschauer|watching") ? "" : first
                     addTrack(Track(id: cid, title: m.title, artist: artist, channelId: m.channelId, duration: dur, thumb: thumbFor(cid)))
-                } else if ["LOCKUP_CONTENT_TYPE_PLAYLIST", "LOCKUP_CONTENT_TYPE_ALBUM", "LOCKUP_CONTENT_TYPE_PODCAST"].contains(type), !seenP.contains(cid) {
+                } else if ["LOCKUP_CONTENT_TYPE_PLAYLIST", "LOCKUP_CONTENT_TYPE_ALBUM"].contains(type), !seenP.contains(cid) {
                     seenP.insert(cid)
                     let count = m.badges.first { $0.matches("\\d") } ?? ""
+                    // a "playlist" with a single video is one long mix
+                    if count.matches("^1\\s") || count == "1" { return false }
                     playlists.append(YtPlaylistRef(id: cid, title: m.title, owner: m.parts.first?.first ?? "", thumb: m.thumb, count: count))
                 }
                 return false
@@ -200,6 +202,7 @@ final class YouTubeAPI {
                     let thumbs = dig(v, "thumbnails", "0", "thumbnails") ?? dig(v, "thumbnail", "thumbnails")
                     var count = text(v["videoCountText"])
                     if count.isEmpty, let c = v["videoCount"] { count = "\(c)" }
+                    if count.matches("^1\\s") || count == "1" { return false }
                     playlists.append(YtPlaylistRef(id: pid, title: text(v["title"]), owner: text(v["shortBylineText"] ?? v["longBylineText"]), thumb: bestThumb(thumbs), count: count))
                 }
                 return false
@@ -270,7 +273,7 @@ final class YouTubeAPI {
                 if k == "continuationCommand", token == nil { token = self.dig(v, "token") as? String }
                 return true
             }
-            if let token, tracks.count >= 90 {
+            if let token, tracks.count >= 70 {
                 if let more = try? await self.innertube("browse", ["continuation": token]) {
                     let seen = Set(tracks.map(\.id))
                     tracks += self.extract(more).tracks.filter { !seen.contains($0.id) }
@@ -327,7 +330,7 @@ final class YouTubeAPI {
                 return true
             }
             if tracks.count < 5 { tracks = self.extract(json).tracks }
-            return tracks.filter { $0.id != videoId && $0.duration > 45 && $0.duration < 15 * 60 }
+            return tracks.filter { $0.id != videoId && $0.duration > 45 }
         }
     }
 

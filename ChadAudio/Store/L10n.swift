@@ -24,6 +24,10 @@ func L(_ de: String, _ vars: [String: Any] = [:]) -> String {
 
 private let EN: [String: String] = [
     "Game-Statistik": "Game stats",
+    "Jeden Tag neu aus Songs, die zu dir passen": "New every day, from songs that fit you",
+    "Neu mixen": "Mix again",
+    "Mixt …": "Mixing …",
+    "Daily Playlist konnte nicht gemixt werden – bist du online?": "Couldn't mix the Daily Playlist – are you online?",
     "Song suchen und direkt spielen": "Find a song and play it",
     "Für diesen Song gibt es keine synchronen Lyrics – das Game braucht sie.": "This song has no synced lyrics – the game needs them.",
     "Deine Genauigkeit, alle gespielten Songs und deine besten Läufe.": "Your accuracy, every song you played and your best runs.",

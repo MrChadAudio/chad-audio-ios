@@ -303,7 +303,7 @@ private func placeLanes(_ groups: [WordGroup], songRate: Double, diff: GameDiff,
         since += 1
         if i >= 5 && since > rest {
             let roll = rnd.next(), pick = rnd.next()
-            let calm = after >= 0.34 && before >= 0.34
+            let calm = after >= 0.24 && before >= 0.18
             if after >= 0.8 && lastKind != .hold && roll < 0.8 {
                 t.kind = .hold
                 t.hold = min(1.5, after - 0.3) * songRate
@@ -314,6 +314,9 @@ private func placeLanes(_ groups: [WordGroup], songRate: Double, diff: GameDiff,
                         t.kind = .both
                         t.lane = min(lane, o)
                         t.lane2 = max(lane, o)
+                    } else {
+                        t.kind = .swipe
+                        t.dir = lane == 0 ? 1 : -1
                     }
                 } else if pick < 0.72 && calm {
                     t.kind = .swipe

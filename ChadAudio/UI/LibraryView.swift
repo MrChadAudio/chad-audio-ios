@@ -79,6 +79,7 @@ struct FavoritesContent: View {
 
 struct PlaylistsContent: View {
     @EnvironmentObject var store: AppStore
+    @ObservedObject private var daily = DailyPlaylist.shared
     var body: some View {
         VStack(spacing: 10) {
             Button { store.promptNewPlaylist(openAfter: true) } label: {
@@ -110,6 +111,13 @@ struct PlaylistsContent: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(PlainPress())
+            smartRow(title: "Daily Playlist", icon: "sparkles", count: daily.tracks.count, cover: daily.tracks) {
+                store.open(.daily)
+            }
+            .contextMenu {
+                Button { store.playList(daily.tracks) } label: { Label(L("Abspielen"), systemImage: "play.fill") }
+                Button { daily.mix(store) } label: { Label(L("Neu mixen"), systemImage: "arrow.triangle.2.circlepath") }
+            }
             smartRow(title: L("Lieblingssongs"), icon: "heart.fill", count: store.favorites.count, cover: store.favorites) {
                 store.open(.favorites)
             }
@@ -143,6 +151,7 @@ struct PlaylistsContent: View {
             }
         }
         .padding(.horizontal, 18)
+        .onAppear { daily.refresh(store) }
     }
 
     /** built-in playlist row (favourites / history): cover mosaic with a glass badge icon */

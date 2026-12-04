@@ -128,6 +128,7 @@ struct RouteView: View {
             case .genre(let id): GenreView(id: id)
             case .favorites: FavoritesView()
             case .recent: RecentView()
+            case .daily: DailyPlaylistView()
             case .settings(let page): SettingsPageView(page: page)
             }
         }

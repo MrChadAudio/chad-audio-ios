@@ -45,6 +45,7 @@ enum Route: Hashable {
     case genre(id: String)
     case favorites
     case recent
+    case daily
     case settings(SettingsPage)
 }
 
@@ -157,12 +158,10 @@ final class AppStore: ObservableObject {
         }
         var c = coverRGB ?? accent
         if c.count < 3 { c = [140, 150, 255] }
-        // too dark or grey: lift it so it still glows
+        // too grey: there is no colour to glow in
         let mx = max(c[0], c[1], c[2]), mn = min(c[0], c[1], c[2])
-        if mx - mn < 18 { c = [140, 150, 255] }
-        let m = max(c[0], c[1], c[2])
-        if m < 170 { c = c.map { min(255, $0 * 170 / max(1, m)) } }
-        return (c, accent2(c))
+        if mx - mn < 18 { c = [110, 120, 255] }
+        return (vivid(c), vivid(accent2(c)))
     }
     var glowA: Color { Color(rgb: glowRGB.a) }
     var glowB: Color { Color(rgb: glowRGB.b) }
@@ -821,9 +820,16 @@ final class AppStore: ObservableObject {
         if s.v < 4 { settings.accent = "auto" }
         favorites = s.favorites
         playlists = s.playlists
-        history = s.history
-        queue = s.queue
-        index = (s.index >= 0 && s.index < s.queue.count) ? s.index : (s.queue.isEmpty ? -1 : 0)
+        history = s.history.filter { isSong($0.track) }
+        // hour-long videos from before also leave the queue
+        var at = (s.index >= 0 && s.index < s.queue.count) ? s.index : (s.queue.isEmpty ? -1 : 0)
+        let playable = s.queue.filter(isSong)
+        if playable.count < s.queue.count {
+            let ahead = s.queue.prefix(max(0, at)).filter(isSong).count
+            at = playable.isEmpty ? -1 : min(ahead, playable.count - 1)
+        }
+        queue = playable
+        index = at
         unshuffled = s.unshuffled
         recentSearches = s.recentSearches
         resumeAt = s.position

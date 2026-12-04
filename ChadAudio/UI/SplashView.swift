@@ -12,7 +12,6 @@ struct SplashView: View {
             VStack(spacing: 14) {
                 Image("ChadFace")
                     .resizable().scaledToFill()
-                    .saturation(0)
                     .frame(width: 76, height: 76)
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 Text("Chad Audio")
