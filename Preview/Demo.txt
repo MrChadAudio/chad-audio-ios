@@ -5,7 +5,9 @@ let DEMO = ProcessInfo.processInfo.environment["DEMO"] ?? "home"
 let DEMO_ON = true
 let DEMO_OFF = false
 var demoT0 = 0.0
-func demoPos(_ start: Double, _ rate: Double) -> Double { demoT0 == 0 ? 0 : start + (CACurrentMediaTime() - demoT0) * rate }
+var demoStop = 0.0
+var demoPaused = false
+func demoPos(_ start: Double, _ rate: Double) -> Double { demoT0 == 0 ? 0 : start + ((demoStop > 0 ? demoStop : CACurrentMediaTime()) - demoT0) * rate }
 
 let DEMO_TRACKS: [Track] = [
     ("4NRXx6U8ABQ", "Blinding Lights", "The Weeknd", 262), ("XXYlFuWEuKI", "Save Your Tears", "The Weeknd", 249),

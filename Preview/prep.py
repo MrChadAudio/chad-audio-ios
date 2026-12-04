@@ -11,6 +11,10 @@ def patch(f, *reps):
 patch('App/ChadAudioApp.swift', ('            RootView()\n', '            DemoRoot()\n'))
 patch('UI/NowPlayingView.swift', ('private var tab: NPTab = .cover', 'private var tab: NPTab = DEMO == "lyrics" ? .lyrics : DEMO == "queue" ? .queue : .cover'))
 patch('UI/NowPlayingView.swift', ('            .fullScreenCover(item: $game) { g in\n', '            .task { if DEMO == "pgame" { try? await Task.sleep(nanoseconds: 1_500_000_000); if let t = store.current { game = await GSLaunch.load(t, store) } } }\n            .fullScreenCover(item: $game) { g in\n'))
+patch('UI/LyricsGame.swift',
+      ('resuming == nil && s.playing &&', 'resuming == nil && DEMO_OFF &&'),
+      ('        store?.pauseIt()\n    }\n\n    /** 3, 2, 1', '        demoStop = CACurrentMediaTime()\n    }\n\n    /** 3, 2, 1'),
+      ('        goAt += CACurrentMediaTime() - pausedAt\n', '        goAt += CACurrentMediaTime() - pausedAt\n        demoT0 += CACurrentMediaTime() - demoStop\n        demoStop = 0\n        print("GAME resumed, lives", stats.lives, "combo", stats.combo)\n'))
 patch('UI/LyricsGame.swift', ('        relayout()\n        loadBeat()\n', '        if DEMO.hasPrefix("gamebeat") { map = demoMap(); beatState = map == nil ? .none : .ready }\n        relayout()\n        let c = targets.reduce(into: [NoteKind: Int]()) { $0[$1.kind, default: 0] += 1 }\n        let gaps = zip(targets.dropFirst(), targets).map { $0.t - $1.t }\n        print("GAME notes", targets.count, c, "min gap", gaps.min() ?? 0, "max", gaps.max() ?? 0, "text", targets.filter { !$0.text.isEmpty }.count)\n'))
 patch('UI/LyricsGame.swift',
       ('s.playing', 'DEMO_ON'), ('s.buffering', 'DEMO_OFF'),
@@ -33,6 +37,13 @@ func demoMap() -> BeatMap? {
 extension LyricsGameModel {
     /** plays every word right, to see that each task can be finished */
     func demoBot(_ pos: Double, _ rt: Double) {
+        if stats.combo == 14 && !demoPaused {
+            demoPaused = true
+            print("GAME pause, live", live.count)
+            togglePause()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.togglePause() }
+            return
+        }
         for w in live where w.hit == nil {
             let t = w.target
             let dt = (t.t - pos) / rt
