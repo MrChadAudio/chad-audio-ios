@@ -14,7 +14,28 @@ private struct GSRun: Hashable { let diff: String; let p: Double; let a: Double 
 private struct GSSong: Identifiable { let track: Track; let runs: [GSRun]; let best: GSRun; let score: Double; var id: String { track.id } }
 
 /** a song the game opens with (its synced lyrics already loaded) */
-private struct GSLaunch: Identifiable { let track: Track; let lines: [LyricLine]; var id: String { track.id } }
+struct GSLaunch: Identifiable {
+    let track: Track
+    let lines: [LyricLine]
+    var id: String { track.id }
+
+    /** loads the synced lyrics of the playing song; says why if the game can't open */
+    @MainActor static func load(_ t: Track, _ store: AppStore) async -> GSLaunch? {
+        let l = try? await LyricsService.fetch(title: t.title, artist: t.artist, duration: t.duration)
+        let lines = l?.synced.map { LyricsService.parseLrc($0) } ?? []
+        guard !lines.isEmpty else {
+            store.toast(L("Für diesen Song gibt es keine synchronen Lyrics – das Game braucht sie."), .error)
+            return nil
+        }
+        guard store.current?.id == t.id else { return nil }
+        let len = t.duration > 0 ? t.duration : store.duration
+        if lyricsMismatch(lines, duration: len) {
+            store.toast(L("Keine passenden synchronen Lyrics gefunden – sie passen nicht zur Songlänge."), .error)
+            return nil
+        }
+        return GSLaunch(track: t, lines: lines)
+    }
+}
 
 struct GameStatsView: View {
     @EnvironmentObject var store: AppStore
@@ -34,19 +55,7 @@ struct GameStatsView: View {
         if store.current?.id != t.id { store.playList([t], start: 0) }
         Task {
             defer { loadingId = nil }
-            let l = try? await LyricsService.fetch(title: t.title, artist: t.artist, duration: t.duration)
-            let lines = l?.synced.map { LyricsService.parseLrc($0) } ?? []
-            guard !lines.isEmpty else {
-                store.toast(L("Für diesen Song gibt es keine synchronen Lyrics – das Game braucht sie."), .error)
-                return
-            }
-            guard store.current?.id == t.id else { return }
-            let len = t.duration > 0 ? t.duration : store.duration
-            if lyricsMismatch(lines, duration: len) {
-                store.toast(L("Keine passenden synchronen Lyrics gefunden – sie passen nicht zur Songlänge."), .error)
-                return
-            }
-            launch = GSLaunch(track: t, lines: lines)
+            launch = await GSLaunch.load(t, store)
         }
     }
 
@@ -158,7 +167,7 @@ struct GameStatsView: View {
                     if songs.isEmpty {
                         HStack(spacing: 12) {
                             Image(systemName: "gamecontroller.fill").font(.system(size: 20)).foregroundStyle(store.accentInk)
-                            Text(L("Spiel das Lyrics Game im Player unter Lyrics → Game, dann erscheinen hier deine Songs und Ergebnisse."))
+                            Text(L("Spiel das Lyrics Game mit dem Controller-Knopf im Player, dann erscheinen hier deine Songs und Ergebnisse."))
                                 .font(.system(size: 13.5)).foregroundStyle(DS.C.text2)
                         }
                         .padding(16)

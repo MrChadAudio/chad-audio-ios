@@ -41,7 +41,7 @@ private let EN: [String: String] = [
     "Bester Song": "Best song",
     "Noch keine Daten": "No data yet",
     "Deine Songs": "Your songs",
-    "Spiel das Lyrics Game im Player unter Lyrics → Game, dann erscheinen hier deine Songs und Ergebnisse.": "Play the Lyrics Game in the player under Lyrics → Game, then your songs and results show up here.",
+    "Spiel das Lyrics Game mit dem Controller-Knopf im Player, dann erscheinen hier deine Songs und Ergebnisse.": "Play the Lyrics Game with the controller button in the player, then your songs and results show up here.",
     "Keine gespeicherten Songs": "No saved songs",
     "Nichts gefunden": "Nothing found",
     "Gespeicherte Songs durchsuchen": "Search saved songs",
