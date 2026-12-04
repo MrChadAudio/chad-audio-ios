@@ -113,6 +113,7 @@ private let EN: [String: String] = [
     "Beste Streak": "Best streak",
     "Modus: Klassisch": "Mode: Classic",
     "Takt (Test)": "Beat (test)",
+    "Weiterspielen": "Keep playing",
     "Timing": "Timing",
     "Drop": "Drop",
     "Beide Daumen": "Both thumbs",
