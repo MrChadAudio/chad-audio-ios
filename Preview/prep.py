@@ -10,6 +10,10 @@ def patch(f, *reps):
 
 patch('App/ChadAudioApp.swift', ('            RootView()\n', '            DemoRoot()\n'))
 patch('UI/NowPlayingView.swift', ('private var tab: NPTab = .cover', 'private var tab: NPTab = DEMO == "lyrics" ? .lyrics : DEMO == "queue" ? .queue : .cover'))
+patch('UI/NowPlayingView.swift', ('            .fullScreenCover(item: $game) { g in
+', '            .task { if DEMO == "pgame" { try? await Task.sleep(nanoseconds: 1_500_000_000); if let t = store.current { game = await GSLaunch.load(t, store) } } }
+            .fullScreenCover(item: $game) { g in
+'))
 patch('UI/LyricsGame.swift',
       ('s.playing', 'DEMO_ON'), ('s.buffering', 'DEMO_OFF'),
       ('        if s.isLocal { return smoothPos', '        if DEMO.hasPrefix("game") { return demoPos(startAt, rate()) }\n        if s.isLocal { return smoothPos'),

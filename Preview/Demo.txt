@@ -51,6 +51,7 @@ struct DemoRoot: View {
         store.duration = 262
         store.position = 71
         switch DEMO {
+        case "pgame": store.index = 11; store.duration = 213; DispatchQueue.main.asyncAfter(deadline: .now() + 2) { store.nowPlayingOpen = true }
         case "player", "lyrics", "queue": DispatchQueue.main.asyncAfter(deadline: .now() + 2) { store.nowPlayingOpen = true; store.duration = 262; store.position = 71 }
         case "settings": store.tab = .settings
         case "look": store.tab = .settings; store.open(.settings(.look))
