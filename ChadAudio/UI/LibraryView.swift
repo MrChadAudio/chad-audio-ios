@@ -24,7 +24,7 @@ struct LibraryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                PageTitle(title: "Playlists", eyebrow: L("Deine Sammlung"))
+                PageTitle(title: "Playlists")
                     .padding(.top, 12)
                 PlaylistsContent()
                 BottomSpacer()
@@ -60,7 +60,6 @@ struct FavoritesContent: View {
                 HStack(spacing: 10) {
                     PillButton(title: L("Abspielen"), icon: "play.fill", primary: true) { store.playList(store.favorites) }
                     PillButton(title: "Shuffle", icon: "shuffle") { store.playList(store.favorites.shuffled()) }
-                    Spacer()
                     DownloadListButton(tracks: store.favorites)
                 }
                 HStack(spacing: 10) {
@@ -85,11 +84,11 @@ struct PlaylistsContent: View {
             Button { store.promptNewPlaylist(openAfter: true) } label: {
                 HStack(spacing: 14) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 12).fill(store.accentInk.opacity(0.18))
+                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.09))
                         Image(systemName: "plus").font(.title2.weight(.bold)).foregroundStyle(store.accentInk)
                     }
                     .frame(width: 60, height: 60)
-                    Text(L("Neue Playlist")).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.ink)
+                    Text(L("Neue Playlist")).font(.system(size: 17)).foregroundStyle(Color.ink)
                     Spacer()
                 }
                 .contentShape(Rectangle())
@@ -103,8 +102,8 @@ struct PlaylistsContent: View {
                     }
                     .frame(width: 60, height: 60)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(L("Playlist übertragen")).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.ink)
-                        Text(L("Von Spotify oder YouTube")).font(.system(size: 13)).foregroundStyle(Color.dim)
+                        Text(L("Playlist übertragen")).font(.system(size: 17)).foregroundStyle(Color.ink)
+                        Text(L("Von Spotify oder YouTube")).font(.system(size: 14)).foregroundStyle(Color.dim)
                     }
                     Spacer()
                 }
@@ -122,9 +121,9 @@ struct PlaylistsContent: View {
                     HStack(spacing: 14) {
                         PlaylistArt(tracks: p.tracks, radius: 12).frame(width: 60, height: 60)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(p.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.ink).lineLimit(1)
+                            Text(p.name).font(.system(size: 17)).foregroundStyle(Color.ink).lineLimit(1)
                             HStack(spacing: 6) {
-                                Text("\(p.tracks.count) Songs").font(.system(size: 13)).foregroundStyle(Color.dim)
+                                Text("\(p.tracks.count) Songs").font(.system(size: 14)).foregroundStyle(Color.dim)
                                 if Downloads.shared.allPinned(p.tracks) {
                                     Image(systemName: "arrow.down.circle.fill").font(.system(size: 12)).foregroundStyle(Color.dim)
                                 }
@@ -132,7 +131,7 @@ struct PlaylistsContent: View {
                             }
                         }
                         Spacer()
-                        Image(systemName: "chevron.right").foregroundStyle(Color.faint)
+                        Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.faint)
                     }
                     .contentShape(Rectangle())
                 }
@@ -160,13 +159,12 @@ struct PlaylistsContent: View {
                         .shadow(color: .black.opacity(0.5), radius: 4)
                 }
                 .frame(width: 60, height: 60)
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.ink).lineLimit(1)
-                    Text("\(count) Songs").font(.system(size: 13)).foregroundStyle(Color.dim)
+                    Text(title).font(.system(size: 17)).foregroundStyle(Color.ink).lineLimit(1)
+                    Text("\(count) Songs").font(.system(size: 14)).foregroundStyle(Color.dim)
                 }
                 Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(Color.faint)
+                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.faint)
             }
             .contentShape(Rectangle())
         }
@@ -202,7 +200,7 @@ struct RecentContent: View {
                 }
                 ForEach(order, id: \.self) { key in
                     VStack(alignment: .leading, spacing: 10) {
-                        Text(key).font(.system(size: 13, weight: .bold)).foregroundStyle(Color.faint)
+                        Text(key).font(DS.F.section)
                         ForEach(groups[key] ?? [], id: \.element.track.id) { item in
                             HStack(alignment: .center) {
                                 TrackRow(track: item.element.track, list: all, index: item.offset)
@@ -257,21 +255,14 @@ struct PlaylistDetailView: View {
         if let p = store.playlists.first(where: { $0.id == id }) {
             List {
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 16) {
-                        PlaylistArt(tracks: p.tracks, radius: 18).frame(width: 130, height: 130)
-                            .shadow(color: .black.opacity(0.4), radius: 14, y: 6)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("PLAYLIST").font(.system(size: 11, weight: .bold)).tracking(1.3).foregroundStyle(store.accentInk)
-                            Text(p.name).font(.system(size: 24, weight: .heavy)).lineLimit(2)
-                            Text("\(p.tracks.count) Songs · \(fmtTime(p.tracks.reduce(0) { $0 + $1.duration }))")
-                                .font(.footnote).foregroundStyle(Color.dim)
-                            DownloadStatusLine(tracks: p.tracks)
-                        }
+                    ListHero(title: p.name, sub: "\(p.tracks.count) Songs · \(fmtTime(p.tracks.reduce(0) { $0 + $1.duration }))") {
+                        PlaylistArt(tracks: p.tracks, radius: 14)
+                    } detail: {
+                        DownloadStatusLine(tracks: p.tracks)
                     }
                     HStack(spacing: 10) {
                         PillButton(title: L("Abspielen"), icon: "play.fill", primary: true) { store.playList(p.tracks) }
                         PillButton(title: "Shuffle", icon: "shuffle") { store.playList(p.tracks.shuffled()) }
-                        Spacer()
                         DownloadListButton(tracks: p.tracks)
                     }
                     .disabled(p.tracks.isEmpty)
@@ -320,7 +311,7 @@ struct PlaylistDetailView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .environment(\.editMode, .constant(editing ? .active : .inactive))
-            .navigationTitle(p.name)
+            .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -366,20 +357,12 @@ struct CollectionView: View {
                 try await YouTubeAPI.shared.playlist(id)
             } content: { (pl: YtPlaylist) in
                 VStack(alignment: .leading, spacing: 16) {
-                    HStack(spacing: 16) {
-                        CoverImage(id: pl.tracks.first?.id, radius: 18).frame(width: 130, height: 130)
-                            .shadow(color: .black.opacity(0.4), radius: 14, y: 6)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("PLAYLIST").font(.system(size: 11, weight: .bold)).tracking(1.3).foregroundStyle(store.accentInk)
-                            Text(pl.title).font(.system(size: 22, weight: .heavy)).lineLimit(3)
-                            Text([pl.owner, "\(pl.tracks.count) Songs"].filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(.footnote).foregroundStyle(Color.dim)
-                        }
-                    }
+                    ListHero(title: pl.title, sub: [pl.owner, "\(pl.tracks.count) Songs"].filter { !$0.isEmpty }.joined(separator: " · ")) {
+                        CoverImage(id: pl.tracks.first?.id, radius: 14, big: true)
+                    } detail: { EmptyView() }
                     HStack(spacing: 10) {
                         PillButton(title: L("Abspielen"), icon: "play.fill", primary: true) { store.playList(pl.tracks) }
                         PillButton(title: "Shuffle", icon: "shuffle") { store.playList(pl.tracks.shuffled()) }
-                        Spacer()
                         Button {
                             let newId = store.createPlaylist(pl.title, tracks: pl.tracks)
                             store.toast(L("Als Playlist gespeichert"), .success)
@@ -405,7 +388,7 @@ struct CollectionView: View {
         }
         .pausesBackdrop()
         .scrollIndicators(.hidden)
-        .navigationTitle(title)
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -427,7 +410,7 @@ struct ArtistView: View {
                     ZStack(alignment: .bottomLeading) {
                         // flexible container + overlay: the wide banner can never widen the page
                         Color.clear
-                            .frame(maxWidth: .infinity).frame(height: 170)
+                            .frame(maxWidth: .infinity).frame(height: 220)
                             .overlay {
                                 AsyncImage(url: URL(string: a.banner)) { img in img.resizable().scaledToFill() } placeholder: {
                                     LinearGradient(colors: [store.accentInk.opacity(0.35), .black], startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -438,16 +421,14 @@ struct ArtistView: View {
                         HStack(spacing: 14) {
                             AsyncImage(url: URL(string: a.avatar)) { img in img.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.08) }
                                 .frame(width: 84, height: 84).clipShape(Circle())
-                                .overlay(Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 1.5))
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(L("Künstler").uppercased()).font(.system(size: 11, weight: .bold)).tracking(1.3).foregroundStyle(store.accentInk)
-                                Text(a.name.isEmpty ? title : a.name).font(.system(size: 26, weight: .heavy)).lineLimit(2)
+                                Text(a.name.isEmpty ? title : a.name).font(.system(size: 30, weight: .bold)).lineLimit(2)
                                 if !a.subs.isEmpty { Text(a.subs).font(.footnote).foregroundStyle(Color.dim) }
                             }
                         }
                         .padding(16)
                     }
-                    .frame(height: 170)
+                    .frame(height: 220)
                     .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                     .padding(.horizontal, 18)
 
@@ -461,7 +442,7 @@ struct ArtistView: View {
                     if !a.tracks.isEmpty {
                         let shown = showAll ? a.tracks : Array(a.tracks.prefix(10))
                         VStack(alignment: .leading, spacing: 10) {
-                            SectionHeader(title: L("Songs"), icon: "music.note",
+                            SectionHeader(title: L("Songs"),
                                           actionTitle: a.tracks.count > 10 ? (showAll ? L("Weniger") : L("Alle")) : nil,
                                           action: a.tracks.count > 10 ? { withAnimation { showAll.toggle() } } : nil)
                             LazyVStack(spacing: 10) {
@@ -473,7 +454,7 @@ struct ArtistView: View {
                         .padding(.horizontal, 18)
                     }
                     if !a.playlists.isEmpty {
-                        Shelf(title: L("Alben & Playlists"), icon: "square.stack.fill") {
+                        Shelf(title: L("Alben & Playlists")) {
                             ForEach(a.playlists) { p in PlaylistCard(pl: p) }
                         }
                     }
@@ -484,7 +465,7 @@ struct ArtistView: View {
         }
         .pausesBackdrop()
         .scrollIndicators(.hidden)
-        .navigationTitle(title)
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

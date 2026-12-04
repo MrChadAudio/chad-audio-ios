@@ -14,8 +14,11 @@ struct CoverImage: View {
     var body: some View {
         Color.white.opacity(0.06)
             .overlay {
-                // hqdefault is letterboxed – zoom past the black bars
-                RemoteImage(url: url ?? id.flatMap { coverURL($0, big: big) }, zoom: big ? 1.34 : 1)
+                if big, url == nil, let id {
+                    RemoteImage(url: coverURLMax(id), fallback: coverURL(id))
+                } else {
+                    RemoteImage(url: url ?? id.flatMap { coverURL($0) })
+                }
             }
             .overlay {
                 // a design tints every cover in its colours (no rim)
@@ -54,14 +57,15 @@ enum ImageMemoryCache {
     This one uses the cache, ignores cancellations and retries failed downloads. */
 struct RemoteImage: View {
     var url: URL?
-    var zoom: CGFloat = 1
+    /** shown until `url` is there, and kept if it does not exist */
+    var fallback: URL? = nil
     @State private var image: UIImage?
     @State private var failed = false
 
     var body: some View {
         ZStack {
             if let img = image {
-                Image(uiImage: img).resizable().scaledToFill().scaleEffect(zoom)
+                Image(uiImage: img).resizable().scaledToFill()
             } else if failed {
                 Image(systemName: "music.note").font(.title2).foregroundStyle(Color.faint)
             } else {
@@ -76,6 +80,12 @@ struct RemoteImage: View {
         if let hit = ImageMemoryCache.shared.object(forKey: url as NSURL) { image = hit; failed = false; return }
         image = nil
         failed = false
+        if let fallback, let small = await ImageLoader.load(fallback) {
+            if Task.isCancelled { return }
+            image = small
+            if let img = await ImageLoader.load(url), !Task.isCancelled { image = img }
+            return
+        }
         if let img = await ImageLoader.load(url) {
             if !Task.isCancelled { image = img }
         } else if !Task.isCancelled {
@@ -91,9 +101,10 @@ enum ImageLoader {
         if let hit = ImageMemoryCache.shared.object(forKey: url as NSURL) { return hit }
         for attempt in 0..<3 {
             if Task.isCancelled { return nil }
-            if let (data, resp) = try? await URLSession.shared.data(from: url),
-               (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
-               let raw = UIImage(data: data) {
+            if let (data, resp) = try? await URLSession.shared.data(from: url) {
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 200
+                if code == 404 { return nil }
+                guard (200..<300).contains(code), let raw = UIImage(data: data) else { continue }
                 let img = await raw.byPreparingForDisplay() ?? raw
                 ImageMemoryCache.shared.setObject(img, forKey: url as NSURL)
                 return img
@@ -299,42 +310,30 @@ struct TrackRow: View {
                 Text("\(n)").font(.footnote.monospacedDigit()).foregroundStyle(Color.faint).frame(width: 22)
             }
             ZStack {
-                CoverImage(id: track.id, radius: 9).frame(width: 50, height: 50)
+                CoverImage(id: track.id, radius: 8)
                 if isCur {
-                    RoundedRectangle(cornerRadius: 9).fill(.black.opacity(0.45)).frame(width: 50, height: 50)
-                    EqBars(playing: store.playing, color: store.accentInk)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.black.opacity(0.5))
+                    EqBars(playing: store.playing, color: .white)
                 }
             }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(p.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+            .frame(width: 50, height: 50)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(p.title).font(.system(size: 16)).lineLimit(1)
                     .foregroundStyle(isCur ? store.accentInk : Color.ink)
-                Text(p.artist).font(.system(size: 13)).foregroundStyle(Color.dim).lineLimit(1)
+                Text(p.artist).font(.system(size: 14)).foregroundStyle(Color.dim).lineLimit(1)
             }
             Spacer(minLength: 4)
             if store.isFav(track.id) {
-                Image(systemName: "heart.fill").font(.caption).foregroundStyle(store.accentInk)
+                Image(systemName: "heart.fill").font(.system(size: 11)).foregroundStyle(Color.dim)
             }
             DLBadge(id: track.id)
-            if track.duration > 0 {
-                Text(fmtTime(track.duration)).font(.caption.monospacedDigit()).foregroundStyle(Color.faint)
-            }
             Menu {
                 TrackMenuItems(track: track, playlistId: playlistId, playlistIndex: playlistId == nil ? nil : index)
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.dim)
-                    .frame(width: 32, height: 40).contentShape(Rectangle())
+                    .frame(width: 36, height: 44).contentShape(Rectangle())
             }
         }
-        .padding(.horizontal, isCur ? 8 : 0).padding(.vertical, isCur ? 5 : 0)
-        // desktop .track.is-current: soft accent wash with a fine accent edge
-        .background {
-            if isCur {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(LinearGradient(colors: [store.accentColor.opacity(0.16), store.accentColor.opacity(0.03)], startPoint: .leading, endPoint: .trailing))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(store.accentColor.opacity(0.2), lineWidth: 1))
-            }
-        }
-        .padding(.horizontal, isCur ? -8 : 0).padding(.vertical, isCur ? -5 : 0)
         .opacity(dead ? 0.4 : 1)
         .contentShape(Rectangle())
         .onTapGesture { Haptics.touch();
@@ -356,72 +355,43 @@ struct TrackCard: View {
     var body: some View {
         let p = prettify(track)
         let isCur = store.current?.id == track.id
-        let small = size < 140
-        VStack(alignment: .leading, spacing: small ? 6 : 8) {
-            ZStack(alignment: .bottomTrailing) {
-                CardArt(radius: small ? 14 : 16, glowId: isCur ? track.id : nil) {
-                    CoverImage(id: track.id, radius: small ? 14 : 16)
-                }
-                .frame(width: size, height: size)
-                .saturation(mono && !store.colorful ? 0 : 1)
-                PlayGlyph(playing: isCur && store.playing, size: small ? 28 : 34)
-                    .padding(small ? 6 : 8)
+        VStack(alignment: .leading, spacing: 8) {
+            CardArt(radius: 10) {
+                CoverImage(id: track.id, radius: 10)
+                    .overlay {
+                        if isCur {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.black.opacity(0.4))
+                            EqBars(playing: store.playing, color: .white).scaleEffect(1.6)
+                        }
+                    }
             }
-            Text(p.title).font(.system(size: small ? 13 : 14, weight: .semibold)).lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .foregroundStyle(isCur ? store.accentInk : Color.ink)
-            Text(p.artist).font(.system(size: small ? 11.5 : 12.5)).foregroundStyle(Color.dim).lineLimit(1)
+            .frame(width: size, height: size)
+            .saturation(mono && !store.colorful ? 0 : 1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(p.title).font(.system(size: 14)).lineLimit(1)
+                    .foregroundStyle(isCur ? store.accentInk : Color.ink)
+                Text(p.artist).font(.system(size: 14)).foregroundStyle(Color.dim).lineLimit(1)
+            }
         }
-        .frame(width: size)
+        .frame(width: size, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture { Haptics.touch(); if isCur { store.toggle() } else { store.playList(list, start: index) } }
         .contextMenu { TrackMenuItems(track: track) }
     }
 }
 
-struct PlayGlyph: View {
-    @EnvironmentObject var store: AppStore
-    var playing: Bool
-    var size: CGFloat = 34
-    var body: some View {
-        Image(systemName: playing ? "pause.fill" : "play.fill")
-            .font(.system(size: size * 0.4, weight: .bold))
-            .foregroundStyle(.black)
-            .frame(width: size, height: size)
-            .glassButton(Circle(), tint: .white.opacity(0.92)) {
-                Circle().fill(LinearGradient(colors: [.white, Color(white: 0.91)], startPoint: .top, endPoint: .bottom))
-            }
-            .shadow(color: .black.opacity(0.4), radius: 6, y: 3)
-            .shadow(color: store.accentColor.opacity(store.colorful ? 0.7 : 0.3), radius: 10)
-    }
-}
-
-/** desktop .card__art: cover with a hairline edge, a diagonal sheen, a deep shadow and – for the current
- *  song – a coloured glow of the cover underneath */
+/** a cover as a card: the picture alone and a soft shadow */
 struct CardArt<Content: View>: View {
-    @EnvironmentObject var store: AppStore
-    var radius: CGFloat = 16
-    var glowId: String? = nil
+    var radius: CGFloat = 10
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content()
-            .overlay(shape.fill(LinearGradient(stops: [.init(color: .white.opacity(0.16), location: 0), .init(color: .clear, location: 0.42)],
-                                               startPoint: .topLeading, endPoint: .bottomTrailing)).allowsHitTesting(false))
-            .overlay(shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
             .background {
-                ZStack {
-                    if let id = glowId {
-                        // pre-blurred bitmap instead of a live blur
-                        BlurredCover(id: id, amount: 0.14, saturation: 1.8, soft: true)
-                            .opacity(store.colorful ? 0.8 : 0.3)
-                            .padding(-24).offset(y: 10)
-                    }
-                    // shadow cast by a plain shape (cheap) instead of by the whole image content
-                    shape.fill(Color.black).shadow(color: .black.opacity(0.45), radius: 12, y: 8)
-                        .padding(30).drawingGroup().padding(-30)
-                }
+                // shadow cast by a plain shape (cheap) instead of by the whole image content
+                shape.fill(Color.black).shadow(color: .black.opacity(0.35), radius: 10, y: 5)
+                    .padding(30).drawingGroup().padding(-30)
             }
     }
 }
@@ -434,14 +404,14 @@ struct PlaylistCard: View {
     var body: some View {
         Button { store.open(.collection(id: pl.id, title: pl.title)) } label: {
             VStack(alignment: .leading, spacing: 8) {
-                CardArt(radius: size < 140 ? 14 : 16) {
-                    CoverImage(url: URL(string: pl.thumb), radius: size < 140 ? 14 : 16)
-                }
+                CardArt { CoverImage(url: URL(string: pl.thumb), radius: 10) }
                 .frame(width: size, height: size)
                 .saturation(mono && !store.colorful ? 0 : 1)
-                Text(pl.title).font(.system(size: 14, weight: .semibold)).lineLimit(1).foregroundStyle(Color.ink)
-                Text([pl.owner, pl.count ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.system(size: 12.5)).foregroundStyle(Color.dim).lineLimit(1)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(pl.title).font(.system(size: 14)).lineLimit(1).foregroundStyle(Color.ink)
+                    Text([pl.owner, pl.count ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.system(size: 14)).foregroundStyle(Color.dim).lineLimit(1)
+                }
             }
             .frame(width: size, alignment: .leading)
         }
@@ -457,8 +427,7 @@ struct ArtistCircle: View {
             VStack(spacing: 8) {
                 AsyncImage(url: URL(string: a.thumb)) { img in img.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.06) }
                     .frame(width: 110, height: 110).clipShape(Circle())
-                    .overlay(Circle().strokeBorder(Color.stroke))
-                Text(a.name).font(.system(size: 13.5, weight: .semibold)).lineLimit(1).foregroundStyle(Color.ink)
+                Text(a.name).font(.system(size: 14)).lineLimit(1).foregroundStyle(Color.ink)
                 if let s = a.subs, !s.isEmpty {
                     Text(s).font(.caption2).foregroundStyle(Color.dim).lineLimit(1)
                 }
@@ -473,14 +442,13 @@ struct ArtistCircle: View {
 struct Shelf<Content: View>: View {
     var title: String
     var eyebrow: String? = nil
-    var icon: String? = nil
     var actionTitle: String? = nil
     var action: (() -> Void)? = nil
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: title, eyebrow: eyebrow, icon: icon, actionTitle: actionTitle, action: action)
+            SectionHeader(title: title, eyebrow: eyebrow, actionTitle: actionTitle, action: action)
                 .padding(.horizontal, 18)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 14) { content() }
@@ -494,30 +462,31 @@ struct SectionHeader: View {
     @EnvironmentObject var store: AppStore
     var title: String
     var eyebrow: String? = nil
-    var icon: String? = nil
     var actionTitle: String? = nil
     var action: (() -> Void)? = nil
 
     var body: some View {
-        HStack(alignment: .bottom) {
-            VStack(alignment: .leading, spacing: 3) {
-                if let e = eyebrow {
-                    Text(e.uppercased()).font(DS.F.eyebrow).tracking(1.5).foregroundStyle(store.accentInk.opacity(0.9)).lineLimit(1)
-                }
-                HStack(spacing: 8) {
-                    if let i = icon {
-                        Image(systemName: i).foregroundStyle(store.accentInk)
-                            .shadow(color: store.accentColor.opacity(store.colorful ? 0.6 : 0), radius: 6)
+        let all = actionTitle == L("Alle")
+        VStack(alignment: .leading, spacing: 1) {
+            if let e = eyebrow { EyebrowText(text: e) }
+            HStack(alignment: .firstTextBaseline) {
+                if all, let a = action {
+                    // the whole heading leads to the full list
+                    Button(action: a) {
+                        HStack(spacing: 5) {
+                            Text(title).font(DS.F.section).lineLimit(1)
+                            Image(systemName: "chevron.right").font(.system(size: 15, weight: .bold)).foregroundStyle(Color.dim)
+                        }
                     }
-                    Text(title).font(DS.F.section).kerning(-0.5).lineLimit(1)
-                }
-            }
-            Spacer()
-            if let t = actionTitle, let a = action {
-                Button(t, action: a).font(.system(size: 13, weight: .semibold))
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .glass(14)
+                    .buttonStyle(PlainPress())
                     .foregroundStyle(Color.ink)
+                } else {
+                    Text(title).font(DS.F.section).lineLimit(1)
+                }
+                Spacer()
+                if !all, let t = actionTitle, let a = action {
+                    Button(t, action: a).font(.system(size: 16)).foregroundStyle(store.accentInk)
+                }
             }
         }
     }
@@ -532,19 +501,17 @@ struct PillButton: View {
     var body: some View {
         Button(action: action) {
             Label(title, systemImage: icon)
-                .font(.system(size: 15, weight: .semibold))
-                .padding(.horizontal, 18).padding(.vertical, 11)
+                .font(.system(size: 16, weight: .semibold))
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity).frame(height: 48)
                 .foregroundStyle(primary ? store.onAccent : Color.ink)
                 .background {
-                    if primary {
-                        Capsule().fill(store.accentColor)
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(store.accentIsDark ? 0.35 : 0), lineWidth: 1))
-                    }
+                    Capsule().fill(primary ? store.accentColor : Color.white.opacity(0.12))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(primary && store.accentIsDark ? 0.35 : 0), lineWidth: 1))
                 }
-                .modifier(OptionalGlass(on: !primary))
-                .clipShape(Capsule())
         }
-        .buttonStyle(PlainPress())
+        .buttonStyle(PressScale())
     }
 }
 
@@ -650,50 +617,42 @@ struct PageTitle: View {
             if let e = eyebrow {
                 EyebrowText(text: e)
             }
-            HStack(spacing: 0) {
-                Text(title).font(DS.F.display).kerning(-1.1)
-                AccentDot().font(DS.F.display)
-            }
+            Text(title).font(DS.F.display).lineLimit(1).minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 18)
     }
 }
 
-/** desktop .eyebrow: small, wide-tracked caps in the accent ink */
+/** a small quiet line above a heading */
 struct EyebrowText: View {
-    @EnvironmentObject var store: AppStore
     var text: String
     var body: some View {
-        Text(text.uppercased()).font(DS.F.eyebrow).tracking(1.6).foregroundStyle(store.accentInk.opacity(0.9)).lineLimit(1)
+        Text(text).font(DS.F.eyebrow).foregroundStyle(Color.dim).lineLimit(1)
     }
 }
 
-/** the desktop title bar brand: the Chad face in a white-rimmed tile with an accent glow + "Chad Audio" */
-struct BrandHeader: View {
-    @EnvironmentObject var store: AppStore
+/** top of a list page: the cover large in the middle, name and details below */
+struct ListHero<Art: View, Detail: View>: View {
+    var title: String
+    var sub: String
+    @ViewBuilder var art: () -> Art
+    @ViewBuilder var detail: () -> Detail
     var body: some View {
-        HStack(spacing: 10) {
-            Image("ChadFace").resizable().scaledToFill()
-                .scaleEffect(1.38, anchor: UnitPoint(x: 0.42, y: 0.56))
-                .contrast(1.12).brightness(0.08)
-                .frame(width: 30, height: 30)
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(LinearGradient(stops: [.init(color: .white.opacity(0.28), location: 0), .init(color: .clear, location: 0.45)], startPoint: .topLeading, endPoint: .bottomTrailing)))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.white.opacity(0.85), lineWidth: 1.5))
-                .shadow(color: store.accentColor.opacity(0.8), radius: 10)
-                .shadow(color: .black.opacity(0.45), radius: 5, y: 3)
-            (Text("Chad ").fontWeight(.bold) + Text("Audio").fontWeight(.light).foregroundColor(.white.opacity(0.86)))
-                .font(.system(size: 17))
-                .kerning(-0.3)
-                .shadow(color: .white.opacity(0.35), radius: 9)
-            Text("PRO")
-                .font(.system(size: 9.5, weight: .heavy)).tracking(1.2)
-                .foregroundStyle(.black)
-                .padding(.horizontal, 6).padding(.vertical, 2.5)
-                .background(Capsule().fill(Color.white))
+        VStack(spacing: 4) {
+            art()
+                .frame(width: 230, height: 230)
+                .background {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.black)
+                        .shadow(color: .black.opacity(0.5), radius: 24, y: 14)
+                        .padding(60).drawingGroup().padding(-60)
+                }
+                .padding(.bottom, 16)
+            Text(title).font(.system(size: 24, weight: .bold)).multilineTextAlignment(.center).lineLimit(3)
+            Text(sub).font(.system(size: 14)).foregroundStyle(Color.dim).multilineTextAlignment(.center)
+            detail()
         }
+        .frame(maxWidth: .infinity)
     }
 }
 

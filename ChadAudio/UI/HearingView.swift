@@ -9,42 +9,32 @@ struct HearingSettings: View {
 
     var body: some View {
         let profile = device.flatMap { store.settings.hearing[$0.id] }
-        VStack(alignment: .leading, spacing: 14) {
+        Section {
+            if profile != nil {
+                SettingSwitch(L("Hörprofil"), $store.settings.hearingOn)
+            }
             if let p = profile {
-                Toggle(L("Hörprofil"), isOn: $store.settings.hearingOn)
-                    .tint(store.colorful ? store.accentInk : Color(white: 0.42))
-                    .onChange(of: store.settings.hearingOn) { _, _ in Haptics.select() }
-                Text(L("Abgestimmt auf deine Ohren mit „{name}“. Bei anderen Kopfhörern ist es automatisch aus.", ["name": p.device]))
-                    .font(.caption).foregroundStyle(Color.dim)
-                HearingCurve(profile: p, strength: store.settings.hearingStrength).frame(height: 120)
-                HStack {
-                    Text(L("Stärke")).font(.subheadline)
-                    Spacer()
-                    Text("\(Int((store.settings.hearingStrength * 100).rounded())) %").font(.subheadline.monospacedDigit()).foregroundStyle(Color.dim)
+                HearingCurve(profile: p, strength: store.settings.hearingStrength).frame(height: 130).padding(.vertical, 6)
+                SettingSlider(title: L("Stärke"), value: $store.settings.hearingStrength, range: 0...1.5, step: 0.05, tick: 0.1) { "\(Int(($0 * 100).rounded())) %" }
+            }
+            Button(profile == nil ? L("Hörtest starten") : L("Hörtest öffnen")) { Haptics.touch(); test = true }
+                .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: DispatchQueue.main)) { _ in
+                    device = HearRoute.current
                 }
-                Slider(value: $store.settings.hearingStrength, in: 0...1.5, step: 0.05)
-                    .onChange(of: Int(store.settings.hearingStrength * 10)) { _, _ in Haptics.tick() }
-            } else {
-                Text(L("Ein Hörtest findet heraus, wie gut du jeden Ton auf jedem Ohr hörst. Danach passt die App den Klang an deine Ohren und Kopfhörer an. Dauert etwa 4 Minuten."))
-                    .font(.caption).foregroundStyle(Color.dim)
-            }
-            Button { Haptics.touch(); test = true } label: {
-                Label(profile == nil ? L("Hörtest starten") : L("Hörtest öffnen"), systemImage: "ear.badge.waveform")
-            }
-            .font(.subheadline.weight(.semibold))
-            if let d = device, profile != nil {
+                .fullScreenCover(isPresented: $test) { HearingView().environmentObject(store) }
+        } footer: {
+            Text(profile.map { L("Abgestimmt auf deine Ohren mit „{name}“. Bei anderen Kopfhörern ist es automatisch aus.", ["name": $0.device]) }
+                 ?? L("Ein Hörtest findet heraus, wie gut du jeden Ton auf jedem Ohr hörst. Danach passt die App den Klang an deine Ohren und Kopfhörer an. Dauert etwa 4 Minuten."))
+        }
+        if let d = device, profile != nil {
+            Section {
                 Button(L("Hörprofil löschen"), role: .destructive) {
                     store.confirm = ConfirmState(title: L("Hörprofil löschen?"), text: L("Danach musst du den Hörtest neu machen."), confirm: L("Löschen"), danger: true) {
                         store.settings.hearing[d.id] = nil
                     }
                 }
-                .font(.subheadline.weight(.semibold))
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: DispatchQueue.main)) { _ in
-            device = HearRoute.current
-        }
-        .fullScreenCover(isPresented: $test) { HearingView().environmentObject(store) }
     }
 }
 

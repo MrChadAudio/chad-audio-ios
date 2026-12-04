@@ -103,6 +103,8 @@ struct HistoryEntry: Codable, Hashable {
 struct GameBest: Codable, Hashable {
     var p: Double
     var a: Double
+    /** keys mode: the highest score */
+    var s: Int? = nil
 }
 
 /** every run of the lyrics game counted together (desktop gameTotals) */
@@ -256,6 +258,9 @@ func coverURL(_ id: String, big: Bool = false) -> URL? {
     // mqdefault is 16:9 without black bars; hqdefault is sharper but letterboxed (4:3)
     URL(string: "https://i.ytimg.com/vi/\(id)/\(big ? "hqdefault" : "mqdefault").jpg")
 }
+
+/** 1280 × 720; not every video has it */
+func coverURLMax(_ id: String) -> URL? { URL(string: "https://i.ytimg.com/vi/\(id)/maxresdefault.jpg") }
 
 func ytWatchURL(_ id: String) -> URL {
     URL(string: "https://www.youtube.com/watch?v=\(id)")!

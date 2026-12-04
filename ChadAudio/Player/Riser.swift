@@ -3,6 +3,7 @@ import AVFoundation
 
 // The riser of the AI transition: air and a tone in the new song's key that climb towards the moment the new song
 // takes over – and stop right there. It is made live, so it always ends exactly on that beat, wherever it falls.
+// On that beat follows the crash (CrashDSP.swift).
 
 /** the sound itself; raw pointers only, nothing is allocated on the audio thread */
 final class RiserDSP {
@@ -117,6 +118,7 @@ final class RiserDSP {
 @MainActor
 final class Riser {
     private let dsp: RiserDSP
+    private let crash: CrashDSP
     let node: AVAudioSourceNode
     /** a small room, so the stop doesn't sound cut off */
     let room = AVAudioUnitReverb()
@@ -126,30 +128,38 @@ final class Riser {
     private var armed = false
     private var fixed = false
     private var restUntil: Double = 0
+    /** the crash is planned for this moment (0 = none) */
+    private var crashAt: Double = 0
     private(set) var running = false
     /** sounding, or its room still is */
-    var busy: Bool { armed || running || restUntil > 0 }
+    var busy: Bool { armed || running || restUntil > 0 || crashAt > 0 }
 
     init(format: AVAudioFormat) {
         let d = RiserDSP()
         dsp = d
-        node = Riser.source(d, format)
+        let c = CrashDSP()
+        crash = c
+        node = Riser.source(d, c, format)
         room.loadFactoryPreset(.mediumHall)
         room.wetDryMix = 20
         room.bypass = true
     }
 
-    private nonisolated static func source(_ dsp: RiserDSP, _ format: AVAudioFormat) -> AVAudioSourceNode {
-        AVAudioSourceNode(format: format) { silence, _, frames, abl in
+    private nonisolated static func source(_ dsp: RiserDSP, _ crash: CrashDSP, _ format: AVAudioFormat) -> AVAudioSourceNode {
+        let perSample = Double(AVAudioTime.hostTime(forSeconds: 1)) / 44100
+        return AVAudioSourceNode(format: format) { silence, time, frames, abl in
             let list = UnsafeMutableAudioBufferListPointer(abl)
             let n = Int(frames)
             guard list.count > 1, let l = list[0].mData?.assumingMemoryBound(to: Float.self),
                   let r = list[1].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
-            if !dsp.render(l, r, n) {
+            let rising = dsp.render(l, r, n)
+            if !rising {
                 l.update(repeating: 0, count: n)
                 r.update(repeating: 0, count: n)
-                silence.pointee = true
             }
+            let host = time.pointee.mFlags.contains(.hostTimeValid) ? time.pointee.mHostTime : 0
+            let crashing = crash.render(l, r, n, host: host, hostPerSample: perSample)
+            if !rising && !crashing { silence.pointee = true }
             return noErr
         }
     }
@@ -164,6 +174,11 @@ final class Riser {
         dsp.p[4] = Float(beats)
         // the raw sound reaches −8.7 dB at the top
         dsp.p[2] = Float(min(0.7, pow(10, (level + 8.7) / 20)))
+        // the crash hits about as loud as the riser is at its top
+        crash.at.pointee = 0
+        crashAt = 0
+        crash.p[0] = Float(min(0.8, pow(10, (level + 10.5) / 20)))
+        crash.p[1] = 0
     }
 
     /** the takeover is certain now: end exactly there */
@@ -173,6 +188,18 @@ final class Riser {
         fixed = true
         // the takeover comes earlier than expected: a short riser, or none
         if armed && e - start < 1.2 { start = min(start, LocalEngine.now()); if e - start < 0.8 { armed = false } }
+        // no riser, no crash
+        guard armed || running else { return }
+        crashAt = e
+        crash.at.pointee = AVAudioTime.hostTime(forSeconds: e)
+    }
+
+    /** the mix was called off (skip, seek, pause, switched off): no crash, and one that rings fades out */
+    func cancel() {
+        crash.at.pointee = 0
+        crashAt = 0
+        crash.p[1] = 1
+        stop()
     }
 
     /** the new song is there */
@@ -202,6 +229,15 @@ final class Riser {
             progress = min(1, progress + (1 - progress) * min(1, dt / left))
             dsp.p[1] = Float(progress)
             if now > end + 12 { stop() }
+        }
+        if crashAt > 0 && now >= crashAt {
+            // a moment later it must have started; without a clock in the audio thread it starts here
+            if now > crashAt + 0.06 {
+                if crash.at.pointee > 1 { crash.at.pointee = 1 }
+                crashAt = 0
+                // the cymbal and its room ring out
+                restUntil = now + 8
+            }
         }
         if restUntil > 0 && now > restUntil {
             restUntil = 0

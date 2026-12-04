@@ -9,13 +9,14 @@ struct ChadAudioApp: App {
     init() {
         // bigger image cache for covers (AsyncImage uses URLSession.shared → URLCache.shared)
         URLCache.shared = URLCache(memoryCapacity: 64 * 1024 * 1024, diskCapacity: 300 * 1024 * 1024)
-        let tab = UITabBarAppearance()
-        tab.configureWithTransparentBackground()
-        tab.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
-        tab.backgroundColor = UIColor.black.withAlphaComponent(0.35)
-        tab.shadowColor = UIColor.white.withAlphaComponent(0.08) // subtle top hairline
-        UITabBar.appearance().standardAppearance = tab
-        UITabBar.appearance().scrollEdgeAppearance = tab
+        // iOS 26 brings its own floating glass tab bar; an appearance of ours would switch it off
+        if #unavailable(iOS 26) {
+            let tab = UITabBarAppearance()
+            tab.configureWithTransparentBackground()
+            tab.backgroundEffect = UIBlurEffect(style: .systemChromeMaterialDark)
+            UITabBar.appearance().standardAppearance = tab
+            UITabBar.appearance().scrollEdgeAppearance = tab
+        }
         let nav = UINavigationBarAppearance()
         nav.configureWithTransparentBackground()
         UINavigationBar.appearance().standardAppearance = nav

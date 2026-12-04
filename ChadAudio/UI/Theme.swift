@@ -33,15 +33,28 @@ struct GlassModifier: ViewModifier {
     // Desktop .glass: frosted white body (light at the top, fading down), a faint tint in the accent colours,
     // a specular highlight in the top-left corner and a refractive rim that is brightest top-left and bottom-right.
     @ViewBuilder func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26, *), !lite {
-            liquid(content)
+        if !strong && !lifted {
+            flat(content)
         } else {
+            #if compiler(>=6.2)
+            if #available(iOS 26, *), !lite {
+                liquid(content)
+            } else {
+                classic(content)
+            }
+            #else
             classic(content)
+            #endif
         }
-        #else
-        classic(content)
-        #endif
+    }
+
+    /** panels that are part of the page: a quiet plain surface */
+    private func flat(_ content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let fill: Color = store.design.map { Color(rgb: $0.b, opacity: 0.1) } ?? Color.white.opacity(0.09)
+        return content
+            .background { shape.fill(fill) }
+            .clipShape(shape)
     }
 
     #if compiler(>=6.2)
@@ -241,7 +254,7 @@ struct AmbientBackground: View {
                 // the backdrop stays monochrome unless the accent follows the cover; a design keeps it faint
                 BlurredCover(id: id, amount: 0.2, saturation: store.colorful ? 1.5 : 0, brightness: -0.05)
                     .scaleEffect(1.2)
-                    .opacity(d != nil ? (stars ? 0.05 : 0.1) : store.settings.theme == .oled ? 0.25 : (store.colorful ? 0.55 : 0.3))
+                    .opacity(d != nil ? (stars ? 0.05 : 0.1) : store.settings.theme == .oled ? 0.25 : (store.colorful ? 0.8 : 0.35))
                     .id(id)
                     .transition(.opacity)
             }
@@ -250,6 +263,11 @@ struct AmbientBackground: View {
                 RadialGradient(colors: [store.accentColor.opacity(store.colorful ? 0.16 : 0.05), .clear], center: UnitPoint(x: 0.85, y: 0.12), startRadius: 0, endRadius: 380)
                 RadialGradient(colors: [store.accent2Color.opacity(store.colorful ? 0.12 : 0), .clear], center: UnitPoint(x: 0.1, y: 0.85), startRadius: 0, endRadius: 360)
             }
+            // the colour of the cover lies at the top and calms down towards the bottom
+            LinearGradient(stops: [.init(color: .black.opacity(d == nil ? 0.05 : 0), location: 0),
+                                   .init(color: .black.opacity(d == nil ? 0.5 : 0.15), location: 0.45),
+                                   .init(color: .black.opacity(d == nil ? 0.82 : 0.45), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
             if visible {
                 // animated layers only run while this page is on screen (every tab / pushed page has its own background)
                 if stars {
@@ -259,11 +277,6 @@ struct AmbientBackground: View {
                     if store.settings.theme == .space && !store.nowPlayingOpen { StarField() }
                 }
             }
-            // frosted white haze at the top (desktop .ambient__vignette), fading into a darker bottom
-            if store.settings.theme == .deep && d == nil {
-                RadialGradient(colors: [.white.opacity(0.10), .clear], center: UnitPoint(x: 0.3, y: 0), startRadius: 0, endRadius: 520)
-            }
-            LinearGradient(colors: [.clear, Color.black.opacity(0.45)], startPoint: .center, endPoint: .bottom)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
@@ -308,14 +321,6 @@ struct StarField: View {
         .allowsHitTesting(false)
         .onAppear { visible = true }
         .onDisappear { visible = false }
-    }
-}
-
-/** the gradient text used for the greeting dot and brand */
-struct AccentDot: View {
-    @EnvironmentObject var store: AppStore
-    var body: some View {
-        Text(".").foregroundStyle(store.accentInk)
     }
 }
 

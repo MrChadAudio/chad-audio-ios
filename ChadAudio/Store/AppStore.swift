@@ -45,6 +45,7 @@ enum Route: Hashable {
     case genre(id: String)
     case favorites
     case recent
+    case settings(SettingsPage)
 }
 
 @MainActor

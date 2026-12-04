@@ -33,6 +33,17 @@ let GENRES: [Genre] = [
     Genre(id: "remix", name: "Remixes", sub: "Neu gedacht", q: "best remixes", colors: ["#9333ea", "#22d3ee"], icon: "opticaldisc"),
 ]
 
+/** the colours of a genre (grey while the app itself is kept in black and white) */
+struct GenreFill: View {
+    @EnvironmentObject var store: AppStore
+    var genre: Genre
+    var body: some View {
+        LinearGradient(colors: genre.colors.map { Color(hex: $0) }, startPoint: .topLeading, endPoint: .bottomTrailing)
+            .overlay(Color.black.opacity(0.12))
+            .saturation(store.coverSaturation)
+    }
+}
+
 struct GenreTile: View {
     @EnvironmentObject var store: AppStore
     var genre: Genre
@@ -40,23 +51,20 @@ struct GenreTile: View {
 
     var body: some View {
         Button { store.open(.genre(id: genre.id)) } label: {
-            // clean white liquid glass
             ZStack(alignment: .bottomLeading) {
-                LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.05)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                GenreFill(genre: genre)
                 Image(systemName: genre.icon)
-                    .font(.system(size: height * 0.5, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.16))
-                    .rotationEffect(.degrees(18))
-                    .offset(x: 12, y: 10)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L(genre.name)).font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
-                    Text(L(genre.sub)).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
-                }
-                .padding(12)
+                    .font(.system(size: height * 0.46, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.28))
+                    .rotationEffect(.degrees(16))
+                    .offset(x: 8, y: -2)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                Text(L(genre.name)).font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .padding(12)
             }
             .frame(height: height)
-            .glass(18)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(PressScale())
     }
@@ -89,18 +97,17 @@ struct GenreView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 ZStack(alignment: .bottomLeading) {
-                    LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.04)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    GenreFill(genre: g)
                     Image(systemName: g.icon).font(.system(size: 120, weight: .bold)).foregroundStyle(.white.opacity(0.14))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing).padding(.trailing, 10)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("GENRE").font(.system(size: 11, weight: .bold)).tracking(1.4).foregroundStyle(.white.opacity(0.75))
-                        Text(L(g.name)).font(.system(size: 34, weight: .heavy))
+                        Text(L(g.name)).font(.system(size: 34, weight: .bold))
                         Text(L(g.sub)).font(.system(size: 15)).foregroundStyle(.white.opacity(0.85))
                     }
                     .padding(20)
                 }
                 .frame(height: 200)
-                .glass(26)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .padding(.horizontal, 18)
 
                 Loadable(key: "g:songs:\(g.q)") {
@@ -111,7 +118,7 @@ struct GenreView: View {
                             PillButton(title: L("Abspielen"), icon: "play.fill", primary: true) { store.playList(list) }
                             PillButton(title: "Shuffle", icon: "shuffle") { store.playList(list.shuffled()) }
                         }
-                        SectionHeader(title: L("Top-Songs"), icon: "music.note")
+                        SectionHeader(title: L("Top-Songs"))
                         LazyVStack(spacing: 10) {
                             ForEach(Array(list.enumerated()), id: \.element.id) { i, t in TrackRow(track: t, list: list, index: i) }
                         }
@@ -123,7 +130,7 @@ struct GenreView: View {
                     try await YouTubeAPI.shared.search(g.q + " playlist", kind: .playlists).playlists
                 } content: { (list: [YtPlaylistRef]) in
                     if !list.isEmpty {
-                        Shelf(title: "Playlists", icon: "music.note.list") {
+                        Shelf(title: "Playlists") {
                             ForEach(list.prefix(16)) { p in PlaylistCard(pl: p) }
                         }
                     }
@@ -134,7 +141,7 @@ struct GenreView: View {
         }
         .pausesBackdrop()
         .scrollIndicators(.hidden)
-        .navigationTitle(L(g.name))
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

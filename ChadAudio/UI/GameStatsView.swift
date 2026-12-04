@@ -113,10 +113,7 @@ struct GameStatsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 VStack(alignment: .leading, spacing: 8) {
-                    PageTitle(title: L("Game-Statistik"), eyebrow: L("Lyrics Game")).padding(.top, 12)
-                    Text(L("Deine Genauigkeit, alle gespielten Songs und deine besten Läufe."))
-                        .font(.system(size: 13.5)).foregroundStyle(DS.C.text2)
-                        .padding(.horizontal, 18)
+                    PageTitle(title: L("Lyrics Game")).padding(.top, 12)
                 }
 
                 HStack(spacing: 10) {
@@ -133,8 +130,8 @@ struct GameStatsView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 14).frame(height: 46)
-                .glass(23)
+                .padding(.horizontal, 12).frame(height: 46)
+                .glass(14)
                 .padding(.horizontal, 18)
 
                 if !query.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -157,7 +154,7 @@ struct GameStatsView: View {
                 .padding(.horizontal, 18)
 
                 VStack(alignment: .leading, spacing: 10) {
-                    SectionHeader(title: L("Deine Songs"), icon: "trophy.fill")
+                    SectionHeader(title: L("Deine Songs"))
                     if songs.isEmpty {
                         HStack(spacing: 12) {
                             Image(systemName: "gamecontroller.fill").font(.system(size: 20)).foregroundStyle(store.accentInk)
@@ -222,11 +219,11 @@ struct GameStatsView: View {
                     .glass(DS.R.md)
             }
             if !mine.isEmpty {
-                SectionHeader(title: L("Deine Songs"), icon: "music.note.list")
+                SectionHeader(title: L("Deine Songs"))
                 hitList(mine, bestOf)
             }
             if !more.isEmpty {
-                SectionHeader(title: "YouTube", icon: "magnifyingglass")
+                SectionHeader(title: "YouTube")
                 hitList(Array(more.prefix(20)), bestOf)
             }
         }
@@ -276,7 +273,6 @@ private struct GSHit: View {
         let p = prettify(track)
         HStack(spacing: 12) {
             CoverImage(id: track.id, radius: DS.R.xs).frame(width: 46, height: 46).saturation(store.coverSaturation)
-                .overlay(RoundedRectangle(cornerRadius: DS.R.xs, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
             VStack(alignment: .leading, spacing: 2) {
                 Text(p.title).font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
                 Text(best.map { "\(GS_LABEL[$0.diff] ?? "") · \(Int(($0.p * 100).rounded(.down))) % · \(gsPct($0.a))" } ?? p.artist)
@@ -304,13 +300,13 @@ private struct GSCard: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(store.accentInk)
-                Text(label.uppercased()).font(DS.F.eyebrow).tracking(1.1).foregroundStyle(DS.C.text2).lineLimit(1).minimumScaleFactor(0.8)
+                Text(label).font(DS.F.eyebrow).foregroundStyle(DS.C.text2).lineLimit(1).minimumScaleFactor(0.8)
             }
             HStack(spacing: 8) {
                 if let art {
                     CoverImage(id: art, radius: 6).frame(width: 28, height: 28).saturation(store.coverSaturation)
                 }
-                Text(value).font(.system(size: art == nil ? 24 : 16, weight: .heavy)).kerning(-0.5)
+                Text(value).font(.system(size: art == nil ? 28 : 16, weight: .bold)).kerning(-0.5)
                     .lineLimit(art == nil ? 1 : 2).minimumScaleFactor(0.6)
             }
             .frame(minHeight: 34, alignment: .leading)
@@ -338,17 +334,15 @@ private struct GSRow: View {
             Text("\(n)").font(.system(size: 13, weight: .heavy).monospacedDigit()).foregroundStyle(DS.C.text2)
                 .frame(width: 18).padding(.top, 15)
             CoverImage(id: song.track.id, radius: DS.R.xs).frame(width: 46, height: 46).saturation(store.coverSaturation)
-                .overlay(RoundedRectangle(cornerRadius: DS.R.xs, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
             VStack(alignment: .leading, spacing: 6) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(p.title).font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
                             .foregroundStyle(isCur ? store.accentInk : DS.C.text)
                         if let rank {
-                            Text(rank.uppercased()).font(.system(size: 8.5, weight: .heavy)).tracking(0.8)
+                            Text(rank).font(.system(size: 11, weight: .semibold))
                                 .padding(.horizontal, 5).padding(.vertical, 2)
                                 .background(Capsule().fill(Color.white.opacity(0.12)))
-                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.2), lineWidth: 0.6))
                         }
                     }
                     Text(p.artist).font(DS.F.sub).foregroundStyle(DS.C.text2).lineLimit(1)

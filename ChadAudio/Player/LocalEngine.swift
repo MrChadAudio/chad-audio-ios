@@ -691,6 +691,7 @@ final class LocalEngine {
         }
         beatLock()
         if riser.busy {
+            if !playing || !(store?.settings.riser ?? true) { riser.cancel() }
             riser.tick(now, dt)
             guardPeaks()
         }
@@ -1051,6 +1052,8 @@ final class LocalEngine {
         guard len > 1.2 else { return }
         riser.arm(start: t.t0 + end - len, end: t.t0 + end, beats: beats,
                   level: min(-9, p.anA.lvlAvg) - (p.strategy == .atmos ? 9 : 5), key: p.anB.songKey?.key)
+        // here the moment is certain from the start
+        if p.strategy == .atmos { riser.fix(end: t.t0 + end) }
     }
 
     /** plays the mix controller through in advance: seconds from the start of the mix to the bass swap */
@@ -1119,7 +1122,13 @@ final class LocalEngine {
             let db = p.anA.downbeat(atOrAfter: A.position + 0.03)
             let wait = max(0, min(bar, (db - A.position) / max(0.1, A.speed)))
             tr?.swapPending = true
-            riser.fix(end: now + wait)
+            // the same downbeat on the device clock, so the crash hits to the sample
+            var hit = now + wait
+            if let nt = A.player.lastRenderTime, nt.isHostTimeValid {
+                let exact = AVAudioTime.seconds(forHostTime: nt.hostTime) + wait
+                if abs(exact - hit) < 0.1 { hit = exact }
+            }
+            riser.fix(end: hit)
             at(el + wait) { [weak self] in self?.doSwap(w) }
             return
         }
@@ -1224,7 +1233,7 @@ final class LocalEngine {
 
     private func finishTail() {
         guard let t = tr else { return }
-        riser.stop()
+        if t.swapped { riser.stop() } else { riser.cancel() }
         if !t.committed { commit() }
         tr = nil
         plan = nil
@@ -1280,7 +1289,7 @@ final class LocalEngine {
     /** stop a running transition right now (skip, seek, pause) */
     private func abortTransition(keepNew: Bool) {
         guard let t = tr else { return }
-        riser.stop()
+        riser.cancel()
         tr = nil
         plan = nil
         trGen += 1

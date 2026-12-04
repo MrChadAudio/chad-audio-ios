@@ -10,7 +10,7 @@ final class FrameRate: ObservableObject {
 }
 
 /// Central design tokens (colours, glass, radii, spacing, type, motion).
-/// Direction: dark anthracite, real backdrop-blur glass, calm lavender accent – like the desktop app.
+/// Direction: the artwork gives the colour, content lies flat, only what floats above it is glass.
 enum DS {
     // MARK: colours
     enum C {
@@ -55,18 +55,18 @@ enum DS {
         static let lg: CGFloat = 16
         static let xl: CGFloat = 24
         static let page: CGFloat = 18     // horizontal page gutter
-        static let section: CGFloat = 28  // space between home sections
+        static let section: CGFloat = 36  // space between home sections
     }
 
     // MARK: type
     enum F {
-        static let display = Font.system(size: 34, weight: .heavy)
-        static let title = Font.system(size: 22, weight: .heavy)
-        static let section = Font.system(size: 20, weight: .bold)
+        static let display = Font.system(size: 34, weight: .bold)
+        static let title = Font.system(size: 22, weight: .bold)
+        static let section = Font.system(size: 22, weight: .bold)
         static let body = Font.system(size: 15, weight: .semibold)
         static let sub = Font.system(size: 13)
         static let caption = Font.system(size: 12, weight: .medium)
-        static let eyebrow = Font.system(size: 11, weight: .bold)
+        static let eyebrow = Font.system(size: 13, weight: .semibold)
     }
 
     // MARK: motion
@@ -74,24 +74,6 @@ enum DS {
         static let quick = Animation.easeOut(duration: 0.18)
         static let smooth = Animation.easeInOut(duration: 0.28)
         static let spring = Animation.spring(response: 0.38, dampingFraction: 0.84)
-    }
-}
-
-/// small "status" label: green dot while playing, accent otherwise
-struct StatusPill: View {
-    @EnvironmentObject var store: AppStore
-    var text: String
-    var live: Bool
-    var body: some View {
-        HStack(spacing: 6) {
-            if live {
-                EqBars(playing: store.playing, color: DS.C.live).scaleEffect(0.8)
-            } else {
-                Circle().fill(store.accentInk.opacity(0.9)).frame(width: 6, height: 6)
-            }
-            Text(text.uppercased()).font(DS.F.eyebrow).tracking(1.2)
-                .foregroundStyle(live ? DS.C.live : store.accentInk)
-        }
     }
 }
 

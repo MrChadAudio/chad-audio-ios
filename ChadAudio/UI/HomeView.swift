@@ -34,30 +34,31 @@ struct HomeView: View {
         let featured = store.current ?? seed
         ScrollView {
             VStack(alignment: .leading, spacing: DS.S.section) {
-                BrandHeader()
-                    .padding(.horizontal, DS.S.page)
-                    .padding(.top, 8)
-                    .padding(.bottom, -10)
-                VStack(alignment: .leading, spacing: 4) {
-                    EyebrowText(text: todayString())
-                    HStack(spacing: 0) {
-                        Text(greeting()).font(DS.F.display).kerning(-1.1)
-                        AccentDot().font(DS.F.display)
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        EyebrowText(text: todayString())
+                        Text(greeting()).font(DS.F.display).lineLimit(1).minimumScaleFactor(0.6)
+                        Text(L(chadQuoteOfLaunch)).font(.system(size: 16)).foregroundStyle(DS.C.text2)
                     }
-                    .lineLimit(1).minimumScaleFactor(0.6)
-                    Text("„\(L(chadQuoteOfLaunch))“")
-                        .font(.system(size: 16, weight: .semibold))
-                        .italic()
-                        .foregroundStyle(DS.C.text2)
-                        .padding(.top, 2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { store.tab = .settings } label: {
+                        Image("ChadFace").resizable().scaledToFill()
+                            .scaleEffect(1.38, anchor: UnitPoint(x: 0.42, y: 0.56))
+                            .frame(width: 44, height: 44)
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(PressScale())
+                    .accessibilityLabel(L("Einstellungen"))
                 }
                 .padding(.horizontal, DS.S.page)
+                .padding(.top, 12)
+                .padding(.bottom, -14)
 
                 if let s = featured { HeroCard(track: s) } else { WelcomeCard() }
 
                 let listTracks = recent.filter { $0.id != featured?.id }
                 if !listTracks.isEmpty {
-                    SongListCard(title: L("Zuletzt gespielt"), tracks: Array(listTracks.prefix(3)), list: listTracks)
+                    SongListCard(title: L("Zuletzt gespielt"), tracks: Array(listTracks.prefix(4)), list: listTracks)
                 }
 
                 Loadable(key: seed.map { "fy:\($0.id)" } ?? "fy:new") {
@@ -65,26 +66,25 @@ struct HomeView: View {
                     return try await YouTubeAPI.shared.search("new music friday 2026", kind: .songs).tracks
                 } content: { (list: [Track]) in
                     Shelf(title: seed != nil ? L("Für dich") : L("Neu & empfohlen"),
-                          eyebrow: seed.map { L("Weil du {artist} gehört hast", ["artist": prettify($0).artist]) } ?? L("Empfohlen"),
-                          icon: "sparkles") {
+                          eyebrow: seed.map { L("Weil du {artist} gehört hast", ["artist": prettify($0).artist]) } ?? L("Empfohlen")) {
                         ForEach(Array(list.prefix(20).enumerated()), id: \.element.id) { i, t in
-                            TrackCard(track: t, list: Array(list.prefix(20)), index: i, size: 116, mono: true)
+                            TrackCard(track: t, list: Array(list.prefix(20)), index: i, size: 150, mono: true)
                         }
                     }
                 } placeholder: {
-                    Shelf(title: L("Für dich"), icon: "sparkles") { SkeletonCards(size: 116) }
+                    Shelf(title: L("Für dich")) { SkeletonCards(size: 150) }
                 }
 
                 if recent.count > 3 {
-                    Shelf(title: L("Verlauf"), icon: "clock.arrow.circlepath", actionTitle: L("Alle"), action: { store.open(.recent) }) {
-                        ForEach(Array(recent.enumerated()), id: \.element.id) { i, t in TrackCard(track: t, list: recent, index: i, size: 116, mono: true) }
+                    Shelf(title: L("Verlauf"), actionTitle: L("Alle"), action: { store.open(.recent) }) {
+                        ForEach(Array(recent.enumerated()), id: \.element.id) { i, t in TrackCard(track: t, list: recent, index: i, size: 150, mono: true) }
                     }
                 }
 
                 if !store.favorites.isEmpty {
                     let favs = Array(store.favorites.prefix(20))
-                    Shelf(title: L("Deine Lieblingssongs"), icon: "heart.fill", actionTitle: L("Alle"), action: { store.open(.favorites) }) {
-                        ForEach(Array(favs.enumerated()), id: \.element.id) { i, t in TrackCard(track: t, list: store.favorites, index: i, size: 116, mono: true) }
+                    Shelf(title: L("Deine Lieblingssongs"), actionTitle: L("Alle"), action: { store.open(.favorites) }) {
+                        ForEach(Array(favs.enumerated()), id: \.element.id) { i, t in TrackCard(track: t, list: store.favorites, index: i, size: 150, mono: true) }
                     }
                 }
 
@@ -92,48 +92,47 @@ struct HomeView: View {
                     try await YouTubeAPI.shared.search("top hits this week official music video", kind: .songs).tracks
                 } content: { (list: [Track]) in
                     let l = Array(list.prefix(20))
-                    Shelf(title: "Trending Music", eyebrow: L("Gerade angesagt"), icon: "flame.fill") {
-                        ForEach(Array(l.enumerated()), id: \.element.id) { i, t in TrackCard(track: t, list: l, index: i, size: 116, mono: true) }
+                    Shelf(title: "Trending Music", eyebrow: L("Gerade angesagt")) {
+                        ForEach(Array(l.enumerated()), id: \.element.id) { i, t in TrackCard(track: t, list: l, index: i, size: 150, mono: true) }
                     }
                 } placeholder: {
-                    Shelf(title: "Trending Music", icon: "flame.fill") { SkeletonCards(size: 116) }
+                    Shelf(title: "Trending Music") { SkeletonCards(size: 150) }
                 }
 
                 Loadable(key: "home:charts") {
                     try await YouTubeAPI.shared.search("top 50 global charts 2026", kind: .playlists).playlists
                 } content: { (list: [YtPlaylistRef]) in
-                    Shelf(title: L("Entdecken: Charts & Playlists"), icon: "opticaldisc", actionTitle: nil, action: nil) {
-                        ForEach(list.prefix(16)) { pl in PlaylistCard(pl: pl, size: 116, mono: true) }
+                    Shelf(title: L("Entdecken: Charts & Playlists"), actionTitle: nil, action: nil) {
+                        ForEach(list.prefix(16)) { pl in PlaylistCard(pl: pl, size: 150, mono: true) }
                     }
                 } placeholder: {
-                    Shelf(title: L("Entdecken: Charts & Playlists"), icon: "opticaldisc") { SkeletonCards(size: 116) }
+                    Shelf(title: L("Entdecken: Charts & Playlists")) { SkeletonCards(size: 150) }
                 }
 
-                Shelf(title: L("Deine Playlists"), icon: "music.note.list") {
+                Shelf(title: L("Deine Playlists")) {
                     ForEach(store.playlists) { p in
                         Button { store.open(.playlist(id: p.id)) } label: {
                             VStack(alignment: .leading, spacing: 8) {
-                                CardArt(radius: 14) { PlaylistArt(tracks: p.tracks, radius: 14) }
-                                    .frame(width: 116, height: 116).saturation(store.coverSaturation)
-                                Text(p.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).foregroundStyle(Color.ink)
-                                Text("\(p.tracks.count) Songs").font(.system(size: 12.5)).foregroundStyle(Color.dim)
+                                CardArt { PlaylistArt(tracks: p.tracks, radius: 10) }
+                                    .frame(width: 150, height: 150).saturation(store.coverSaturation)
+                                Text(p.name).font(.system(size: 14)).lineLimit(1).foregroundStyle(Color.ink)
+                                Text("\(p.tracks.count) Songs").font(.system(size: 14)).foregroundStyle(Color.dim)
                             }
-                            .frame(width: 116, alignment: .leading)
+                            .frame(width: 150, alignment: .leading)
                         }
                         .buttonStyle(PlainPress())
                     }
                     Button { store.promptNewPlaylist(openAfter: true) } label: {
                         VStack(alignment: .leading, spacing: 8) {
                             ZStack {
-                                RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.03))
-                                RoundedRectangle(cornerRadius: 16).strokeBorder(Color.white.opacity(0.1), lineWidth: 1.5)
-                                Image(systemName: "plus").font(.system(size: 34)).foregroundStyle(store.accentInk)
+                                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.09))
+                                Image(systemName: "plus").font(.system(size: 30, weight: .medium)).foregroundStyle(Color.dim)
                             }
-                            .frame(width: 116, height: 116)
-                            Text(L("Neue Playlist")).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.ink)
-                            Text(L("Erstellen")).font(.system(size: 12.5)).foregroundStyle(Color.dim)
+                            .frame(width: 150, height: 150)
+                            Text(L("Neue Playlist")).font(.system(size: 14)).foregroundStyle(Color.ink)
+                            Text(L("Erstellen")).font(.system(size: 14)).foregroundStyle(Color.dim)
                         }
-                        .frame(width: 116, alignment: .leading)
+                        .frame(width: 150, alignment: .leading)
                     }
                     .buttonStyle(PlainPress())
                 }
@@ -146,75 +145,65 @@ struct HomeView: View {
     }
 }
 
-/** featured song: big square cover, status, title, artist, play + song radio */
+/** featured song: its artwork across the whole width, name and buttons lie on it */
 struct HeroCard: View {
     @EnvironmentObject var store: AppStore
     var track: Track
 
     var body: some View {
         let isCur = store.current?.id == track.id
+        let on = isCur && store.playing
         let p = prettify(track)
-        HStack(alignment: .center, spacing: 16) {
-            CardArt(radius: DS.R.md) { CoverImage(id: track.id, radius: DS.R.md) }
-                .frame(width: 128, height: 128).saturation(store.coverSaturation)
-                // desktop .hero__art: the cover throws light in the accent colour (a shape in a texture, not a live shadow)
-                .background {
-                    RoundedRectangle(cornerRadius: DS.R.md, style: .continuous).fill(Color.black.opacity(0.4))
-                        .shadow(color: store.accentColor.opacity(store.colorful ? 0.55 : 0.2), radius: 22, y: 12)
-                        .padding(50).drawingGroup().padding(-50)
-                        .allowsHitTesting(false)
-                }
-                .id(track.id).transition(.opacity)
-            VStack(alignment: .leading, spacing: 6) {
-                StatusPill(text: isCur ? (store.playing ? L("Wird abgespielt") : L("Pausiert")) : L("Weiterhören"),
-                           live: isCur && store.playing)
-                Text(p.title).font(.system(size: 20, weight: .heavy)).kerning(-0.5).lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(p.artist).font(.system(size: 14)).foregroundStyle(DS.C.text2).lineLimit(1)
-                HStack(spacing: 8) {
-                    Button { isCur ? store.toggle() : store.playList([track]) } label: {
-                        Image(systemName: isCur && store.playing ? "pause.fill" : "play.fill")
-                            .font(.system(size: 15, weight: .bold)).foregroundStyle(.black)
-                            .contentTransition(.symbolEffect(.replace))
-                            .frame(width: 40, height: 40)
-                            .glassButton(Circle(), tint: .white.opacity(0.92)) {
-                                Circle().fill(LinearGradient(colors: [.white, Color(white: 0.91)], startPoint: .top, endPoint: .bottom))
-                            }
-                            .shadow(color: store.accentColor.opacity(store.colorful ? 0.75 : 0.45), radius: 12, y: 4)
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        CoverImage(id: track.id, radius: 0, big: true)
+            .saturation(store.coverSaturation)
+            .aspectRatio(1.02, contentMode: .fit)
+            .id(track.id).transition(.opacity)
+            .overlay {
+                LinearGradient(stops: [.init(color: .clear, location: 0.4), .init(color: .black.opacity(0.55), location: 0.72), .init(color: .black.opacity(0.85), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .overlay(alignment: .bottom) {
+                HStack(alignment: .bottom, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(isCur ? (on ? L("Wird abgespielt") : L("Pausiert")) : L("Weiterhören"))
+                            .font(DS.F.eyebrow).foregroundStyle(.white.opacity(0.75))
+                        Text(p.title).font(.system(size: 26, weight: .bold)).lineLimit(2).minimumScaleFactor(0.8)
+                        Text(p.artist).font(.system(size: 16)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
                     }
-                    .accessibilityLabel(isCur && store.playing ? L("Pause") : L("Abspielen"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     Button { Task { await store.songRadio(track) } } label: {
-                        Label(L("Song-Radio"), systemImage: "dot.radiowaves.left.and.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .lineLimit(1)
-                            .padding(.horizontal, 12).frame(height: 40).glass(20)
+                        Image(systemName: "dot.radiowaves.left.and.right")
+                            .font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 46, height: 46)
+                            .glassButton(Circle()) { Circle().fill(Material.ultraThinMaterial) }
                     }
-                    .foregroundStyle(DS.C.text)
+                    .accessibilityLabel(L("Song-Radio"))
+                    Button { isCur ? store.toggle() : store.playList([track]) } label: {
+                        Image(systemName: on ? "pause.fill" : "play.fill")
+                            .font(.system(size: 20, weight: .bold)).foregroundStyle(.black)
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(width: 54, height: 54)
+                            .background(Circle().fill(.white))
+                    }
+                    .accessibilityLabel(on ? L("Pause") : L("Abspielen"))
                 }
                 .buttonStyle(PressScale())
-                .padding(.top, 4)
+                .padding(18)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(14)
-        .background {
-            BlurredCover(id: track.id, amount: 0.16, saturation: store.colorful ? 1.6 : 0)
-                .scaleEffect(1.3).opacity(0.35)
-                .clipShape(RoundedRectangle(cornerRadius: DS.R.xl, style: .continuous))
-        }
-        .glass(DS.R.xl, lifted: true)
-        .overlay {
-            if isCur && store.mixFx != nil {
-                MixFxOverlay(radius: DS.R.xl, variant: .card, rippleAt: UnitPoint(x: 0.22, y: 0.5), rippleBase: 60)
-                    .transition(.opacity)
+            .clipShape(shape)
+            .overlay {
+                if isCur && store.mixFx != nil {
+                    MixFxOverlay(radius: 24, variant: .card).transition(.opacity)
+                }
             }
-        }
-        .padding(.horizontal, DS.S.page)
-        .animation(DS.A.smooth, value: track.id)
+            .contentShape(shape)
+            .onTapGesture { Haptics.touch(); if isCur { store.nowPlayingOpen = true } else { store.playList([track]) } }
+            .padding(.horizontal, DS.S.page)
+            .animation(DS.A.smooth, value: track.id)
     }
 }
 
-/** compact glass song list: small cover, title, artist, play button */
 struct SongListCard: View {
     @EnvironmentObject var store: AppStore
     var title: String
@@ -222,41 +211,13 @@ struct SongListCard: View {
     var list: [Track]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: title, icon: "clock.arrow.circlepath", actionTitle: L("Alle"), action: { store.open(.recent) })
-            VStack(spacing: 0) {
-                ForEach(Array(tracks.enumerated()), id: \.element.id) { i, t in
-                    let p = prettify(t)
-                    let isCur = store.current?.id == t.id
-                    HStack(spacing: 12) {
-                        CoverImage(id: t.id, radius: DS.R.xs).frame(width: 46, height: 46).saturation(store.coverSaturation)
-                            .overlay(RoundedRectangle(cornerRadius: DS.R.xs, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(p.title).font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
-                                .foregroundStyle(isCur ? store.accentInk : DS.C.text)
-                            Text(p.artist).font(DS.F.sub).foregroundStyle(DS.C.text2).lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: isCur && store.playing ? "pause.fill" : "play.fill")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(DS.C.text)
-                            .frame(width: 32, height: 32)
-                            .background(Circle().fill(Color.white.opacity(0.1)))
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .contentShape(Rectangle())
-                    .onTapGesture { Haptics.touch();
-                        if isCur { store.toggle() }
-                        else if let idx = list.firstIndex(where: { $0.id == t.id }) { store.playList(list, start: idx) }
-                    }
-                    .contextMenu { TrackMenuItems(track: t) }
-                    if i < tracks.count - 1 {
-                        Rectangle().fill(DS.C.hairline).frame(height: 0.5).padding(.leading, 70)
-                    }
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: title, actionTitle: L("Alle"), action: { store.open(.recent) })
+            VStack(spacing: 10) {
+                ForEach(tracks) { t in
+                    TrackRow(track: t, list: list, index: list.firstIndex { $0.id == t.id } ?? 0)
                 }
             }
-            .padding(.vertical, 4)
-            .glass(DS.R.lg)
         }
         .padding(.horizontal, DS.S.page)
     }
@@ -268,7 +229,7 @@ struct WelcomeCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 Image("ChadFace").resizable().scaledToFill().frame(width: 54, height: 54).clipShape(Circle())
-                Text(L("Willkommen bei Chad Audio Pro").uppercased()).font(.system(size: 11, weight: .bold)).tracking(1.3).foregroundStyle(store.accentInk)
+                Text(L("Willkommen bei Chad Audio Pro")).font(DS.F.eyebrow).foregroundStyle(Color.dim)
             }
             Text(L("Deine Musik. In einem neuen Licht.")).font(.system(size: 24, weight: .heavy))
             Text(L("Suche nach Songs, Künstlern und Playlists – und erlebe jeden Track in drei Modi: Normal, Slowed + Reverb und Nightcore."))
@@ -290,27 +251,3 @@ struct WelcomeCard: View {
     }
 }
 
-struct QuickTile: View {
-    @EnvironmentObject var store: AppStore
-    var track: Track
-    var list: [Track]
-    var index: Int
-    var body: some View {
-        let isCur = store.current?.id == track.id
-        let p = prettify(track)
-        HStack(spacing: 10) {
-            CoverImage(id: track.id, radius: 0).frame(width: 52, height: 52)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(p.title).font(.system(size: 13, weight: .semibold)).lineLimit(2)
-                    .foregroundStyle(isCur ? store.accentInk : Color.ink)
-            }
-            Spacer(minLength: 0)
-            if isCur { EqBars(playing: store.playing, color: store.accentInk).padding(.trailing, 8) }
-        }
-        .frame(height: 52)
-        .glass(12)
-        .contentShape(Rectangle())
-        .onTapGesture { Haptics.touch(); isCur ? store.toggle() : store.playList(list, start: index) }
-        .contextMenu { TrackMenuItems(track: track) }
-    }
-}

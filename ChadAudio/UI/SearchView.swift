@@ -29,8 +29,8 @@ struct SearchView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 14).frame(height: 46)
-                .glass(23)
+                .padding(.horizontal, 12).frame(height: 46)
+                .glass(14)
 
                 if !query.isEmpty && !focused {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -120,16 +120,16 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: 26) {
             if !store.recentSearches.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    SectionHeader(title: L("Zuletzt gesucht"), icon: "clock", actionTitle: L("Löschen"), action: { store.recentSearches = [] })
+                    SectionHeader(title: L("Zuletzt gesucht"), actionTitle: L("Löschen"), action: { store.recentSearches = [] })
                     FlowChips(items: store.recentSearches) { submit($0) }
                 }
                 .padding(.horizontal, 18)
             }
             VStack(alignment: .leading, spacing: 12) {
-                SectionHeader(title: L("Genres entdecken"), icon: "square.grid.2x2")
+                SectionHeader(title: L("Genres entdecken"))
                     .padding(.horizontal, 18)
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                    ForEach(GENRES) { g in GenreTile(genre: g, height: 84) }
+                    ForEach(GENRES) { g in GenreTile(genre: g, height: 100) }
                 }
                 .padding(.horizontal, 18)
             }
@@ -143,7 +143,7 @@ struct SearchView: View {
                 try await YouTubeAPI.shared.video(vid)
             } content: { (t: Track) in
                 VStack(alignment: .leading, spacing: 12) {
-                    SectionHeader(title: L("YouTube-Link"), icon: "link")
+                    SectionHeader(title: L("YouTube-Link"))
                     TrackRow(track: t, list: [t], index: 0)
                 }
                 .padding(.horizontal, 18)
@@ -182,7 +182,7 @@ private struct SearchResults: View {
                             PillButton(title: L("Abspielen"), icon: "play.fill", primary: true) { store.playList(r.tracks) }
                             PillButton(title: "Shuffle", icon: "shuffle") { store.playList(r.tracks.shuffled()) }
                         }
-                        SectionHeader(title: "Songs", icon: "music.note")
+                        SectionHeader(title: "Songs")
                         LazyVStack(spacing: 10) {
                             ForEach(Array(shown.enumerated()), id: \.element.id) { i, t in
                                 TrackRow(track: t, list: shown, index: i)
@@ -198,7 +198,7 @@ private struct SearchResults: View {
                         }
                         .padding(.horizontal, 18)
                     } else {
-                        Shelf(title: L("Künstler"), icon: "person.2.fill") {
+                        Shelf(title: L("Künstler")) {
                             ForEach(r.artists.prefix(12)) { a in ArtistCircle(a: a) }
                         }
                     }
@@ -210,7 +210,7 @@ private struct SearchResults: View {
                         }
                         .padding(.horizontal, 18)
                     } else {
-                        Shelf(title: "Playlists", icon: "music.note.list") {
+                        Shelf(title: "Playlists") {
                             ForEach(r.playlists.prefix(16)) { p in PlaylistCard(pl: p) }
                         }
                     }
