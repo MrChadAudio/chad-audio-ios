@@ -130,6 +130,8 @@ struct NowPlayingView: View {
     // goes away (the removal spring after a drag used to settle slowly at the bottom – a visible hang)
     @State private var shut: CGFloat = 0
     @State private var closing = false
+    @State private var game: GSLaunch? = nil
+    @State private var gameLoading = false
 
     var body: some View {
         if let t = store.current {
@@ -175,6 +177,11 @@ struct NowPlayingView: View {
                 let d = closesPlayer(v) ? v.translation.height : 0
                 if d > 140 || (d > 0 && v.predictedEndTranslation.height > 380) { close(from: d) }
             })
+            .fullScreenCover(item: $game) { g in
+                LyricsGameView(lines: g.lines, trackId: g.track.id)
+                    .environmentObject(store)
+                    .environmentObject(store.clock)
+            }
         }
     }
 
@@ -354,14 +361,39 @@ struct NowPlayingView: View {
     }
 
     private var bottomBar: some View {
-        HStack {
-            tabButton(.lyrics, "quote.bubble", "Lyrics")
-            Spacer()
-            AirPlayButton().frame(width: 44, height: 44)
-            Spacer()
-            tabButton(.queue, "list.bullet", L("Warteschlange"))
+        // four equal places, so the row stays centred
+        HStack(spacing: 0) {
+            tabButton(.lyrics, "quote.bubble", "Lyrics").frame(maxWidth: .infinity)
+            gameButton.frame(maxWidth: .infinity)
+            AirPlayButton().frame(width: 44, height: 44).frame(maxWidth: .infinity)
+            tabButton(.queue, "list.bullet", L("Warteschlange")).frame(maxWidth: .infinity)
         }
-        .padding(.horizontal, 30)
+    }
+
+    /** opens the lyrics game with the playing song */
+    private var gameButton: some View {
+        Button {
+            guard !gameLoading, let t = store.current else { return }
+            gameLoading = true
+            Task {
+                let g = await GSLaunch.load(t, store)
+                gameLoading = false
+                if store.nowPlayingOpen { game = g }
+            }
+        } label: {
+            ZStack {
+                if gameLoading {
+                    ProgressView().tint(.white)
+                } else {
+                    Image(systemName: "gamecontroller.fill").font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.65))
+                }
+            }
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScale())
+        .accessibilityLabel(L("Lyrics Game"))
     }
 
     /** opens the lyrics / the queue; a second tap brings the artwork back */
@@ -527,7 +559,6 @@ struct LyricsPanel: View {
     @State private var error = ""
     @State private var userScrolled = Date.distantPast
     @State private var cinema = false
-    @State private var game = false
     @EnvironmentObject var clock: PlaybackClock
 
     var body: some View {
@@ -568,22 +599,14 @@ struct LyricsPanel: View {
         default:
             if !lines.isEmpty {
                 VStack(spacing: 4) {
-                    HStack(spacing: 8) {
-                        pill(L("Game"), "gamecontroller.fill") { game = true }
-                        if store.settings.lyricsCinema {
-                            pill(L("Kino"), "film") { cinema = true }
-                        }
-                        Spacer()
+                    if store.settings.lyricsCinema {
+                        pill(L("Kino"), "film") { cinema = true }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     synced
                 }
                     .fullScreenCover(isPresented: $cinema) {
                         CinemaLyricsView(lines: lines)
-                            .environmentObject(store)
-                            .environmentObject(clock)
-                    }
-                    .fullScreenCover(isPresented: $game) {
-                        LyricsGameView(lines: lines, trackId: store.current?.id ?? "")
                             .environmentObject(store)
                             .environmentObject(clock)
                     }

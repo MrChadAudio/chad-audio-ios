@@ -145,7 +145,7 @@ struct HomeView: View {
     }
 }
 
-/** featured song: its artwork across the whole width, name and buttons lie on it */
+/** featured song: a small artwork, name and buttons next to it */
 struct HeroCard: View {
     @EnvironmentObject var store: AppStore
     var track: Track
@@ -154,53 +154,51 @@ struct HeroCard: View {
         let isCur = store.current?.id == track.id
         let on = isCur && store.playing
         let p = prettify(track)
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-        CoverImage(id: track.id, radius: 0, big: true)
-            .saturation(store.coverSaturation)
-            .aspectRatio(1.02, contentMode: .fit)
-            .id(track.id).transition(.opacity)
-            .overlay {
-                LinearGradient(stops: [.init(color: .clear, location: 0.4), .init(color: .black.opacity(0.55), location: 0.72), .init(color: .black.opacity(0.85), location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-            }
-            .overlay(alignment: .bottom) {
-                HStack(alignment: .bottom, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(isCur ? (on ? L("Wird abgespielt") : L("Pausiert")) : L("Weiterhören"))
-                            .font(DS.F.eyebrow).foregroundStyle(.white.opacity(0.75))
-                        Text(p.title).font(.system(size: 26, weight: .bold)).lineLimit(2).minimumScaleFactor(0.8)
-                        Text(p.artist).font(.system(size: 16)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    Button { Task { await store.songRadio(track) } } label: {
-                        Image(systemName: "dot.radiowaves.left.and.right")
-                            .font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
-                            .frame(width: 46, height: 46)
-                            .glassButton(Circle()) { Circle().fill(Material.ultraThinMaterial) }
-                    }
-                    .accessibilityLabel(L("Song-Radio"))
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        HStack(spacing: 16) {
+            CoverImage(id: track.id, radius: 12, big: true)
+                .saturation(store.coverSaturation)
+                .frame(width: 124, height: 124)
+                .id(track.id).transition(.opacity)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(isCur ? (on ? L("Wird abgespielt") : L("Pausiert")) : L("Weiterhören"))
+                    .font(DS.F.eyebrow).foregroundStyle(DS.C.text2)
+                Text(p.title).font(.system(size: 19, weight: .bold)).lineLimit(1).minimumScaleFactor(0.85).padding(.top, 3)
+                Text(p.artist).font(.system(size: 15)).foregroundStyle(DS.C.text2).lineLimit(1)
+                Spacer(minLength: 8)
+                HStack(spacing: 10) {
                     Button { isCur ? store.toggle() : store.playList([track]) } label: {
                         Image(systemName: on ? "pause.fill" : "play.fill")
-                            .font(.system(size: 20, weight: .bold)).foregroundStyle(.black)
+                            .font(.system(size: 16, weight: .bold)).foregroundStyle(.black)
                             .contentTransition(.symbolEffect(.replace))
-                            .frame(width: 54, height: 54)
+                            .frame(width: 44, height: 44)
                             .background(Circle().fill(.white))
                     }
                     .accessibilityLabel(on ? L("Pause") : L("Abspielen"))
+                    Button { Task { await store.songRadio(track) } } label: {
+                        Image(systemName: "dot.radiowaves.left.and.right")
+                            .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(Circle().fill(Color.white.opacity(0.16)))
+                    }
+                    .accessibilityLabel(L("Song-Radio"))
                 }
                 .buttonStyle(PressScale())
-                .padding(18)
             }
-            .clipShape(shape)
-            .overlay {
-                if isCur && store.mixFx != nil {
-                    MixFxOverlay(radius: 24, variant: .card).transition(.opacity)
-                }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 120)
+        }
+        .padding(12)
+        .background(shape.fill(Color.white.opacity(0.1)))
+        .overlay {
+            if isCur && store.mixFx != nil {
+                MixFxOverlay(radius: 22, variant: .card).transition(.opacity)
             }
-            .contentShape(shape)
-            .onTapGesture { Haptics.touch(); if isCur { store.nowPlayingOpen = true } else { store.playList([track]) } }
-            .padding(.horizontal, DS.S.page)
-            .animation(DS.A.smooth, value: track.id)
+        }
+        .contentShape(shape)
+        .onTapGesture { Haptics.touch(); if isCur { store.nowPlayingOpen = true } else { store.playList([track]) } }
+        .padding(.horizontal, DS.S.page)
+        .animation(DS.A.smooth, value: track.id)
     }
 }
 
