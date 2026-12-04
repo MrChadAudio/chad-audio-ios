@@ -1,0 +1,16 @@
+import Foundation
+for n in 0..<5 {
+    let d = try! Data(contentsOf: URL(fileURLWithPath: "Preview/feat\(n).bin"))
+    let f = d.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+    let t0 = Date()
+    let m = BeatMap.make(low: Array(f[0..<(f.count / 2)]), high: Array(f[(f.count / 2)...]), fps: 44100.0 / 256)!
+    print(n, "bpm", m.bpm, "fit", m.fit, "beat40", m.steps[40 * m.div], "drops", m.drops.map { ($0 * 100).rounded() / 100 }, "ms", Int(Date().timeIntervalSince(t0) * 1000))
+}
+// from a file: kick and snare at 128 bpm from 0.3 s on
+let m = BeatMap.make(URL(fileURLWithPath: "t/click.wav"))!
+let beat = 60.0 / 128
+let errs = m.steps.dropFirst(20).dropLast(20).enumerated().filter { ($0.offset + 20) % m.div == 0 }.map { e -> Int in
+    let g = (e.element - 0.3) / beat
+    return Int(((g - g.rounded()) * beat * 1000).rounded())
+}
+print("file bpm", m.bpm, "fit", m.fit, "worst error ms", errs.map { abs($0) }.max() ?? -1, "drops", m.drops)

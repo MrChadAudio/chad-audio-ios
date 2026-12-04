@@ -11,6 +11,7 @@ def patch(f, *reps):
 patch('App/ChadAudioApp.swift', ('            RootView()\n', '            DemoRoot()\n'))
 patch('UI/NowPlayingView.swift', ('private var tab: NPTab = .cover', 'private var tab: NPTab = DEMO == "lyrics" ? .lyrics : DEMO == "queue" ? .queue : .cover'))
 patch('UI/NowPlayingView.swift', ('            .fullScreenCover(item: $game) { g in\n', '            .task { if DEMO == "pgame" { try? await Task.sleep(nanoseconds: 1_500_000_000); if let t = store.current { game = await GSLaunch.load(t, store) } } }\n            .fullScreenCover(item: $game) { g in\n'))
+patch('UI/LyricsGame.swift', ('        relayout()\n        loadBeat()\n', '        if DEMO.hasPrefix("gamebeat") { map = demoMap(); beatState = map == nil ? .none : .ready }\n        relayout()\n        let c = targets.reduce(into: [NoteKind: Int]()) { $0[$1.kind, default: 0] += 1 }\n        let gaps = zip(targets.dropFirst(), targets).map { $0.t - $1.t }\n        print("GAME notes", targets.count, c, "min gap", gaps.min() ?? 0, "max", gaps.max() ?? 0, "text", targets.filter { !$0.text.isEmpty }.count)\n'))
 patch('UI/LyricsGame.swift',
       ('s.playing', 'DEMO_ON'), ('s.buffering', 'DEMO_OFF'),
       ('        if s.isLocal { return smoothPos', '        if DEMO.hasPrefix("game") { return demoPos(startAt, rate()) }\n        if s.isLocal { return smoothPos'),
@@ -18,12 +19,17 @@ patch('UI/LyricsGame.swift',
       ('        let pr = progOf(pos)\n        if pr > prog', '        demoBot(pos, rt)\n        let pr = progOf(pos)\n        if pr > prog'),
       ('.onAppear { m.open(store) }', '''.onAppear {
             m.open(store)
-            if DEMO == "game" || DEMO == "gameflow" { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { m.start() } }
+            if DEMO == "game" || DEMO == "gamebeat" { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { m.start() } }
         }'''),
       ('        withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) { phase = how }\n',
        '        withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) { phase = how }\n        print("GAME end", how, "judged", stats.judged, "of", targets.filter { $0.kind != .trap }.count, "acc", stats.acc, "lives", stats.lives, "score", stats.score, "best", stats.best)\n'))
 s = io.open(A + 'UI/LyricsGame.swift', encoding='utf-8').read()
 s += '''
+func demoMap() -> BeatMap? {
+    guard let p = ProcessInfo.processInfo.environment["FEAT"], let d = FileManager.default.contents(atPath: p) else { return nil }
+    let f = d.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+    return BeatMap.make(low: Array(f[0..<(f.count / 2)]), high: Array(f[(f.count / 2)...]), fps: 44100.0 / 256)
+}
 extension LyricsGameModel {
     /** plays every word right, to see that each task can be finished */
     func demoBot(_ pos: Double, _ rt: Double) {
@@ -32,7 +38,7 @@ extension LyricsGameModel {
             let dt = (t.t - pos) / rt
             guard dt <= 0.01, t.kind != .trap, !w.held else { continue }
             press(t.lane, at: .zero)
-            if t.kind == .both { press(t.lane2, at: .zero) }
+            if t.kind == .both || t.kind == .drop { press(t.lane2, at: .zero) }
             if t.kind == .swipe { swipe(t.lane, t.dir) }
             print("GAME", t.kind, "dt", Int(dt * 1000), "combo", stats.combo, "x", streakLevel(stats.combo) + 1, "score", stats.score, "shield", stats.shield, "lives", stats.lives)
         }

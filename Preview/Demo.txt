@@ -37,7 +37,7 @@ struct DemoRoot: View {
     private func fill() {
         let now = Date().timeIntervalSince1970 * 1000
         store.settings.language = .de
-        store.settings.gameMode = "keys"
+        store.settings.gameMode = DEMO.hasPrefix("gamebeat") || DEMO == "lset" ? "beat" : "keys"
         store.settings.accent = "auto"
         store.settings.design = nil
         if DEMO == "homewhite" { store.settings.accent = "#ffffff" }
@@ -54,6 +54,7 @@ struct DemoRoot: View {
         case "pgame": store.index = 11; store.duration = 213; DispatchQueue.main.asyncAfter(deadline: .now() + 2) { store.nowPlayingOpen = true }
         case "player", "lyrics", "queue": DispatchQueue.main.asyncAfter(deadline: .now() + 2) { store.nowPlayingOpen = true; store.duration = 262; store.position = 71 }
         case "settings": store.tab = .settings
+        case "lset": store.tab = .settings; store.open(.settings(.lyrics))
         case "look": store.tab = .settings; store.open(.settings(.look))
         case "sound": store.tab = .settings; store.open(.settings(.sound))
         case "library": store.tab = .library

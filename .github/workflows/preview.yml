@@ -15,18 +15,18 @@ jobs:
           if [ -n "$X" ]; then sudo xcode-select -s "$X/Contents/Developer"; fi
           xcodebuild -version
           mkdir -p shots
-      - name: Crash levels
-        continue-on-error: true
+      - name: Beat map
         run: |
-          mkdir -p t && cp Preview/crash.txt t/main.swift && cp ChadAudio/Player/CrashDSP.swift t/
-          swiftc -O t/*.swift -o t/crash && ./t/crash | tee shots/crash.log
+          mkdir -p t && cp Preview/beat.txt t/main.swift && cp ChadAudio/Player/BeatMap.swift t/
+          python3 Preview/click.py t/click.wav
+          swiftc -O t/*.swift -o t/beat && ./t/beat | tee shots/beat.log
       - name: Build
         run: |
           brew install xcodegen
           python3 Preview/prep.py
           xcodegen generate
           xcodebuild -project ChadAudio.xcodeproj -scheme ChadAudio -configuration Debug -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build > xcodebuild.log 2>&1 || true
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 SWIFT_OPTIMIZATION_LEVEL=-O CODE_SIGNING_ALLOWED=NO build > xcodebuild.log 2>&1 || true
           grep -E "error:" -A4 xcodebuild.log | head -150 || true
           grep -q "BUILD SUCCEEDED" xcodebuild.log
       - name: Screenshots
@@ -35,11 +35,14 @@ jobs:
           ID=$(xcrun simctl list devices available | grep -E "iPhone 1[67] Pro \(|iPhone 17 \(|iPhone 16 \(" | tail -1 | grep -oE "[0-9A-F-]{36}")
           xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID" -b > /dev/null
           xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/ChadAudio.app
-          for S in ${SHOTS:-home player lyrics pgame}; do
-            SIMCTL_CHILD_DEMO=$S xcrun simctl launch --terminate-running-process "$ID" com.chadaudio.ios || true
-            sleep 16
+          for S in lset gamebeatmenu; do
+            SIMCTL_CHILD_FEAT="$PWD/Preview/feat0.bin" SIMCTL_CHILD_DEMO=$S xcrun simctl launch --terminate-running-process "$ID" com.chadaudio.ios || true
+            sleep 14
             xcrun simctl io "$ID" screenshot "shots/$S.png" || true
           done
+          SIMCTL_CHILD_FEAT="$PWD/Preview/feat0.bin" SIMCTL_CHILD_DEMO=gamebeat xcrun simctl launch --terminate-running-process --stdout="$PWD/shots/game.log" --stderr="$PWD/shots/err.log" "$ID" com.chadaudio.ios || true
+          xcrun simctl io "$ID" recordVideo --codec h264 shots/game.mp4 & R=$!
+          sleep 75; kill -INT $R; wait $R || true
           find ~/Library/Logs/DiagnosticReports -name "ChadAudio*" -exec cp {} shots/ \; || true
       - uses: actions/upload-artifact@v4
         if: always()
