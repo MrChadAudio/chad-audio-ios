@@ -6,7 +6,7 @@ private let GOLD = Color(rgb: [255, 206, 92])
 private let TRAP = Color(rgb: [255, 84, 100])
 
 private extension NoteKind {
-    func color(_ glow: Color) -> Color { self == .gold ? GOLD : self == .trap ? TRAP : glow }
+    func color(_ glow: Color) -> Color { self == .gold ? GOLD : self == .trap ? TRAP : self == .drop ? .white : glow }
 }
 
 /** a falling word: a clear tile that lights up as it nears its key. Hit: it flashes on the line; missed: it falls on. */
@@ -34,7 +34,7 @@ struct FallWord: View {
             }
             .overlay(alignment: .top) {
                 if t.hint && hit == nil && !word.held {
-                    Text(t.kind.label)
+                    Text(t.kind == .drop ? L("Beide Daumen") : t.kind.label)
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(c)
                         .fixedSize()
@@ -54,7 +54,7 @@ struct FallWord: View {
         } else {
             HStack(spacing: 4) {
                 if t.kind == .swipe && t.dir < 0 { arrow("chevron.left.2") }
-                Text(t.text)
+                Text(t.kind == .drop ? "DROP" : t.text)
                     .font(.system(size: t.text.count <= 3 ? 21 : 19, weight: .heavy))
                     .foregroundStyle(missed ? TRAP : t.kind == .gold ? GOLD : .white)
                     .lineLimit(1)
@@ -194,9 +194,10 @@ struct StreakRing: View {
 /** what there is to do, shown before the start */
 struct NoteLegend: View {
     let glow: Color
+    let kinds: [NoteKind]
     var body: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 12) {
-            ForEach(NoteKind.allCases, id: \.self) { k in
+            ForEach(kinds, id: \.self) { k in
                 VStack(spacing: 5) {
                     Image(systemName: k.icon)
                         .font(.system(size: 15, weight: .bold))

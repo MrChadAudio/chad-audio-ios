@@ -143,6 +143,8 @@ struct Settings: Codable, Equatable {
     var lowPerf: Bool = false
     /** lyrics game: "classic" (tap the words) | "keys" (four keys, the words fall down onto them) */
     var gameMode: String = "classic"
+    /** beat mode: how much later the sound arrives than the phone reports (ms) */
+    var gameOffset: Int = 0
     /** desktop colour design (polar, flamingo, crimson, forest, stars) – nil = the normal look */
     var design: String? = nil
     /** Pro: searched songs (not in a playlist / favourites) are deleted 12 hours after they were last played */
@@ -188,6 +190,7 @@ struct Settings: Codable, Equatable {
         distortion = (try? c.decodeIfPresent(Bool.self, forKey: .distortion)) ?? d.distortion
         distAmount = (try? c.decodeIfPresent(Double.self, forKey: .distAmount)) ?? d.distAmount
         lowPerf = (try? c.decodeIfPresent(Bool.self, forKey: .lowPerf)) ?? d.lowPerf
+        gameOffset = (try? c.decodeIfPresent(Int.self, forKey: .gameOffset)) ?? d.gameOffset
         gameMode = (try? c.decodeIfPresent(String.self, forKey: .gameMode)) ?? d.gameMode
         design = (try? c.decodeIfPresent(String.self, forKey: .design)) ?? d.design
         autoCleanSearched = (try? c.decodeIfPresent(Bool.self, forKey: .autoCleanSearched)) ?? d.autoCleanSearched

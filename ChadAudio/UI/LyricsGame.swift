@@ -56,7 +56,10 @@ enum GameHit { case perfect, good, ok, miss, saved }
 
 /** keys mode: what has to be done with a word */
 enum NoteKind: CaseIterable {
-    case tap, hold, swipe, both, gold, trap
+    case tap, hold, swipe, both, gold, trap, drop
+    /** what there is to do in the keys mode / in the beat mode */
+    static let keys: [NoteKind] = [.tap, .hold, .swipe, .both, .gold, .trap]
+    static let beat: [NoteKind] = [.tap, .hold, .swipe, .both, .gold, .drop]
     var icon: String {
         switch self {
         case .tap: return "hand.tap.fill"
@@ -65,6 +68,7 @@ enum NoteKind: CaseIterable {
         case .both: return "hand.raised.fingers.spread.fill"
         case .gold: return "star.fill"
         case .trap: return "xmark"
+        case .drop: return "bolt.fill"
         }
     }
     var label: String {
@@ -75,6 +79,7 @@ enum NoteKind: CaseIterable {
         case .both: return L("Beide")
         case .gold: return L("3× Punkte")
         case .trap: return L("Finger weg")
+        case .drop: return L("Drop")
         }
     }
 }
@@ -99,7 +104,7 @@ func lyricsMismatch(_ lines: [LyricLine], duration: Double) -> Bool {
 
 struct GameTarget {
     let i: Int
-    let text: String
+    var text: String
     let t: Double
     let n: Int
     let x: Double
@@ -116,7 +121,10 @@ struct GameTarget {
     var lane2: Int = -1
     /** the first ones of a kind say what to do */
     var hint: Bool = false
-    func on(_ l: Int) -> Bool { lane == l || lane2 == l }
+    /** beat mode: 1 kick, 2 snare, 3 both */
+    var drum: Int = 0
+    /** the drop lies over all keys: any two will do */
+    func on(_ l: Int) -> Bool { kind == .drop || lane == l || lane2 == l }
 }
 
 /** keys mode: four lanes, one key under each */
@@ -205,7 +213,7 @@ private func groupWords(_ lines: [LyricLine], gap: Double) -> [WordGroup] {
 }
 
 /** small seeded random, so a song always gets the same layout (it can be learned, like a map) */
-private struct SeededRandom {
+struct SeededRandom {
     var h: UInt32
     init(_ seed: String) {
         var x: UInt32 = 2166136261
@@ -475,7 +483,28 @@ final class GameSfx {
                 return Float(v * 0.22)
             }
         }
-        let made: [(String, [Float], Int)] = [("rise", rise(), 1), ("c0", click(0), 4), ("c1", click(1), 4), ("c2", click(2), 4),
+        // beat mode: the key plays the drum
+        func kick() -> [Float] {
+            var ph = 0.0
+            return (0..<Int(sr * 0.2)).map { i in
+                let t = Double(i) / sr
+                ph += 2 * .pi * (52 + 130 * exp(-t / 0.018)) / sr
+                let snap = exp(-t / 0.002) * 0.25 * sin(2 * .pi * 2400 * t)
+                return Float((sin(ph) * exp(-t / 0.055) * 0.85 + snap) * min(1, t / 0.0006))
+            }
+        }
+        func snare() -> [Float] {
+            var rng = SeededRandom("snare")
+            var prev = 0.0
+            return (0..<Int(sr * 0.16)).map { i in
+                let t = Double(i) / sr
+                let x = rng.next() * 2 - 1
+                let hiss = (x - prev * 0.7) * exp(-t / 0.032) * 0.45
+                prev = x
+                return Float((hiss + sin(2 * .pi * 195 * t) * exp(-t / 0.025) * 0.35) * min(1, t / 0.0006))
+            }
+        }
+        let made: [(String, [Float], Int)] = [("kick", kick(), 4), ("snare", snare(), 4), ("rise", rise(), 1), ("c0", click(0), 4), ("c1", click(1), 4), ("c2", click(2), 4),
                                                ("miss", thud(), 2), ("bell", tick(false), 2), ("go", tick(true), 1)]
         for (k, s, count) in made {
             let d = wav(s)
@@ -504,6 +533,10 @@ final class GameSfx {
 
     /** -1 miss, 0 ok, 1 good, 2 perfect */
     func hit(_ level: Int) { level < 0 ? play("miss", volume: 0.9) : play("c\(level)", volume: 0.9) }
+    func drum(_ d: Int) {
+        if d & 1 != 0 { play("kick", volume: 0.8) }
+        if d & 2 != 0 { play("snare", volume: 0.7) }
+    }
     func levelUp() { play("rise", volume: 0.8) }
     func cue(_ go: Bool) { play(go ? "go" : "bell", volume: 0.9) }
 
@@ -551,7 +584,6 @@ final class LyricsGameModel: ObservableObject {
     @Published private(set) var targets: [GameTarget] = []
 
     private var groups: [WordGroup] = []
-    private var diffFor: GameDiff?
     let rank: (rank: SongRank, wps: Double)?
 
     // run state (not published)
@@ -598,8 +630,33 @@ final class LyricsGameModel: ObservableObject {
     var diff: GameDiff { GameDiff(rawValue: store?.settings.gameDiff ?? "normal") ?? .normal }
     var cfg: (mode: PlayMode, gap: Double, late: Double, rate: Double?) { diff.cfg }
     /** second mode (Settings → Lyrics-Game): the words fall down four lanes onto four keys */
-    var keys: Bool { store?.settings.gameMode == "keys" }
-    private var keysFor: Bool?
+    var keys: Bool { store?.settings.gameMode != "classic" }
+    /** third mode (test): the keys mode on the song's own drums. Without a clear beat it is the keys mode. */
+    var beat: Bool { store?.settings.gameMode == "beat" && map != nil }
+    enum BeatState { case off, loading, ready, none, stream }
+    @Published private(set) var beatState: BeatState = .off
+    private var map: BeatMap?
+    private var layoutFor = ""
+    private var layoutKey: String { diff.rawValue + (beat ? ":beat" : keys ? ":keys" : "") }
+    /** the drop was hit */
+    @Published var boom = 0
+    /** real seconds the sound needs to the ear (Bluetooth: a lot) plus what is set by hand */
+    private var delay = 0.0
+
+    private func loadBeat() {
+        guard let s = store, s.settings.gameMode == "beat" else { return }
+        guard s.isLocal, let url = Downloads.shared.localURL(trackId) else { beatState = .stream; return }
+        beatState = .loading
+        let id = trackId
+        Task { [weak self] in
+            let m = await Task.detached(priority: .userInitiated) { BeatMap.load(id, file: url) }.value
+            guard let self else { return }
+            let ok = (m?.fit ?? 0) >= 0.08
+            self.map = ok ? m : nil
+            self.beatState = ok ? .ready : .none
+            if self.phase != .play { self.relayout() }
+        }
+    }
     /** keys mode: real seconds a word takes from the top to the key */
     var fall: Double {
         switch diff {
@@ -616,13 +673,13 @@ final class LyricsGameModel: ObservableObject {
         return (l * 0.1, l * 0.17, l * 0.235)
     }
     /** best runs are kept apart per mode (the keys mode is a different game) */
-    private var bestKey: String { "\(trackId):\(diff.rawValue)" + (keys ? ":keys" : "") }
+    private var bestKey: String { "\(trackId):\(diff.rawValue)" + (beat ? ":beat" : keys ? ":keys" : "") }
     var best: GameBest? { store?.settings.gameBest[bestKey] }
-    var noLyrics: Bool { targets.isEmpty && size.width > 50 }
+    var noLyrics: Bool { targets.isEmpty && size.width > 50 && beatState != .loading }
     /** the lyrics don't match the song's length – the game is not started on them */
     @Published var badSync = false
     func checkSync(_ duration: Double) {
-        let bad = lyricsMismatch(lines, duration: duration)
+        let bad = !lines.isEmpty && lyricsMismatch(lines, duration: duration)
         if bad != badSync { badSync = bad }
     }
 
@@ -633,6 +690,7 @@ final class LyricsGameModel: ObservableObject {
         s.gameHold = true
         s.gameEnded = false
         relayout()
+        loadBeat()
     }
 
     /** leaving the game: tempo, pitch and the mode from before come back; a song that ended meanwhile moves on */
@@ -671,15 +729,16 @@ final class LyricsGameModel: ObservableObject {
         guard size.width > 50 else { return }
         let c = cfg
         groups = groupWords(lines, gap: c.gap)
-        if keys {
+        if beat, let m = map {
+            targets = placeBeat(m, lines: lines, songRate: songRate, diff: diff, seed: trackId + diff.rawValue)
+        } else if keys {
             targets = placeLanes(groups, songRate: songRate, diff: diff, seed: trackId + diff.rawValue)
         } else {
             // on screen together: the time to tap and the hit fade (in song seconds)
             let vis = (c.late + 0.75) * songRate
             targets = placeTargets(groups, W: Double(size.width), H: Double(size.height), vis: vis, seed: trackId + diff.rawValue)
         }
-        diffFor = diff
-        keysFor = keys
+        layoutFor = layoutKey
     }
 
     private var span: (a: Double, b: Double) { targets.isEmpty ? (0, 1) : (targets[0].t, targets[targets.count - 1].t) }
@@ -691,7 +750,7 @@ final class LyricsGameModel: ObservableObject {
     /** the song's position right now */
     func songPos() -> Double {
         guard let s = store else { return 0 }
-        if s.isLocal { return smoothPos(s.local.position, playing: s.playing && !s.buffering) }
+        if s.isLocal { return smoothPos(s.local.position, playing: s.playing && !s.buffering) - delay * rate() }
         let now = CACurrentMediaTime()
         if s.position != basePos { basePos = s.position; baseAt = now }
         return s.playing ? basePos + min(0.6, now - baseAt) * rate() : basePos
@@ -726,7 +785,9 @@ final class LyricsGameModel: ObservableObject {
 
     func start() {
         guard let s = store else { return }
-        if diffFor != diff || keysFor != keys || targets.isEmpty { relayout() }
+        if layoutFor != layoutKey || targets.isEmpty { relayout() }
+        let av = AVAudioSession.sharedInstance()
+        delay = beat ? av.outputLatency + av.ioBufferDuration + Double(s.settings.gameOffset) / 1000 : 0
         guard !targets.isEmpty else { return }
         s.gameEnded = false
         let c = cfg
@@ -920,7 +981,7 @@ final class LyricsGameModel: ObservableObject {
         // hidden: 30 s of playing without a mistake give one life back
         if stats.lives < LIVES {
             clean += step
-            if clean >= REGEN { clean = 0; stats.lives += 1 }
+            if clean >= (beat ? REGEN / 2 : REGEN) { clean = 0; stats.lives += 1 }
         } else { clean = 0 }
         // nothing left to tap for a while (instrumental): the flow (look and its reverb) slowly goes away
         if !live.contains(where: { $0.hit == nil }) {
@@ -1012,7 +1073,7 @@ final class LyricsGameModel: ObservableObject {
             live[p.idx].part = lane
             GameSfx.shared.hit(0)
             Haptics.tick()
-        case .both:
+        case .both, .drop:
             if live[p.idx].part < 0 {
                 live[p.idx].part = lane
                 live[p.idx].err = e
@@ -1055,7 +1116,9 @@ final class LyricsGameModel: ObservableObject {
         judge(idx, kind, Int(pts.rounded()), at: at)
         // the streak: every level is worth one multiplier more, from the second one on it also brings a shield
         let n = stats.combo
-        stats.score += Int(pts.rounded()) * (1 + streakLevel(n)) * (gold ? 3 : 1)
+        let drop = live[idx].target.kind == .drop
+        stats.score += Int(pts.rounded()) * (1 + streakLevel(n)) * (drop ? 5 : gold ? 3 : 1)
+        if drop { boom += 1; Haptics.boom() }
         let later = n > 120 && (n - 120) % 40 == 0
         guard STREAKS.contains(n) || later else { return }
         let shield = n >= 25 && !stats.shield
@@ -1081,8 +1144,14 @@ final class LyricsGameModel: ObservableObject {
         stats.best = max(stats.best, stats.combo)
         stats.cleared += 1
         addPop(live[idx], kind, at: at)
-        GameSfx.shared.hit(kind == .perfect ? 2 : kind == .good ? 1 : 0)
-        Haptics.tick()
+        let t = live[idx].target
+        // held words were pressed long ago; over slow Bluetooth a drum would only come in the way
+        if t.drum > 0 && t.kind != .hold && t.kind != .swipe && delay < 0.1 {
+            GameSfx.shared.drum(t.drum)
+        } else {
+            GameSfx.shared.hit(kind == .perfect ? 2 : kind == .good ? 1 : 0)
+        }
+        if t.drum > 0 { Haptics.drum() } else { Haptics.tick() }
         // a long clean streak played well brings in a faint reverb (16+ in a row at 60 %+), later a faint
         // "heaven" hall (60+ in a row at 70 %+, not on Easy, not before 40 % of the song part)
         let cmb = stats.combo, a = stats.acc
@@ -1191,6 +1260,9 @@ struct LyricsGameView: View {
             .padding(.horizontal, 10)
             if m.hurt > 0 && m.phase == .play {
                 HurtFlash().id(m.hurt).allowsHitTesting(false)
+            }
+            if m.boom > 0 && m.phase == .play {
+                DropFlash(color: store.glowA).id(m.boom).allowsHitTesting(false)
             }
             cards
             closeButton
@@ -1429,12 +1501,14 @@ struct LyricsGameView: View {
                 .frame(width: 50, height: 50)
                 .background(Circle().fill(store.glowA.opacity(0.3)))
             Text(L("Lyrics Game")).font(.system(size: 24, weight: .heavy))
-            Text(m.keys
+            Text(m.beat
+                 ? L("Du spielst die Drums: Kick links, Snare rechts. Beim Drop drückst du mit beiden Daumen.")
+                 : m.keys
                  ? L("Drück die Taste genau, wenn das Wort die Linie erreicht. Streaks bringen mehr Punkte und einen Schild.")
                  : L("Tippe jedes Wort genau dann, wenn es gesungen wird. Beim dritten Fehler stoppt der Song."))
                 .font(.system(size: 14)).foregroundStyle(DS.C.text2).multilineTextAlignment(.center)
             if m.keys {
-                NoteLegend(glow: store.glowA)
+                NoteLegend(glow: store.glowA, kinds: m.beat ? NoteKind.beat : NoteKind.keys)
             } else {
                 Label(L("Modus: Klassisch"), systemImage: "hand.tap")
                     .font(.system(size: 12, weight: .semibold)).foregroundStyle(DS.C.text3)
@@ -1456,9 +1530,17 @@ struct LyricsGameView: View {
                 }
             }
             .font(.system(size: 13))
-            if m.noLyrics {
+            if m.beatState == .none || m.beatState == .stream {
+                Text(m.beatState == .none ? L("Kein klarer Takt gefunden – du spielst den normalen Tasten-Modus.")
+                     : L("Den Takt gibt es nur bei gespeicherten Songs – du spielst den normalen Tasten-Modus."))
+                    .font(.system(size: 13)).foregroundStyle(DS.C.text2).multilineTextAlignment(.center)
+            }
+            if m.beatState == .loading {
+                HStack(spacing: 8) { ProgressView(); Text(L("Takt wird erkannt")).font(.system(size: 14, weight: .semibold)) }
+                    .frame(height: 48)
+            } else if m.noLyrics {
                 Text(L("Für diesen Song gibt es keine synchronen Lyrics.")).font(.system(size: 13, weight: .semibold)).foregroundStyle(.orange)
-            } else if m.badSync {
+            } else if m.badSync && !m.beat {
                 Text(L("Keine passenden synchronen Lyrics gefunden – sie passen nicht zur Songlänge."))
                     .font(.system(size: 13, weight: .semibold)).foregroundStyle(.orange).multilineTextAlignment(.center)
             } else {
@@ -1659,7 +1741,7 @@ struct KeyGeo {
     func x(_ lane: Int) -> CGFloat { CGFloat(lane) * (laneW + KeyGeo.gap) + laneW / 2 }
     /** a word for two keys lies over both lanes */
     func x(_ t: GameTarget) -> CGFloat { t.lane2 < 0 ? x(t.lane) : (x(t.lane) + x(t.lane2)) / 2 }
-    func width(_ t: GameTarget) -> CGFloat { t.lane2 < 0 ? laneW : laneW * 2 + KeyGeo.gap }
+    func width(_ t: GameTarget) -> CGFloat { t.lane2 < 0 ? laneW : laneW + CGFloat(t.lane2 - t.lane) * (laneW + KeyGeo.gap) }
     var keyTop: CGFloat { H - KeyGeo.bottom - KeyGeo.keyH }
     /** the line on the keys the words have to be hit on */
     var hitY: CGFloat { keyTop + 22 }

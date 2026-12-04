@@ -23,13 +23,16 @@ struct GSLaunch: Identifiable {
     @MainActor static func load(_ t: Track, _ store: AppStore) async -> GSLaunch? {
         let l = try? await LyricsService.fetch(title: t.title, artist: t.artist, duration: t.duration)
         let lines = l?.synced.map { LyricsService.parseLrc($0) } ?? []
-        guard !lines.isEmpty else {
+        // the beat mode plays the drums, it can do without lyrics
+        let drums = store.isLocal && store.settings.gameMode == "beat"
+        guard !lines.isEmpty || drums else {
             store.toast(L("Für diesen Song gibt es keine synchronen Lyrics – das Game braucht sie."), .error)
             return nil
         }
         guard store.current?.id == t.id else { return nil }
         let len = t.duration > 0 ? t.duration : store.duration
         if lyricsMismatch(lines, duration: len) {
+            if drums { return GSLaunch(track: t, lines: []) }
             store.toast(L("Keine passenden synchronen Lyrics gefunden – sie passen nicht zur Songlänge."), .error)
             return nil
         }
@@ -89,7 +92,7 @@ struct GameStatsView: View {
         var by: [String: [GSRun]] = [:]
         for (k0, v) in store.settings.gameBest {
             // keys mode runs are saved as "id:diff:keys" – counted with the same difficulty, the better run wins
-            let k = k0.hasSuffix(":keys") ? String(k0.dropLast(5)) : k0
+            let k = k0.hasSuffix(":keys") || k0.hasSuffix(":beat") ? String(k0.dropLast(5)) : k0
             guard let i = k.lastIndex(of: ":") else { continue }
             let id = String(k[..<i]), diff = String(k[k.index(after: i)...])
             guard !id.isEmpty, GS_DIFFS.contains(diff) else { continue }
