@@ -56,6 +56,7 @@ struct DemoRoot: View {
         case "look": store.tab = .settings; store.open(.settings(.look))
         case "sound": store.tab = .settings; store.open(.settings(.sound))
         case "library": store.tab = .library
+        case "daily": store.tab = .library; store.open(.daily)
         case "playlist": store.tab = .library; store.open(.playlist(id: "p1"))
         case "search": store.tab = .search
         case "stats": store.tab = .games
