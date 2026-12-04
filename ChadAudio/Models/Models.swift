@@ -254,6 +254,10 @@ func fmtTime(_ s: Double) -> String {
     return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%d:%02d", m, sec)
 }
 
+/** longer than this is no song but an hour-long mix or a whole playlist in one video – such videos show up nowhere */
+let MAX_SONG: Double = 12 * 60
+func isSong(_ t: Track) -> Bool { t.duration <= MAX_SONG }
+
 func coverURL(_ id: String, big: Bool = false) -> URL? {
     // mqdefault is 16:9 without black bars; hqdefault is sharper but letterboxed (4:3)
     URL(string: "https://i.ytimg.com/vi/\(id)/\(big ? "hqdefault" : "mqdefault").jpg")

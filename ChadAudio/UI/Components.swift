@@ -105,13 +105,43 @@ enum ImageLoader {
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 200
                 if code == 404 { return nil }
                 guard (200..<300).contains(code), let raw = UIImage(data: data) else { continue }
-                let img = await raw.byPreparingForDisplay() ?? raw
+                let cut = (url.host ?? "").contains("ytimg") ? withoutBars(raw) : raw
+                let img = await cut.byPreparingForDisplay() ?? cut
                 ImageMemoryCache.shared.setObject(img, forKey: url as NSURL)
                 return img
             }
             try? await Task.sleep(nanoseconds: UInt64(400_000_000 * (attempt + 1)))
         }
         return nil
+    }
+
+    /** video stills often carry black bars at the top and bottom: cut both off evenly (the smaller one counts) */
+    private static func withoutBars(_ img: UIImage) -> UIImage {
+        guard let cg = img.cgImage, cg.height > 40 else { return img }
+        let w = 24, h = 120
+        var px = [UInt8](repeating: 0, count: w * h)
+        let drawn: Bool = px.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            ctx.interpolationQuality = .medium
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        if !drawn { return img }
+        func dark(_ row: Int) -> Bool {
+            for x in 0..<w where px[row * w + x] > 14 { return false }
+            return true
+        }
+        var top = 0, bottom = 0
+        while top < h / 2 && dark(top) { top += 1 }
+        while bottom < h / 2 && dark(h - 1 - bottom) { bottom += 1 }
+        let bar = min(top, bottom)
+        // nothing to cut, or the picture itself is simply dark
+        if bar < 2 || bar > h * 24 / 100 { return img }
+        let off = ((Double(bar) + 0.6) / Double(h) * Double(cg.height)).rounded(.up)
+        let keep = CGRect(x: 0, y: off, width: Double(cg.width), height: Double(cg.height) - off * 2)
+        guard let cut = cg.cropping(to: keep) else { return img }
+        return UIImage(cgImage: cut, scale: img.scale, orientation: img.imageOrientation)
     }
 }
 

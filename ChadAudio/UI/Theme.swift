@@ -22,6 +22,19 @@ func accent2(_ c: [Double]) -> [Double] {
     [min(255, c[2] * 0.9 + 40), min(255, c[0] * 0.6 + 30), min(255, c[1] * 0.9 + 60)]
 }
 
+/** the same hue, but bright and strongly saturated – for the lights in the background */
+func vivid(_ c: [Double]) -> [Double] {
+    guard c.count >= 3 else { return c }
+    let mx = max(c[0], c[1], c[2]), mn = min(c[0], c[1], c[2])
+    guard mx - mn > 1 else { return c }
+    let sat: Double = max(0.82, (mx - mn) / mx)
+    let top: Double = max(242, mx)
+    return c.map { v in
+        let pos: Double = (v - mn) / (mx - mn)
+        return top * (1 - sat + sat * pos)
+    }
+}
+
 struct GlassModifier: ViewModifier {
     var radius: CGFloat = 20
     var strong = false
@@ -252,7 +265,7 @@ struct AmbientBackground: View {
                 // desktop .ambient__cover: the cover, heavily blurred and saturated, washing the whole screen
                 // pre-blurred cached bitmap (a live blur 70 here was the biggest GPU cost of the app);
                 // the backdrop stays monochrome unless the accent follows the cover; a design keeps it faint
-                BlurredCover(id: id, amount: 0.2, saturation: store.colorful ? 1.5 : 0, brightness: -0.05)
+                BlurredCover(id: id, amount: 0.2, saturation: store.colorful ? 2.1 : 0, brightness: -0.03)
                     .scaleEffect(1.2)
                     .opacity(d != nil ? (stars ? 0.05 : 0.1) : store.settings.theme == .oled ? 0.25 : (store.colorful ? 0.8 : 0.35))
                     .id(id)
@@ -260,14 +273,22 @@ struct AmbientBackground: View {
             }
             if !stars {
                 // nebula haze in the accent colours for depth
-                RadialGradient(colors: [store.accentColor.opacity(store.colorful ? 0.16 : 0.05), .clear], center: UnitPoint(x: 0.85, y: 0.12), startRadius: 0, endRadius: 380)
-                RadialGradient(colors: [store.accent2Color.opacity(store.colorful ? 0.12 : 0), .clear], center: UnitPoint(x: 0.1, y: 0.85), startRadius: 0, endRadius: 360)
+                RadialGradient(colors: [store.accentColor.opacity(store.colorful ? 0.2 : 0.1), .clear], center: UnitPoint(x: 0.85, y: 0.12), startRadius: 0, endRadius: 380)
             }
             // the colour of the cover lies at the top and calms down towards the bottom
             LinearGradient(stops: [.init(color: .black.opacity(d == nil ? 0.05 : 0), location: 0),
                                    .init(color: .black.opacity(d == nil ? 0.5 : 0.15), location: 0.45),
                                    .init(color: .black.opacity(d == nil ? 0.82 : 0.45), location: 1)],
                            startPoint: .top, endPoint: .bottom)
+            if !stars {
+                // two strong lights in the song's colours, on top of the darkening so they keep their full colour
+                let w: Double = store.colorful ? 1 : 0
+                RadialGradient(colors: [store.glowA.opacity(0.5 * w), store.glowA.opacity(0.16 * w), .clear], center: UnitPoint(x: 0.95, y: 0.02), startRadius: 0, endRadius: 430)
+                RadialGradient(colors: [store.glowB.opacity(0.4 * w), store.glowB.opacity(0.12 * w), .clear], center: UnitPoint(x: 0.0, y: 0.78), startRadius: 0, endRadius: 400)
+                if !store.colorful {
+                    RadialGradient(colors: [.white.opacity(0.13), .clear], center: UnitPoint(x: 0.95, y: 0.02), startRadius: 0, endRadius: 420)
+                }
+            }
             if visible {
                 // animated layers only run while this page is on screen (every tab / pushed page has its own background)
                 if stars {

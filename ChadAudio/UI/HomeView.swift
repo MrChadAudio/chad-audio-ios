@@ -43,7 +43,7 @@ struct HomeView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     Button { store.tab = .settings } label: {
                         Image("ChadFace").resizable().scaledToFill()
-                            .scaleEffect(1.38, anchor: UnitPoint(x: 0.42, y: 0.56))
+                            .scaleEffect(1.12)
                             .frame(width: 44, height: 44)
                             .clipShape(Circle())
                     }

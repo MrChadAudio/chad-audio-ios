@@ -200,10 +200,14 @@ struct NowPlayingView: View {
         return ZStack {
             Color.black
             if let d { DesignBackdrop(d: d) }
-            BlurredCover(id: t.id, amount: 0.2, saturation: store.colorful ? 1.5 : 0)
+            BlurredCover(id: t.id, amount: 0.2, saturation: store.colorful ? 2.1 : 0)
                 .scaleEffect(1.3)
                 .opacity(stars ? 0.08 : d != nil ? 0.22 : store.colorful ? 0.85 : 0.45)
             LinearGradient(colors: [.black.opacity(0.2), .black.opacity(0.35), .black.opacity(0.65)], startPoint: .top, endPoint: .bottom)
+            if !stars && store.colorful {
+                RadialGradient(colors: [store.glowA.opacity(0.42), .clear], center: UnitPoint(x: 1, y: 0.05), startRadius: 0, endRadius: 460)
+                RadialGradient(colors: [store.glowB.opacity(0.38), .clear], center: UnitPoint(x: 0, y: 0.95), startRadius: 0, endRadius: 460)
+            }
             if stars { StarsSky(react: store.settings.bgReact / 100) } else { PlaybackGlow(strength: 1.4) }
             if store.settings.theme == .space && d == nil { StarField().opacity(0.6) }
         }
@@ -447,7 +451,7 @@ struct QueuePanel: View {
                 if upcoming.isEmpty {
                     Text(store.settings.autoplay ? L("Autoplay spielt danach ähnliche Songs.") : L("Die Warteschlange ist leer."))
                         .font(.footnote).foregroundStyle(DS.C.text2)
-                        .listRowBackground(Color.white.opacity(0.05))
+                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
             } header: {
                 HStack {
@@ -466,13 +470,12 @@ struct QueuePanel: View {
                         Label(store.autoplayLoading ? L("Lädt …") : L("Ähnliche Songs anhängen"), systemImage: "sparkles")
                     }
                     .disabled(store.autoplayLoading)
-                    .listRowBackground(Color.white.opacity(0.05))
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .contentMargins(.horizontal, 0, for: .scrollContent)
     }
 }
 
@@ -507,7 +510,9 @@ private struct QueueLine: View {
             Spacer()
             if current { EqBars(playing: store.playing, color: DS.C.live) }
         }
-        .listRowBackground(Color.white.opacity(0.05))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 6, leading: 24, bottom: 6, trailing: 20))
     }
 }
 
