@@ -310,13 +310,21 @@ private struct LyricsSettings: View {
             Picker(L("Lyrics-Game"), selection: $store.settings.gameMode) {
                 Text(L("Klassisch")).tag("classic")
                 Text(L("Tasten")).tag("keys")
+                Text(L("Takt (Test)")).tag("beat")
             }
             .pickerStyle(.segmented)
             .onChange(of: store.settings.gameMode) { _, _ in Haptics.select() }
+            if store.settings.gameMode == "beat" {
+                Stepper(value: $store.settings.gameOffset, in: -200...300, step: 10) {
+                    LabeledContent(L("Timing"), value: "\(store.settings.gameOffset) ms")
+                }
+            }
         } header: {
             Text(L("Lyrics-Game"))
         } footer: {
-            Text(store.settings.gameMode == "keys"
+            Text(store.settings.gameMode == "beat"
+                 ? L("Takt: Du spielst die Drums des Songs mit, beim Drop mit beiden Daumen. Geht mit gespeicherten Songs. Kommen die Kästchen zu früh an, stell das Timing höher, kommen sie zu spät, niedriger.")
+                 : store.settings.gameMode == "keys"
                  ? L("Tasten: Die Wörter fallen auf vier Tasten. Tippe, halte oder wische genau dann, wenn ein Wort seine Taste erreicht. Lange Serien bringen mehr Punkte.")
                  : L("Klassisch: Tippe jedes Wort genau dann, wenn es gesungen wird."))
         }

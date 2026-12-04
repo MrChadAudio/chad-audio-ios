@@ -9,6 +9,7 @@ enum Haptics {
     private static let light = UIImpactFeedbackGenerator(style: .light)
     private static let medium = UIImpactFeedbackGenerator(style: .medium)
     private static let rigid = UIImpactFeedbackGenerator(style: .rigid)
+    private static let heavy = UIImpactFeedbackGenerator(style: .heavy)
     private static let selection = UISelectionFeedbackGenerator()
     private static let notify = UINotificationFeedbackGenerator()
 
@@ -25,6 +26,9 @@ enum Haptics {
     }
     /// slider steps
     static func tick() { guard enabled else { return }; selection.selectionChanged() }
+    /// beat mode of the game: a drum hit, the drop
+    static func drum() { guard enabled else { return }; light.impactOccurred(intensity: 0.8) }
+    static func boom() { guard enabled else { return }; heavy.impactOccurred() }
     /// play / pause
     static func tap() { guard enabled else { return }; medium.impactOccurred() }
     /// skip, add to queue, start a song
