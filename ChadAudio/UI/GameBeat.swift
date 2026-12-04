@@ -162,15 +162,15 @@ struct DropFlash: View {
     @State private var e = 0.0
 
     var body: some View {
-        ZStack {
-            LinearGradient(colors: [color.opacity(0.1), color.opacity(0.75)], startPoint: .top, endPoint: .bottom)
-                .opacity(1 - e)
-            Circle().strokeBorder(Color.white.opacity(0.8 * (1 - e)), lineWidth: 10 - 8 * e)
-                .frame(width: 900, height: 900)
-                .scaleEffect(0.1 + 0.9 * e)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                .offset(y: 360)
-        }
+        // the ring is wider than the screen: as an overlay it can't stretch the game's layout
+        LinearGradient(colors: [color.opacity(0.1), color.opacity(0.75)], startPoint: .top, endPoint: .bottom)
+            .opacity(1 - e)
+            .overlay(alignment: .bottom) {
+                Circle().strokeBorder(Color.white.opacity(0.8 * (1 - e)), lineWidth: 10 - 8 * e)
+                    .frame(width: 900, height: 900)
+                    .scaleEffect(0.1 + 0.9 * e)
+                    .offset(y: 360)
+            }
         .ignoresSafeArea()
         .onAppear { withAnimation(.easeOut(duration: 0.7)) { e = 1 } }
     }
