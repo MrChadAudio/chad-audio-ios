@@ -205,8 +205,8 @@ struct NowPlayingView: View {
                 .opacity(stars ? 0.08 : d != nil ? 0.22 : store.colorful ? 0.85 : 0.45)
             LinearGradient(colors: [.black.opacity(0.2), .black.opacity(0.35), .black.opacity(0.65)], startPoint: .top, endPoint: .bottom)
             if !stars && store.colorful {
-                RadialGradient(colors: [store.glowA.opacity(0.42), .clear], center: UnitPoint(x: 1, y: 0.05), startRadius: 0, endRadius: 460)
-                RadialGradient(colors: [store.glowB.opacity(0.38), .clear], center: UnitPoint(x: 0, y: 0.95), startRadius: 0, endRadius: 460)
+                RadialGradient(colors: [store.glowA.opacity(0.75), store.glowA.opacity(0.28), .clear], center: UnitPoint(x: 1, y: 0.05), startRadius: 0, endRadius: 460)
+                RadialGradient(colors: [store.glowB.opacity(0.62), store.glowB.opacity(0.22), .clear], center: UnitPoint(x: 0, y: 0.95), startRadius: 0, endRadius: 460)
             }
             if stars { StarsSky(react: store.settings.bgReact / 100) } else { PlaybackGlow(strength: 1.4) }
             if store.settings.theme == .space && d == nil { StarField().opacity(0.6) }

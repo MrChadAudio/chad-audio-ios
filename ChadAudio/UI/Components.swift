@@ -128,9 +128,11 @@ enum ImageLoader {
             return true
         }
         if !drawn { return img }
+        // a small logo may stand in the bar (Vevo)
         func dark(_ row: Int) -> Bool {
-            for x in 0..<w where px[row * w + x] > 14 { return false }
-            return true
+            var bright = 0
+            for x in 0..<w where px[row * w + x] > 14 { bright += 1 }
+            return bright <= 5
         }
         var top = 0, bottom = 0
         while top < h / 2 && dark(top) { top += 1 }
