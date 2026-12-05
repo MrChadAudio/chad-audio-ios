@@ -23,22 +23,28 @@ struct FallWord: View {
         let t = word.target
         let c = t.kind.color(glow)
         let gone = hit == .miss || (t.kind == .trap && hit != nil)
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        // a drum hit without a word is a slim bar with a dot instead of an empty box
+        let bare = t.text.isEmpty && t.kind != .trap && t.kind != .drop
+        let shape = RoundedRectangle(cornerRadius: bare ? 12 : 14, style: .continuous)
         content(t, missed: hit == .miss)
             .padding(.horizontal, 6)
-            .frame(width: width - 4, height: 42)
+            .frame(width: width - (bare ? 18 : 4), height: bare ? 26 : 42)
             .background {
-                shape.fill(c.opacity(0.16 + 0.26 * near))
-                    .overlay(shape.fill(Color.white.opacity(word.held || word.part >= 0 ? 0.3 : 0.05)))
-                    .overlay(shape.strokeBorder(c.opacity(t.kind == .tap ? 0.15 + 0.35 * near : 0.85), lineWidth: t.kind == .tap ? 1 : 1.5))
+                shape.fill(c.opacity((bare ? 0.3 : 0.14) + 0.3 * near))
+                    .overlay(shape.fill(Color.white.opacity(word.held || word.part >= 0 ? 0.3 : 0)))
+                    .overlay {
+                        if t.kind != .tap { shape.strokeBorder(c.opacity(0.85), lineWidth: 1.5) }
+                    }
             }
             .overlay(alignment: .top) {
                 if t.hint && hit == nil && !word.held {
                     Text(t.kind == .drop ? L("Beide Daumen") : t.kind.label)
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(c)
+                        .font(.system(size: 10, weight: .heavy))
+                        .tracking(0.8)
+                        .textCase(.uppercase)
+                        .foregroundStyle(c.opacity(0.9))
                         .fixedSize()
-                        .offset(y: -19)
+                        .offset(y: bare ? -16 : -17)
                 }
             }
             .scaleEffect(hit == nil ? (shown ? 1 : 0.7) : gone ? 0.92 : 1.22)
@@ -51,6 +57,12 @@ struct FallWord: View {
     @ViewBuilder private func content(_ t: GameTarget, missed: Bool) -> some View {
         if t.kind == .trap {
             Image(systemName: "xmark").font(.system(size: 18, weight: .black)).foregroundStyle(TRAP)
+        } else if t.text.isEmpty && t.kind != .drop {
+            HStack(spacing: 6) {
+                if t.kind == .swipe && t.dir < 0 { arrow("chevron.left.2") }
+                Circle().fill(missed ? TRAP : t.kind == .gold ? GOLD : .white).frame(width: 8, height: 8)
+                if t.kind == .swipe && t.dir > 0 { arrow("chevron.right.2") }
+            }
         } else {
             HStack(spacing: 4) {
                 if t.kind == .swipe && t.dir < 0 { arrow("chevron.left.2") }
@@ -113,7 +125,7 @@ struct GameKeys: View {
         return shape
             .fill(LinearGradient(colors: [on ? glow.opacity(0.75) : glow.opacity(idle), on ? glow.opacity(0.3) : Color.white.opacity(0.03)],
                                  startPoint: .top, endPoint: .bottom))
-            .overlay(shape.strokeBorder(Color.white.opacity(on ? 0.5 : 0.14), lineWidth: 1))
+            .overlay(shape.strokeBorder(Color.white.opacity(on ? 0.45 : 0.08), lineWidth: 1))
             .overlay(alignment: .top) {
                 Capsule()
                     .fill(Color.white.opacity(on ? 1 : 0.45 + 0.08 * Double(level)))

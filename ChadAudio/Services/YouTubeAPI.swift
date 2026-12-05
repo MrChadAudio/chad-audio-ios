@@ -17,13 +17,13 @@ enum YTError: LocalizedError {
     }
 }
 
-enum SearchKind: String { case all, songs, playlists, artists }
+enum SearchKind: String { case all, songs, playlists, artists, podcasts }
 
 final class YouTubeAPI {
     static let shared = YouTubeAPI()
 
     private let UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
-    private let filter: [SearchKind: String] = [.songs: "EgIQAQ%3D%3D", .playlists: "EgIQAw%3D%3D", .artists: "EgIQAg%3D%3D"]
+    private let filter: [SearchKind: String] = [.songs: "EgIQAQ%3D%3D", .playlists: "EgIQAw%3D%3D", .artists: "EgIQAg%3D%3D", .podcasts: "EgQQARgC"]
     private let session: URLSession = {
         let c = URLSessionConfiguration.default
         c.timeoutIntervalForRequest = 12
@@ -151,12 +151,13 @@ final class YouTubeAPI {
     }
 
     /** Extract tracks / playlists / artists from any innertube response. */
-    private func extract(_ json: Any?) -> SearchResult {
+    /** long: podcast mode – only videos over the song limit, songs are left out */
+    private func extract(_ json: Any?, long: Bool = false) -> SearchResult {
         var tracks: [Track] = [], seenT = Set<String>()
         var playlists: [YtPlaylistRef] = [], seenP = Set<String>()
         var artists: [ArtistRef] = [], seenA = Set<String>()
         func addTrack(_ t: Track) {
-            guard !t.id.isEmpty, !t.title.isEmpty, isSong(t), !seenT.contains(t.id) else { return }
+            guard !t.id.isEmpty, !t.title.isEmpty, long ? t.duration > MAX_SONG : isSong(t), !seenT.contains(t.id) else { return }
             seenT.insert(t.id); tracks.append(t)
         }
 
@@ -247,9 +248,9 @@ final class YouTubeAPI {
                 return SearchResult(tracks: rs?.tracks ?? [], playlists: rp?.playlists ?? [], artists: ra?.artists ?? [])
             }
             let json = try await self.innertube("search", ["query": q, "params": self.filter[kind] ?? ""])
-            let out = self.extract(json)
+            let out = self.extract(json, long: kind == .podcasts)
             switch kind {
-            case .songs: return SearchResult(tracks: out.tracks)
+            case .songs, .podcasts: return SearchResult(tracks: out.tracks)
             case .playlists: return SearchResult(playlists: out.playlists)
             default: return SearchResult(artists: out.artists)
             }

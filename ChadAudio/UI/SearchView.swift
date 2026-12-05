@@ -5,6 +5,8 @@ struct SearchView: View {
     @State private var text = ""
     @State private var query = ""
     @State private var filter: SearchKind = .all
+    /** podcast mode: long videos only, streamed and never saved */
+    @AppStorage("searchPodcasts") private var podcasts = false
     @State private var suggestions: [String] = []
     @FocusState private var focused: Bool
 
@@ -17,7 +19,7 @@ struct SearchView: View {
                     .padding(.horizontal, -18)
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass").foregroundStyle(Color.dim)
-                    TextField(L("Songs, Künstler, Playlists oder YouTube-Link"), text: $text)
+                    TextField(podcasts ? L("Podcasts und lange Videos") : L("Songs, Künstler, Playlists oder YouTube-Link"), text: $text)
                         .focused($focused)
                         .submitLabel(.search)
                         .autocorrectionDisabled()
@@ -31,8 +33,10 @@ struct SearchView: View {
                 }
                 .padding(.horizontal, 12).frame(height: 46)
                 .glass(14)
+                .padding(.trailing, 56)
+                .overlay(alignment: .trailing) { pmButton }
 
-                if !query.isEmpty && !focused {
+                if !query.isEmpty && !focused && !podcasts {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(filters.indices, id: \.self) { fi in
@@ -64,6 +68,7 @@ struct SearchView: View {
                 if focused && !text.trimmed.isEmpty && !suggestions.isEmpty {
                     suggestionList
                 } else if query.isEmpty {
+                    if podcasts { podcastHint }
                     emptyState
                 } else {
                     results
@@ -116,6 +121,45 @@ struct SearchView: View {
         .padding(.horizontal, 18)
     }
 
+    /** PM: switches the search to podcasts and long videos */
+    private var pmButton: some View {
+        Button {
+            Haptics.touch()
+            withAnimation(.easeOut(duration: 0.2)) { podcasts.toggle() }
+        } label: {
+            Text("PM").font(.system(size: 15, weight: .heavy))
+                .foregroundStyle(podcasts ? store.onAccent : Color.ink)
+                .frame(width: 46, height: 46)
+                .background {
+                    if podcasts { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(store.accentColor) }
+                }
+                .modifier(OptionalGlass(on: !podcasts))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(PlainPress())
+        .accessibilityLabel(L("Podcast-Modus"))
+        .accessibilityValue(podcasts ? L("An") : L("Aus"))
+    }
+
+    private var podcastHint: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "mic.fill").font(.system(size: 18, weight: .semibold)).foregroundStyle(store.accentInk)
+                .frame(width: 42, height: 42)
+                .background(Circle().fill(store.accentInk.opacity(0.15)))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L("Podcast-Modus")).font(.system(size: 16, weight: .bold))
+                Text(L("Nur lange Videos und Podcasts. Sie werden gestreamt, nicht gespeichert."))
+                    .font(.system(size: 13)).foregroundStyle(Color.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glass(16)
+        .padding(.horizontal, 18)
+        .padding(.top, 8)
+    }
+
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 26) {
             if !store.recentSearches.isEmpty {
@@ -149,10 +193,11 @@ struct SearchView: View {
                 .padding(.horizontal, 18)
             }
         } else {
-            Loadable(key: "s:\(filter.rawValue):\(query)") {
-                try await YouTubeAPI.shared.search(query, kind: filter)
+            let kind: SearchKind = podcasts ? .podcasts : filter
+            Loadable(key: "s:\(kind.rawValue):\(query)") {
+                try await YouTubeAPI.shared.search(query, kind: kind)
             } content: { (r: SearchResult) in
-                SearchResults(result: r, filter: filter) { filter = $0 }
+                SearchResults(result: r, filter: kind) { filter = $0 }
             }
         }
     }
