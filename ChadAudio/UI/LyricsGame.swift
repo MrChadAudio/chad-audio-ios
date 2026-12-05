@@ -282,13 +282,13 @@ private func placeTargets(_ groups: [WordGroup], W: Double, H: Double, vis: Doub
     in a row is rare. */
 private func placeLanes(_ groups: [WordGroup], songRate: Double, diff: GameDiff, seed: String) -> [GameTarget] {
     var rnd = SeededRandom(seed + ":keys")
-    let minGap = 0.34 * songRate
+    let minGap = 0.28 * songRate
     var lastT = [Double](repeating: -100, count: GAME_LANES)
     var prev = -1
     var out: [GameTarget] = []
     // how often a word is something else than a tap, and how many plain ones come in between at least
-    let chance: Double = diff == .easy ? 0.3 : diff == .normal ? 0.45 : 0.5
-    let rest = diff == .easy ? 4 : 3
+    let chance: Double = diff == .easy ? 0.4 : diff == .normal ? 0.58 : 0.65
+    let rest = diff == .easy ? 3 : 2
     var since = 0
     var seen: [NoteKind: Int] = [:]
     var lastKind: NoteKind = .tap
@@ -660,17 +660,17 @@ final class LyricsGameModel: ObservableObject {
     /** keys mode: real seconds a word takes from the top to the key */
     var fall: Double {
         switch diff {
-        case .easy: return 1.85
-        case .normal: return 1.55
-        case .nightcore: return 1.33
-        case .extreme: return 1.15
+        case .easy: return 1.6
+        case .normal: return 1.3
+        case .nightcore: return 1.1
+        case .extreme: return 0.94
         }
     }
     /** keys mode: how far off the beat a press may be (real s) for perfect / good / still ok */
     var keyWin: (perfect: Double, good: Double, ok: Double) {
         let l = cfg.late
-        // tighter than at first (0.12 / 0.2 / 0.28): Normal ≈ 105 / 180 / 245 ms
-        return (l * 0.1, l * 0.17, l * 0.235)
+        // tighter again (was 0.1 / 0.17 / 0.235): Normal ≈ 85 / 145 / 200 ms
+        return (l * 0.08, l * 0.138, l * 0.19)
     }
     /** best runs are kept apart per mode (the keys mode is a different game) */
     private var bestKey: String { "\(trackId):\(diff.rawValue)" + (beat ? ":beat" : keys ? ":keys" : "") }
@@ -1305,7 +1305,6 @@ struct LyricsGameView: View {
                             words
                         }
                         pops
-                        hud
                         progress
                         messages(flowOn: flowOn, expert: expertOn)
                         countdown
@@ -1440,40 +1439,6 @@ struct LyricsGameView: View {
                 .position(x: p.x * m.size.width, y: p.y * m.size.height)
                 .allowsHitTesting(false)
         }
-    }
-
-    private var hud: some View {
-        VStack {
-            ZStack {
-                VStack(spacing: 0) {
-                    Text(L("Genauigkeit")).font(.system(size: 10, weight: .bold)).tracking(1.2).textCase(.uppercase).foregroundStyle(DS.C.text3)
-                    Text(pct(m.stats.acc)).font(.system(size: 20, weight: .heavy).monospacedDigit())
-                        .contentTransition(.numericText())
-                        .animation(.easeOut(duration: 0.2), value: m.stats.judged)
-                }
-                HStack(spacing: 8) {
-                    Spacer()
-                    if m.keys {
-                        if m.stats.shield {
-                            Image(systemName: "shield.fill").font(.system(size: 17)).foregroundStyle(store.accentInk)
-                                .transition(.scale(scale: 0.4).combined(with: .opacity))
-                                .accessibilityLabel(L("Schild"))
-                        }
-                        StreakRing(combo: m.stats.combo, ink: store.accentInk)
-                    } else if m.stats.combo > 1 {
-                        Text("\(m.stats.combo)×")
-                            .font(.system(size: m.stats.combo % 10 == 0 ? 26 : 22, weight: .black).monospacedDigit())
-                            .foregroundStyle(m.stats.combo % 10 == 0 ? store.accentInk : DS.C.text)
-                            .id(m.stats.combo)
-                            .transition(.scale(scale: 1.5).combined(with: .opacity))
-                    }
-                }
-                .padding(.trailing, 8)
-                .animation(.spring(response: 0.25, dampingFraction: 0.6), value: m.stats.combo)
-            }
-            Spacer()
-        }
-        .allowsHitTesting(false)
     }
 
     private var progress: some View {
@@ -1740,7 +1705,6 @@ struct LyricsGameView: View {
                 .buttonStyle(PlainPress())
                 .foregroundStyle(.white.opacity(0.8))
                 .accessibilityLabel(L("Game beenden"))
-                Spacer()
                 if m.phase == .play {
                     Button { Haptics.touch(); m.togglePause() } label: {
                         Image(systemName: m.halted ? "play.fill" : "pause.fill").font(.system(size: 15, weight: .bold))
@@ -1753,11 +1717,47 @@ struct LyricsGameView: View {
                     .foregroundStyle(.white.opacity(0.8))
                     .accessibilityLabel(m.halted ? L("Weiterspielen") : L("Pause"))
                 }
+                Spacer()
+                if m.phase == .play { streak }
+            }
+            .frame(height: 46)
+            .overlay {
+                // accuracy in the middle of the same row: one clean bar instead of two
+                if m.phase == .play {
+                    VStack(spacing: 0) {
+                        Text(L("Genauigkeit")).font(.system(size: 9, weight: .bold)).tracking(1.2).textCase(.uppercase).foregroundStyle(DS.C.text3)
+                        Text(pct(m.stats.acc)).font(.system(size: 17, weight: .heavy).monospacedDigit())
+                            .contentTransition(.numericText())
+                            .animation(.easeOut(duration: 0.2), value: m.stats.judged)
+                    }
+                    .allowsHitTesting(false)
+                }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 8)
+            .padding(.top, 6)
             Spacer()
         }
+    }
+
+    private var streak: some View {
+        HStack(spacing: 8) {
+            if m.keys {
+                if m.stats.shield {
+                    Image(systemName: "shield.fill").font(.system(size: 15)).foregroundStyle(store.accentInk)
+                        .transition(.scale(scale: 0.4).combined(with: .opacity))
+                        .accessibilityLabel(L("Schild"))
+                }
+                StreakRing(combo: m.stats.combo, ink: store.accentInk)
+            } else if m.stats.combo > 1 {
+                Text("\(m.stats.combo)×")
+                    .font(.system(size: m.stats.combo % 10 == 0 ? 24 : 20, weight: .black).monospacedDigit())
+                    .foregroundStyle(m.stats.combo % 10 == 0 ? store.accentInk : DS.C.text)
+                    .id(m.stats.combo)
+                    .transition(.scale(scale: 1.5).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.25, dampingFraction: 0.6), value: m.stats.combo)
+        .allowsHitTesting(false)
     }
 }
 
@@ -1869,7 +1869,7 @@ private struct SungLine: View {
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 16).padding(.vertical, 6)
                 .animation(.spring(response: 0.4, dampingFraction: 0.85), value: i)
-                .padding(.top, 66)
+                .padding(.top, 10)
                 .padding(.horizontal, 6)
                 Spacer()
             }

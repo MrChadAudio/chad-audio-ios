@@ -295,7 +295,7 @@ struct TrackMenuItems: View {
                 if !(store.isLocal && store.current?.id == track.id) { Downloads.shared.remove(track.id) }
                 else { store.toast(L("Läuft gerade – nach dem Song entfernen")) }
             } label: { Label(L("Download entfernen"), systemImage: "arrow.down.circle.dotted") }
-        } else {
+        } else if !Downloads.shared.isTooLong(track) {
             Button {
                 if Downloads.shared.isTooLong(track) { store.toast(L("Länger als 10 Minuten – wird nicht gespeichert")); return }
                 Downloads.shared.download([track]); store.toast(L("Wird gespeichert …"), .success)
@@ -357,6 +357,10 @@ struct TrackRow: View {
             Spacer(minLength: 4)
             if store.isFav(track.id) {
                 Image(systemName: "heart.fill").font(.system(size: 11)).foregroundStyle(Color.dim)
+            }
+            if track.duration > MAX_SONG {
+                // podcasts and long videos: the length matters, they are only streamed
+                Text(fmtTime(track.duration)).font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(Color.dim)
             }
             DLBadge(id: track.id)
             Menu {

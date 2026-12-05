@@ -7,10 +7,10 @@ extension GameDiff {
     /** beat mode: hits per second and the shortest distance of two hits (real s) */
     var drums: (rate: Double, gap: Double) {
         switch self {
-        case .easy: return (1.2, 0.42)
-        case .normal: return (1.9, 0.27)
-        case .nightcore: return (2.4, 0.22)
-        case .extreme: return (3.0, 0.18)
+        case .easy: return (1.6, 0.34)
+        case .normal: return (2.5, 0.21)
+        case .nightcore: return (3.1, 0.17)
+        case .extreme: return (3.7, 0.14)
         }
     }
 }
@@ -41,7 +41,7 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
     // the strongest hits first, until the song is as busy as the difficulty wants it
     let order = (0..<n).sorted { score[$0] == score[$1] ? $0 < $1 : score[$0] > score[$1] }
     let want = Int(diff.drums.rate * (ts[n - 1] - ts[0]) / songRate * 1.1)
-    let floor = max(0.5, score[order[min(n - 1, want)]])
+    let floor = max(0.4, score[order[min(n - 1, want)]])
     var used = [Bool](repeating: false, count: n)
     func free(_ i: Int, _ g: Double) -> Bool {
         var j = i
@@ -123,14 +123,14 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
             g.lane = 1
             g.lane2 = 2
             g.drum = 3
-        } else if since > 6 {
+        } else if since > 3 {
             let roll = rnd.next()
             if after >= 1.1 {
                 g.kind = .hold
                 g.hold = min(1.4, after - 0.45) * songRate
-            } else if roll < 0.06 {
+            } else if roll < 0.07 {
                 g.kind = .gold
-            } else if roll < 0.13 && after >= 0.4 && before >= 0.3 {
+            } else if roll < 0.2 && after >= 0.32 && before >= 0.26 {
                 g.kind = .swipe
                 g.dir = g.lane < 2 ? 1 : -1
             }
