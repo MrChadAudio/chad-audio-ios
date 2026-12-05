@@ -63,6 +63,7 @@ struct DemoRoot: View {
         case "daily": store.tab = .library; store.open(.daily)
         case "playlist": store.tab = .library; store.open(.playlist(id: "p1"))
         case "search": store.tab = .search
+        case "searchpm": UserDefaults.standard.set(true, forKey: "searchPodcasts"); store.tab = .search
         case "stats": store.tab = .games
         default: break
         }

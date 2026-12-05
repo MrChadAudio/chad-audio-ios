@@ -35,7 +35,7 @@ jobs:
           ID=$(xcrun simctl list devices available | grep -E "iPhone 1[67] Pro \(|iPhone 17 \(|iPhone 16 \(" | tail -1 | grep -oE "[0-9A-F-]{36}")
           xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID" -b > /dev/null
           xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/ChadAudio.app
-          for S in lset gamebeatmenu; do
+          for S in searchpm gamebeatmenu; do
             SIMCTL_CHILD_FEAT="$PWD/Preview/feat0.bin" SIMCTL_CHILD_DEMO=$S xcrun simctl launch --terminate-running-process "$ID" com.chadaudio.ios || true
             sleep 14
             xcrun simctl io "$ID" screenshot "shots/$S.png" || true

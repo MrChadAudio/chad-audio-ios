@@ -59,3 +59,8 @@ extension LyricsGameModel {
 '''
 io.open(A + 'UI/LyricsGame.swift', 'w', encoding='utf-8').write(s)
 io.open(A + 'Demo.swift', 'w', encoding='utf-8').write(io.open('Preview/Demo.txt', encoding='utf-8').read())
+
+patch('UI/SearchView.swift',
+      ('    @State private var text = ""\n', '    @State private var text = DEMO == "searchpm" ? "podcast" : ""\n'),
+      ('    @State private var query = ""\n', '    @State private var query = DEMO == "searchpm" ? "podcast" : ""\n'),
+      ('    @AppStorage("searchPodcasts") private var podcasts = false\n', '    @AppStorage("searchPodcasts") private var podcasts = DEMO == "searchpm"\n'))
