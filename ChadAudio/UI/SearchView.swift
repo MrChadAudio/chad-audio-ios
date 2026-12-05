@@ -227,7 +227,7 @@ private struct SearchResults: View {
                             PillButton(title: L("Abspielen"), icon: "play.fill", primary: true) { store.playList(r.tracks) }
                             PillButton(title: "Shuffle", icon: "shuffle") { store.playList(r.tracks.shuffled()) }
                         }
-                        SectionHeader(title: "Songs")
+                        SectionHeader(title: filter == .podcasts ? "Podcasts" : "Songs")
                         LazyVStack(spacing: 10) {
                             ForEach(Array(shown.enumerated()), id: \.element.id) { i, t in
                                 TrackRow(track: t, list: shown, index: i)
