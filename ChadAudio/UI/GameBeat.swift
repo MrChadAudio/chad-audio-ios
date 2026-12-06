@@ -10,10 +10,10 @@ extension GameDiff {
     /** beat mode: hits per second and the shortest distance of two hits (real s) */
     var drums: (rate: Double, gap: Double) {
         switch self {
-        case .easy: return (1.1, 0.45)
-        case .normal: return (1.62, 0.32)
-        case .nightcore: return (2.4, 0.23)
-        case .extreme: return (3.5, 0.16)
+        case .easy: return (1.21, 0.45)
+        case .normal: return (1.78, 0.32)
+        case .nightcore: return (2.64, 0.23)
+        case .extreme: return (3.85, 0.16)
         }
     }
     /** beat mode: which hi-hats come – 0 none, 2 on the eighths, 4 on the sixteenths */
