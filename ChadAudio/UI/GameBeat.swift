@@ -52,7 +52,8 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
         return lo > 0 && t - ts[lo - 1] < ts[lo] - t ? lo - 1 : lo
     }
 
-    // 1. the words – each one gets a tile (on the beat if it is sung close to it); words too close are joined,
+    // 1. the words – each one gets a tile, on the song's grid (the word times inside a line are only estimated, on
+    //    the grid they fall in rhythm); words too close are joined,
     //    a word that doesn't fit any more comes a little later, but none is lost
     var voc: [BeatItem] = []
     let wGap = max(gap, 0.3 * songRate)
@@ -60,7 +61,7 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
         for w in lyricWordTimes(line, next: li + 1 < lines.count ? lines[li + 1].t : nil) {
             var t = w.s
             let i = step(at: t)
-            if abs(ts[i] - t) < 0.09 * songRate { t = ts[i] }
+            if abs(ts[i] - t) < 0.2 * songRate { t = ts[i] }
             if let last = voc.last, t - last.t < wGap {
                 if last.text.count + w.text.count < 14 {
                     voc[voc.count - 1].text += " " + w.text
@@ -87,21 +88,49 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
 
     // 2. the drums the song really has: a kick where the low end peaks, else a snare, else a hi-hat (only where the
     //    difficulty plays them) – each one at the exact moment it hits
+    //    The kind and the order come from the same spot of the bars around (± 2 bars): the same place in the
+    //    pattern is always the same key and comes every time – it plays like the song's drum pattern, not like
+    //    single guesses. Kicks on 1 and 3, snares on 2 and 4 (the backbeat of nearly all pop) give a small nudge.
     var cand: [(t: Double, drum: Int, score: Double)] = []
     let hatEvery = diff.hats == 0 ? 0 : max(1, div / diff.hats)
     func peak(_ f: [Double], _ i: Int) -> Bool {
         (i == 0 || f[i] >= 0.9 * f[i - 1]) && (i == n - 1 || f[i] >= 0.9 * f[i + 1])
     }
+    let bar = 4 * div
+    func groove(_ f: [Double]) -> [Double] {
+        (0..<n).map { i in
+            var sum = 0.0, c = 0
+            for j in [i - 2 * bar, i - bar, i + bar, i + 2 * bar] where j >= 0 && j < n { sum += f[j]; c += 1 }
+            return c > 0 ? 0.4 * f[i] + 0.6 * sum / Double(c) : f[i]
+        }
+    }
+    let gK = groove(map.kick), gS = groove(map.snare), gH = groove(map.hat)
+    // which beat starts the bar: the one that puts the kicks on 1 / 3 and the snares on 2 / 4
+    var bestO = 0, bestV = -Double.infinity
+    for o in 0..<4 {
+        var v = 0.0
+        for b in stride(from: 0, to: n, by: div) {
+            let d = map.kick[b] - map.snare[b]
+            v += ((b / div - o) % 4 + 4) % 4 % 2 == 0 ? d : -d
+        }
+        if v > bestV { bestV = v; bestO = o }
+    }
     for i in 0..<n {
         let k = map.kick[i], s = map.snare[i], h = map.hat[i]
         let p = i % div
         let onBeat = p == 0 ? 0.25 : p * 2 == div ? 0.1 : 0
-        if k >= 0.42 && peak(map.kick, i) && k >= 0.8 * s {
-            cand.append((map.kickT[i], 1, k + onBeat))
-        } else if s >= 0.42 && peak(map.snare, i) {
-            cand.append((map.snareT[i], 2, s + 0.6 * onBeat))
-        } else if hatEvery > 0 && p % hatEvery == 0 && h >= 0.35 && s < 0.3 && peak(map.hat, i) {
-            cand.append((map.hatT[i], 4, 0.55 * h))
+        if max(k, s) >= 0.42 && (peak(map.kick, i) || peak(map.snare, i)) {
+            var kk = gK[i], ss = gS[i]
+            if p == 0 {
+                if ((i / div - bestO) % 4 + 4) % 4 % 2 == 0 { kk += 0.35 } else { ss += 0.35 }
+            }
+            if kk >= 0.8 * ss {
+                cand.append((map.kickT[i], 1, gK[i] + onBeat))
+            } else {
+                cand.append((map.snareT[i], 2, gS[i] + 0.6 * onBeat))
+            }
+        } else if hatEvery > 0 && p % hatEvery == 0 && h >= 0.5 && gH[i] >= 0.45 && s < 0.3 && peak(map.hat, i) {
+            cand.append((map.hatT[i], 4, 0.55 * gH[i]))
         }
     }
 
