@@ -135,6 +135,16 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
         let to = d + 0.4 * songRate
         guard !vt.contains(where: { $0 >= from - 0.3 && $0 < to }) else { continue }
         drums.removeAll { $0.t >= from - 0.01 && $0.t < to }
+        // after it: a breath for the flash and both thumbs, then only a few drums for a while (no hi-hats)
+        let calmEnd = d + max(3.5 * songRate, 4 * map.pulse)
+        var lastKeep = -10.0
+        drums.sort { $0.t < $1.t }
+        drums = drums.filter { x in
+            guard x.t >= to && x.t < calmEnd else { return true }
+            if x.t < d + 0.9 * songRate || x.drum == 4 || x.t - lastKeep < 0.6 * songRate { return false }
+            lastKeep = x.t
+            return true
+        }
         extra.append(BeatItem(t: ts[step(at: d)], side: -1, drum: 3, kind: .drop))
         let len = d - from - 0.45 * songRate
         if len >= 0.4 * songRate && from >= firstT {
