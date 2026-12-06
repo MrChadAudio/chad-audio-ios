@@ -183,15 +183,17 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
         if isSung { leftSung -= 1 } else { leftFree -= 1 }
     }
 
-    // 4. drops (not where a word is sung right on it): silence, a held key on the drum thumb, then everything.
-    //    Words before / after it stay – they are on the other thumb.
+    // 4. drops – always, also when it is sung over: silence, a held key on the drum thumb, then everything.
+    //    A word sung right on the drop goes onto the drop tile itself (both thumbs, the word on it); words
+    //    before / after it stay – they are on the other thumb.
     var extra: [BeatItem] = []
     let dropFree = 0.3 * songRate
     for d in map.drops where d >= firstT + 1 {
         let from = d - 2 * map.pulse
         let to = d + 0.4 * songRate
         let dt = ts[step(at: d)]
-        guard !vt.contains(where: { abs($0 - dt) < dropFree }) else { continue }
+        let onDrop = voc.filter { abs($0.t - dt) < dropFree }.map(\.text).joined(separator: " ")
+        voc.removeAll { abs($0.t - dt) < dropFree }
         drums.removeAll { $0.t >= from - 0.01 && $0.t < to }
         // after it: a breath for the flash and both thumbs, then only a few drums for a while (no hi-hats)
         let calmEnd = d + max(3.5 * songRate, 4 * map.pulse)
@@ -203,7 +205,7 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
             lastKeep = x.t
             return true
         }
-        extra.append(BeatItem(t: dt, side: -1, drum: 3, kind: .drop))
+        extra.append(BeatItem(t: dt, side: -1, drum: 3, text: onDrop, kind: .drop))
         let len = d - from - 0.45 * songRate
         if len >= 0.4 * songRate && from >= firstT {
             extra.append(BeatItem(t: from, side: DRUM, drum: 3, kind: .hold, hold: len))

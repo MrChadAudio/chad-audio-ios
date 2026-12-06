@@ -70,7 +70,7 @@ struct FallWord: View {
         } else {
             HStack(spacing: 4) {
                 if t.kind == .swipe && t.dir < 0 { arrow("chevron.left.2") }
-                Text(t.kind == .drop ? "DROP" : t.text)
+                Text(t.kind == .drop && t.text.isEmpty ? "DROP" : t.text)
                     .font(.system(size: t.text.count <= 3 ? 21 : 19, weight: .heavy))
                     .foregroundStyle(missed ? TRAP : t.kind == .gold ? GOLD : .white)
                     .lineLimit(1)
