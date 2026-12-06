@@ -10,10 +10,10 @@ extension GameDiff {
     /** beat mode: hits per second and the shortest distance of two hits (real s) */
     var drums: (rate: Double, gap: Double) {
         switch self {
-        case .easy: return (0.9, 0.45)
-        case .normal: return (1.35, 0.32)
-        case .nightcore: return (2.0, 0.23)
-        case .extreme: return (2.9, 0.16)
+        case .easy: return (1.1, 0.45)
+        case .normal: return (1.62, 0.32)
+        case .nightcore: return (2.4, 0.23)
+        case .extreme: return (3.5, 0.16)
         }
     }
     /** beat mode: which hi-hats come – 0 none, 2 on the eighths, 4 on the sixteenths */
@@ -147,8 +147,9 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
     // clearly before / after it – never a hair apart, that can't be played
     let cross = max(gap * 1.1, 0.22 * songRate)
     let same = 0.05 * songRate
-    // and never more than the difficulty's rate in any 2 s, words included
-    let perWin = max(2, Int((diff.drums.rate * 2).rounded()))
+    // and never much more than the difficulty's rate – in any 2 s and in any 4 s, words included
+    let perWin = max(2, Int((diff.drums.rate * 2.4).rounded()))
+    let perWin4 = max(4, Int((diff.drums.rate * 4.3).rounded()))
     func together(_ side: Int, _ t: Double) -> Double?? {
         var snap: Double? = nil
         for u in sideT[1 - side] {
@@ -159,8 +160,8 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
     }
     func busy(_ t: Double) -> Bool {
         var at: [Double] = []
-        for u in sideT[0] + sideT[1] where abs(u - t) < songRate && !at.contains(where: { abs($0 - u) < same }) { at.append(u) }
-        return at.count >= perWin
+        for u in sideT[0] + sideT[1] where abs(u - t) < 2 * songRate && !at.contains(where: { abs($0 - u) < same }) { at.append(u) }
+        return at.count >= perWin4 || at.filter({ abs($0 - t) < songRate }).count >= perWin
     }
     var drums: [BeatItem] = []
     for c in cand.sorted(by: { $0.score == $1.score ? $0.t < $1.t : $0.score > $1.score }) {
@@ -182,12 +183,15 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
         if isSung { leftSung -= 1 } else { leftFree -= 1 }
     }
 
-    // 4. drops (only where nobody sings): silence, a held key, then everything
+    // 4. drops (not where a word is sung right on it): silence, a held key on the drum thumb, then everything.
+    //    Words before / after it stay – they are on the other thumb.
     var extra: [BeatItem] = []
+    let dropFree = 0.3 * songRate
     for d in map.drops where d >= firstT + 1 {
         let from = d - 2 * map.pulse
         let to = d + 0.4 * songRate
-        guard !vt.contains(where: { $0 >= from - 0.3 && $0 < to }) else { continue }
+        let dt = ts[step(at: d)]
+        guard !vt.contains(where: { abs($0 - dt) < dropFree }) else { continue }
         drums.removeAll { $0.t >= from - 0.01 && $0.t < to }
         // after it: a breath for the flash and both thumbs, then only a few drums for a while (no hi-hats)
         let calmEnd = d + max(3.5 * songRate, 4 * map.pulse)
@@ -199,7 +203,7 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
             lastKeep = x.t
             return true
         }
-        extra.append(BeatItem(t: ts[step(at: d)], side: -1, drum: 3, kind: .drop))
+        extra.append(BeatItem(t: dt, side: -1, drum: 3, kind: .drop))
         let len = d - from - 0.45 * songRate
         if len >= 0.4 * songRate && from >= firstT {
             extra.append(BeatItem(t: from, side: DRUM, drum: 3, kind: .hold, hold: len))
@@ -213,7 +217,8 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
         if b.kind == .hold {
             merged.removeAll { $0.side == b.side && $0.kind != .hold && $0.t > b.t - free && $0.t < b.t + b.hold + free }
         } else if b.kind == .drop {
-            merged.removeAll { $0.side >= 0 && $0.kind != .hold && $0.t > b.t - 2 * free && $0.t < b.t + 0.9 * songRate }
+            merged.removeAll { $0.side >= 0 && $0.kind != .hold && $0.t > b.t - 2 * free && $0.t < b.t + 0.9 * songRate
+                && ($0.drum != 8 || abs($0.t - b.t) < dropFree) }
         }
     }
 
