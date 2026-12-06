@@ -60,7 +60,10 @@ struct FallWord: View {
         } else if t.text.isEmpty && t.kind != .drop {
             HStack(spacing: 6) {
                 if t.kind == .swipe && t.dir < 0 { arrow("chevron.left.2") }
-                Circle().fill(missed ? TRAP : t.kind == .gold ? GOLD : .white).frame(width: 8, height: 8)
+                // a drum hit without a word: a note on it instead of a plain dot
+                Image(systemName: "music.note")
+                    .font(.system(size: 14, weight: .heavy))
+                    .foregroundStyle(missed ? TRAP : t.kind == .gold ? GOLD : .white)
                 if t.kind == .swipe && t.dir > 0 { arrow("chevron.right.2") }
             }
         } else {

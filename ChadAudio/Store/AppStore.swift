@@ -493,6 +493,8 @@ final class AppStore: ObservableObject {
             return
         }
         if !auto { Haptics.soft() }
+        // skipped while the AI transition already brings the next song in: it simply takes over now (no restart)
+        if !auto && isLocal && local.hurryTransition() { return }
         if index + 1 < queue.count { playAt(index + 1); return }
         if settings.repeatMode == .all && !queue.isEmpty { playAt(0); return }
         if settings.autoplay, current != nil, !autoplayLoading {

@@ -97,7 +97,7 @@ struct BeatMap {
             if best == nil || q > best!.fit + 0.06 { best = (q, beats) }
         }
         guard let pick = best else { return nil }
-        let beats = pick.beats
+        let beats = align(pick.beats, nov)
         let P = median(beats) / fps
         var div = 1
         while P / Double(div) > 0.3 { div *= 2 }
@@ -232,6 +232,36 @@ struct BeatMap {
                 xx += dx * dx
             }
             return my - xy / xx * mx
+        }
+    }
+
+    /** every beat moved onto the hits around it, finer than a frame: the straight line through the beats is right on
+        average, but a live drummer drifts a little – the median offset of the clear hits within ±6 beats follows that */
+    private static func align(_ b: [Double], _ nov: [Double]) -> [Double] {
+        let n = b.count, N = nov.count
+        guard n > 8, N > 4 else { return b }
+        let P = median(b)
+        let reach = max(2, Int((P * 0.12).rounded()))
+        var off = [Double?](repeating: nil, count: n)
+        for i in 0..<n {
+            let c = Int(b[i].rounded())
+            let lo = max(1, c - reach), hi = min(N - 2, c + reach)
+            guard lo <= hi else { continue }
+            var bi = -1, bv = 0.5
+            for k in lo...hi where nov[k] > bv && nov[k] >= nov[k - 1] && nov[k] >= nov[k + 1] { bv = nov[k]; bi = k }
+            guard bi > 0 else { continue }
+            // the peak between the frames (parabola through the three around it)
+            let y0 = nov[bi - 1], y1 = nov[bi], y2 = nov[bi + 1]
+            let den = y0 - 2 * y1 + y2
+            let d = den < -1e-9 ? max(-0.5, min(0.5, 0.5 * (y0 - y2) / den)) : 0
+            off[i] = Double(bi) + d - b[i]
+        }
+        return (0..<n).map { i in
+            var v: [Double] = []
+            for j in max(0, i - 6)...min(n - 1, i + 6) { if let o = off[j] { v.append(o) } }
+            guard v.count >= 5 else { return b[i] }
+            v.sort()
+            return b[i] + max(-0.08 * P, min(0.08 * P, v[v.count / 2]))
         }
     }
 

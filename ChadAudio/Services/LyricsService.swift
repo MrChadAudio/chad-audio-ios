@@ -28,11 +28,31 @@ enum LyricsService {
     static func fetch(title: String, artist: String, duration: Double) async throws -> Lyrics? {
         let c = cleanTitle(title, artist)
 
+        func words(_ s: String) -> [String] {
+            s.lowercased().folding(options: .diacriticInsensitive, locale: nil)
+                .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+        }
+        let titleW = words(c.title), artistW = Set(words(c.artist))
+        /** does the entry's track name name this song? lrclib often writes "Artist - Title": the artist part is left out */
+        func titleFit(_ track: String) -> Double {
+            guard !titleW.isEmpty else { return 1 }
+            var parts = track.components(separatedBy: " - ").map(words).filter { !$0.isEmpty }
+            if parts.count > 1 { parts = parts.filter { !$0.allSatisfy(artistW.contains) } }
+            let tw = Set(parts.flatMap { $0 })
+            guard !tw.isEmpty else { return 0 }
+            return Double(titleW.filter(tw.contains).count) / Double(titleW.count)
+        }
+
         func pick(_ list: [[String: Any]]) -> [String: Any]? {
             guard !list.isEmpty else { return nil }
             let firstArtist = c.artist.lowercased().split(whereSeparator: { $0 == "," || $0 == "&" }).first.map { String($0).trimmed } ?? ""
             let scored = list.map { l -> ([String: Any], Double) in
                 var s = 0.0
+                // another song of the same artist with a similar length is no match (it was picked before:
+                // the words then fell at the wrong places, or the game dropped them)
+                let fit = titleFit((l["trackName"] as? String) ?? "")
+                let close = duration > 0 && abs(((l["duration"] as? Double) ?? 0) - duration) < 2.5
+                if fit >= 0.99 { s += 2 } else if fit < 0.5 { s -= close ? 3 : 12 }
                 if let v = l["syncedLyrics"] as? String, !v.isEmpty { s += 3 }
                 if let v = l["plainLyrics"] as? String, !v.isEmpty { s += 1 }
                 if duration > 0, let d = l["duration"] as? Double { s -= min(6, abs(d - duration) / 4) }

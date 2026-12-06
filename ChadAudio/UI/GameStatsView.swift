@@ -31,8 +31,15 @@ struct GSLaunch: Identifiable {
         }
         guard store.current?.id == t.id else { return nil }
         let len = t.duration > 0 ? t.duration : store.duration
+        if drums && lines.isEmpty {
+            store.toast(L("Keine synchronen Lyrics gefunden – im Takt-Modus kommen nur die Drums."))
+            return GSLaunch(track: t, lines: [])
+        }
         if lyricsMismatch(lines, duration: len) {
-            if drums { return GSLaunch(track: t, lines: []) }
+            if drums {
+                store.toast(L("Die Lyrics passen nicht zu diesem Song – im Takt-Modus kommen nur die Drums."))
+                return GSLaunch(track: t, lines: [])
+            }
             store.toast(L("Keine passenden synchronen Lyrics gefunden – sie passen nicht zur Songlänge."), .error)
             return nil
         }

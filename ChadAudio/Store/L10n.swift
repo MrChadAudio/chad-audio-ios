@@ -116,6 +116,8 @@ private let EN: [String: String] = [
     "Weiterspielen": "Keep playing",
     "Podcasts und lange Videos": "Podcasts and long videos",
     "Podcast-Modus": "Podcast mode",
+    "Keine synchronen Lyrics gefunden – im Takt-Modus kommen nur die Drums.": "No synced lyrics found – the beat mode plays the drums only.",
+    "Die Lyrics passen nicht zu diesem Song – im Takt-Modus kommen nur die Drums.": "The lyrics don't fit this song – the beat mode plays the drums only.",
     "Nur lange Videos und Podcasts. Sie werden gestreamt, nicht gespeichert.": "Only long videos and podcasts. They are streamed, not saved.",
     "Timing": "Timing",
     "Drop": "Drop",

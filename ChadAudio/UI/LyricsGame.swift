@@ -1206,10 +1206,8 @@ final class LyricsGameModel: ObservableObject {
         stats.cleared += 1
         addPop(live[idx], kind, at: at)
         let t = live[idx].target
-        // held words were pressed long ago; over slow Bluetooth a drum would only come in the way
-        if t.drum > 0 && t.kind != .hold && t.kind != .swipe && delay < 0.1 {
-            GameSfx.shared.drum(t.drum)
-        } else {
+        // beat mode: the song's own drums are the sound – no extra drum or click on top, only the haptic
+        if t.drum == 0 {
             GameSfx.shared.hit(kind == .perfect ? 2 : kind == .good ? 1 : 0)
         }
         if t.drum > 0 { Haptics.drum() } else { Haptics.tick() }

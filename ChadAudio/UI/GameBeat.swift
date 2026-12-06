@@ -147,11 +147,16 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
     }
 
     // every word on the hit it is sung with
+    // (a word whose nearest hit is already full goes on the next free one, so fast lines don't lose words)
     var k = 0
     for w in words {
         while k + 1 < out.count && abs(out[k + 1].t - w.t) <= abs(out[k].t - w.t) { k += 1 }
-        guard k < out.count, abs(out[k].t - w.t) < 0.35, out[k].kind != .drop else { continue }
-        if out[k].text.isEmpty { out[k].text = w.text } else if out[k].text.count + w.text.count < 11 { out[k].text += " " + w.text }
+        guard k < out.count else { continue }
+        var j = k
+        if !out[j].text.isEmpty && out[j].text.count + w.text.count >= 12,
+           j + 1 < out.count, out[j + 1].text.isEmpty, out[j + 1].t - w.t < 0.6 * songRate { j += 1 }
+        guard abs(out[j].t - w.t) < 0.5 * songRate, out[j].kind != .drop else { continue }
+        if out[j].text.isEmpty { out[j].text = w.text } else if out[j].text.count + w.text.count < 12 { out[j].text += " " + w.text }
     }
     return out
 }
