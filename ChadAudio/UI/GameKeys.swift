@@ -28,7 +28,8 @@ struct FallWord: View {
         let shape = RoundedRectangle(cornerRadius: bare ? 12 : 14, style: .continuous)
         content(t, missed: hit == .miss)
             .padding(.horizontal, 6)
-            .frame(width: width - (bare ? 18 : 4), height: bare ? 26 : 42)
+            // beat mode: the kick a big tile, the snare a middle one, a hi-hat a small one
+            .frame(width: width - (bare ? (t.drum == 4 ? 30 : 18) : 4), height: bare ? (t.drum == 1 ? 30 : t.drum == 4 ? 20 : 26) : 42)
             .background {
                 shape.fill(c.opacity((bare ? 0.3 : 0.14) + 0.3 * near))
                     .overlay(shape.fill(Color.white.opacity(word.held || word.part >= 0 ? 0.3 : 0)))
@@ -62,7 +63,7 @@ struct FallWord: View {
                 if t.kind == .swipe && t.dir < 0 { arrow("chevron.left.2") }
                 // a drum hit without a word: a note on it instead of a plain dot
                 Image(systemName: "music.note")
-                    .font(.system(size: 14, weight: .heavy))
+                    .font(.system(size: t.drum == 1 ? 16 : t.drum == 4 ? 10 : 14, weight: .heavy))
                     .foregroundStyle(missed ? TRAP : t.kind == .gold ? GOLD : .white)
                 if t.kind == .swipe && t.dir > 0 { arrow("chevron.right.2") }
             }

@@ -1,7 +1,9 @@
 import SwiftUI
 
-// Beat mode of the lyrics game (test): the keys are the drums. Kicks fall on the left, snares on the right, the words
-// ride on them. Before a drop a key is held, on the drop one tile over all four lanes wants both thumbs.
+// Beat mode of the lyrics game: the sung words fall for the left thumb (lanes 0/1), the drums for the right one
+// (lanes 2/3). Every drum tile sits on the real hit found in the song (kick / bass, snare, hi-hat); where nobody
+// sings, the kick moves over to the left thumb. The lyrics come first: every word gets its tile, the drums only fill
+// in around them. Before a drop a key is held, on the drop one tile over all four lanes wants both thumbs.
 
 extension GameDiff {
     /** beat mode: hits per second and the shortest distance of two hits (real s) */
@@ -13,6 +15,25 @@ extension GameDiff {
         case .extreme: return (3.7, 0.14)
         }
     }
+    /** beat mode: which hi-hats come – 0 none, 2 on the eighths, 4 on the sixteenths */
+    var hats: Int {
+        switch self {
+        case .easy: return 0
+        case .normal: return 2
+        case .nightcore, .extreme: return 4
+        }
+    }
+}
+
+private struct BeatItem {
+    var t: Double
+    /** 0 left thumb, 1 right thumb, -1 both (drop) */
+    var side: Int
+    /** 1 kick, 2 snare, 3 drop / wait, 4 hi-hat, 8 sung word */
+    var drum: Int
+    var text = ""
+    var kind: NoteKind = .tap
+    var hold = 0.0
 }
 
 func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameDiff, seed: String) -> [GameTarget] {
@@ -21,39 +42,7 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
     guard n > 32 else { return [] }
     let gap = diff.drums.gap * songRate
     let firstT = 3 * songRate
-
-    // the same spot in the bars around counts too: a steady pattern instead of single missing hits
-    let bar = map.div * 4
-    func groove(_ f: [Double]) -> [Double] {
-        (0..<n).map { i in
-            let around = [i - 2 * bar, i - bar, i + bar, i + 2 * bar].filter { $0 >= 0 && $0 < n }
-            let m = around.reduce(0.0) { $0 + f[$1] } / Double(max(1, around.count))
-            return 0.55 * f[i] + 0.45 * m
-        }
-    }
-    let kick = groove(map.kick), snare = groove(map.snare)
-    let score: [Double] = (0..<n).map { i in
-        let p = i % map.div
-        let onBeat = p == 0 ? 0.22 : p * 2 == map.div ? 0.1 : 0
-        return max(kick[i], 0.85 * snare[i]) + onBeat
-    }
-
-    // the strongest hits first, until the song is as busy as the difficulty wants it
-    let order = (0..<n).sorted { score[$0] == score[$1] ? $0 < $1 : score[$0] > score[$1] }
-    let want = Int(diff.drums.rate * (ts[n - 1] - ts[0]) / songRate * 1.1)
-    let floor = max(0.4, score[order[min(n - 1, want)]])
-    var used = [Bool](repeating: false, count: n)
-    func free(_ i: Int, _ g: Double) -> Bool {
-        var j = i
-        while j >= 0 && ts[i] - ts[j] < g { if used[j] { return false }; j -= 1 }
-        j = i
-        while j < n && ts[j] - ts[i] < g { if used[j] { return false }; j += 1 }
-        return true
-    }
-    for i in order {
-        if score[i] < floor { break }
-        if ts[i] >= firstT && free(i, gap * 0.98) { used[i] = true }
-    }
+    let div = max(1, map.div)
 
     func step(at t: Double) -> Int {
         var lo = 0, hi = n - 1
@@ -61,102 +50,156 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
         return lo > 0 && t - ts[lo - 1] < ts[lo] - t ? lo - 1 : lo
     }
 
-    // parts without drums: the sung words, put on the beat
-    var words: [(text: String, t: Double)] = []
+    // 1. the words – each one gets a tile (on the beat if it is sung close to it); words too close are joined,
+    //    a word that doesn't fit any more comes a little later, but none is lost
+    var voc: [BeatItem] = []
+    let wGap = max(gap, 0.24 * songRate)
     for (li, line) in lines.enumerated() where !line.text.trimmingCharacters(in: .whitespaces).isEmpty {
-        for w in lyricWordTimes(line, next: li + 1 < lines.count ? lines[li + 1].t : nil) { words.append((w.text, w.s)) }
-    }
-    let calm = max(gap, 0.45 * songRate)
-    for w in words {
-        let i = step(at: w.t)
-        let b = i - i % max(1, map.div / 2)
-        if ts[b] >= firstT && abs(ts[b] - w.t) < 0.5 && free(b, calm) { used[b] = true }
-    }
-
-    // drops: silence, a held key, then everything
-    var dropAt = Set<Int>(), waits: [Int: Double] = [:], doubles = Set<Int>()
-    for d in map.drops where d >= firstT + 1 {
-        let i = step(at: d)
-        let from = step(at: d - 2 * map.pulse)
-        for j in 0..<n where ts[j] >= ts[from] - 0.01 && ts[j] < ts[i] + 0.4 * songRate { used[j] = false }
-        used[i] = true
-        dropAt.insert(i)
-        let len = ts[i] - ts[from] - 0.45 * songRate
-        if len >= 0.4 * songRate && ts[from] >= firstT {
-            used[from] = true
-            waits[from] = len
+        for w in lyricWordTimes(line, next: li + 1 < lines.count ? lines[li + 1].t : nil) {
+            var t = w.s
+            let i = step(at: t)
+            if abs(ts[i] - t) < 0.09 * songRate { t = ts[i] }
+            if let last = voc.last, t - last.t < wGap {
+                if last.text.count + w.text.count < 14 {
+                    voc[voc.count - 1].text += " " + w.text
+                    continue
+                }
+                t = last.t + 0.75 * wGap
+            }
+            guard t >= 1.2 * songRate else { continue }
+            voc.append(BeatItem(t: t, side: 0, drum: 8, text: w.text))
         }
-        // the first bars after it: both thumbs on every second beat
-        for k in 1...4 { doubles.insert(step(at: d + Double(k) * 2 * map.pulse)) }
+    }
+    let vt = voc.map(\.t)
+    /** song s to the nearest sung word */
+    func toVoc(_ t: Double) -> Double {
+        guard !vt.isEmpty else { return .infinity }
+        var lo = 0, hi = vt.count - 1
+        while lo < hi { let m = (lo + hi) / 2; if vt[m] < t { lo = m + 1 } else { hi = m } }
+        var d = abs(vt[lo] - t)
+        if lo > 0 { d = min(d, abs(vt[lo - 1] - t)) }
+        return d
+    }
+    let sungNear = 0.9 * songRate
+    func sung(_ t: Double) -> Bool { toVoc(t) < sungNear }
+
+    // 2. the drums the song really has: a kick where the low end peaks, else a snare, else a hi-hat (only where the
+    //    difficulty plays them) – each one at the exact moment it hits
+    var cand: [(t: Double, drum: Int, score: Double)] = []
+    let hatEvery = diff.hats == 0 ? 0 : max(1, div / diff.hats)
+    func peak(_ f: [Double], _ i: Int) -> Bool {
+        (i == 0 || f[i] >= 0.9 * f[i - 1]) && (i == n - 1 || f[i] >= 0.9 * f[i + 1])
+    }
+    for i in 0..<n {
+        let k = map.kick[i], s = map.snare[i], h = map.hat[i]
+        let p = i % div
+        let onBeat = p == 0 ? 0.25 : p * 2 == div ? 0.1 : 0
+        if k >= 0.42 && peak(map.kick, i) && k >= 0.8 * s {
+            cand.append((map.kickT[i], 1, k + onBeat))
+        } else if s >= 0.42 && peak(map.snare, i) {
+            cand.append((map.snareT[i], 2, s + 0.6 * onBeat))
+        } else if hatEvery > 0 && p % hatEvery == 0 && h >= 0.35 && s < 0.3 && peak(map.hat, i) {
+            cand.append((map.hatT[i], 4, 0.55 * h))
+        }
     }
 
-    let hits = (0..<n).filter { used[$0] }
+    // 3. the strongest first, until the part is as busy as it may be: while somebody sings only a few kicks and
+    //    snares (the words have the say), in between the full drums
+    var sungDur = 0.0
+    for i in 1..<n where sung(ts[i]) { sungDur += ts[i] - ts[i - 1] }
+    let freeDur = max(0, ts[n - 1] - ts[0] - sungDur)
+    var leftSung = Int(diff.drums.rate * 0.4 * sungDur / songRate)
+    var leftFree = Int(diff.drums.rate * (diff.hats > 0 ? 1.25 : 1) * 1.1 * freeDur / songRate)
+    var sideT: [[Double]] = [vt, []]
+    func clear(_ side: Int, _ t: Double, _ g: Double) -> Bool { !sideT[side].contains { abs($0 - t) < g } }
+    var drums: [BeatItem] = []
+    for c in cand.sorted(by: { $0.score == $1.score ? $0.t < $1.t : $0.score > $1.score }) {
+        guard c.t >= firstT else { continue }
+        let isSung = sung(c.t)
+        if isSung {
+            if leftSung <= 0 || c.drum == 4 { continue }
+        } else if leftFree <= 0 { continue }
+        let side = isSung || c.drum != 1 ? 1 : 0
+        let g = c.drum == 4 ? max(0.1, 0.75 * diff.drums.gap) * songRate : gap * (isSung ? 1.6 : 1)
+        // a sung word on the left: no kick right under it there either
+        guard clear(side, c.t, g * 0.98), side == 1 || toVoc(c.t) >= wGap else { continue }
+        sideT[side].append(c.t)
+        drums.append(BeatItem(t: c.t, side: side, drum: c.drum))
+        if isSung { leftSung -= 1 } else { leftFree -= 1 }
+    }
+
+    // 4. drops (only where nobody sings): silence, a held key, then everything
+    var extra: [BeatItem] = []
+    for d in map.drops where d >= firstT + 1 {
+        let from = d - 2 * map.pulse
+        let to = d + 0.4 * songRate
+        guard !vt.contains(where: { $0 >= from - 0.3 && $0 < to }) else { continue }
+        drums.removeAll { $0.t >= from - 0.01 && $0.t < to }
+        extra.append(BeatItem(t: ts[step(at: d)], side: -1, drum: 3, kind: .drop))
+        let len = d - from - 0.45 * songRate
+        if len >= 0.4 * songRate && from >= firstT {
+            extra.append(BeatItem(t: from, side: 0, drum: 3, kind: .hold, hold: len))
+        }
+    }
+
+    // 5. lanes and what to do
+    let all = (voc + drums + extra).sorted { $0.t < $1.t }
+    // the next tile of the same thumb, for holds and swipes
+    var nextSame = [Double](repeating: .infinity, count: all.count)
+    var upcoming: [Double] = [.infinity, .infinity]
+    for j in stride(from: all.count - 1, through: 0, by: -1) {
+        let s = all[j].side
+        nextSame[j] = s < 0 ? min(upcoming[0], upcoming[1]) : upcoming[s]
+        if s < 0 { upcoming = [all[j].t, all[j].t] } else { upcoming[s] = all[j].t }
+    }
     var out: [GameTarget] = []
-    var side = -1, inRow = 0
-    var lastLane = [1, 2]
-    var lastT = -10.0
+    var lastLane = [1, 3], lastT = [-10.0, -10.0]
     var seen: [NoteKind: Int] = [:]
     var since = 0
-    for (h, i) in hits.enumerated() {
-        let t = ts[i]
-        let after = h + 1 < hits.count ? (ts[hits[h + 1]] - t) / songRate : 2
-        let before = (t - lastT) / songRate
-        var g = GameTarget(i: h, text: "", t: t, n: 0, x: 0, y: 0, first: false)
-        // kick = left thumb, snare = right thumb; long fast runs change hands
-        var s = kick[i] >= 0.85 * snare[i] ? 0 : 1
-        g.drum = s + 1
-        if s == side && before < 0.32 { inRow += 1 } else { inRow = 0 }
-        if inRow >= 2 { s = 1 - s; inRow = 0 }
-        let other = s == 0 ? 1 - lastLane[0] : 5 - lastLane[1]
-        g.lane = s == side && before < 0.5 ? other : rnd.next() < 0.3 ? other : lastLane[s]
-        since += 1
-        if dropAt.contains(i) {
-            g.kind = .drop
+    for (j, b) in all.enumerated() {
+        var g = GameTarget(i: j, text: b.text, t: b.t, n: 0, x: 0, y: 0, first: false)
+        g.drum = b.drum
+        g.kind = b.kind
+        g.hold = b.hold
+        if b.side < 0 {
             g.lane = 0
             g.lane2 = GAME_LANES - 1
-            g.drum = 3
-        } else if let len = waits[i] {
-            g.kind = .hold
-            g.hold = len
-        } else if doubles.contains(i) && after >= 0.2 && before >= 0.2 {
-            g.kind = .both
-            g.lane = 1
-            g.lane2 = 2
-            g.drum = 3
-        } else if since > 3 {
-            let roll = rnd.next()
-            if after >= 1.1 {
-                g.kind = .hold
-                g.hold = min(1.4, after - 0.45) * songRate
-            } else if roll < 0.07 {
-                g.kind = .gold
-            } else if roll < 0.2 && after >= 0.32 && before >= 0.26 {
-                g.kind = .swipe
-                g.dir = g.lane < 2 ? 1 : -1
+        } else {
+            let s = b.side
+            let base = s * 2
+            let before = (b.t - lastT[s]) / songRate
+            let after = (nextSame[j] - b.t) / songRate
+            let other = base + (1 - (lastLane[s] - base))
+            if b.drum == 8 || s == 0 {
+                // the left thumb: switch lanes when it comes fast, now and then anyway
+                g.lane = before < 0.5 || rnd.next() < 0.3 ? other : lastLane[s]
+            } else {
+                // the right thumb: kick on the inner key, snare and hi-hat on the outer, a fast one on the other
+                let want = b.drum == 1 ? 2 : 3
+                g.lane = before < 0.22 && want == lastLane[s] ? other : want
             }
+            since += 1
+            if g.kind == .tap && since > 3 && b.drum != 4 {
+                let roll = rnd.next()
+                if b.drum == 8 && after >= 1.1 {
+                    g.kind = .hold
+                    g.hold = min(1.4, after - 0.45) * songRate
+                } else if roll < 0.06 {
+                    g.kind = .gold
+                } else if b.drum == 8 && roll < 0.14 && after >= 0.32 && before >= 0.26 {
+                    g.kind = .swipe
+                    g.dir = g.lane == base ? 1 : -1
+                }
+            }
+            lastLane[s] = g.lane
+            lastT[s] = b.t
         }
         if g.kind != .tap {
             since = 0
             seen[g.kind, default: 0] += 1
             g.hint = g.kind == .drop || seen[g.kind, default: 0] <= 2
         }
-        if g.lane2 < 0 { lastLane[g.lane < 2 ? 0 : 1] = g.lane }
-        side = g.lane2 < 0 ? (g.lane < 2 ? 0 : 1) : -1
-        lastT = t
         out.append(g)
-    }
-
-    // every word on the hit it is sung with
-    // (a word whose nearest hit is already full goes on the next free one, so fast lines don't lose words)
-    var k = 0
-    for w in words {
-        while k + 1 < out.count && abs(out[k + 1].t - w.t) <= abs(out[k].t - w.t) { k += 1 }
-        guard k < out.count else { continue }
-        var j = k
-        if !out[j].text.isEmpty && out[j].text.count + w.text.count >= 12,
-           j + 1 < out.count, out[j + 1].text.isEmpty, out[j + 1].t - w.t < 0.6 * songRate { j += 1 }
-        guard abs(out[j].t - w.t) < 0.5 * songRate, out[j].kind != .drop else { continue }
-        if out[j].text.isEmpty { out[j].text = w.text } else if out[j].text.count + w.text.count < 12 { out[j].text += " " + w.text }
     }
     return out
 }

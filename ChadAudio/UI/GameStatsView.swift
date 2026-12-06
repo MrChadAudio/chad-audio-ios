@@ -21,7 +21,7 @@ struct GSLaunch: Identifiable {
 
     /** loads the synced lyrics of the playing song; says why if the game can't open */
     @MainActor static func load(_ t: Track, _ store: AppStore) async -> GSLaunch? {
-        let l = try? await LyricsService.fetch(title: t.title, artist: t.artist, duration: t.duration)
+        let l = try? await LyricsService.fetch(title: t.title, artist: t.artist, duration: store.current?.id == t.id && store.duration > 0 ? store.duration : t.duration)
         let lines = l?.synced.map { LyricsService.parseLrc($0) } ?? []
         // the beat mode plays the drums, it can do without lyrics
         let drums = store.isLocal && store.settings.gameMode == "beat"

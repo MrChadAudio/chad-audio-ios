@@ -121,7 +121,7 @@ struct GameTarget {
     var lane2: Int = -1
     /** the first ones of a kind say what to do */
     var hint: Bool = false
-    /** beat mode: 1 kick, 2 snare, 3 both */
+    /** beat mode: 1 kick, 2 snare, 3 both / drop, 4 hi-hat, 8 sung word */
     var drum: Int = 0
     /** the drop lies over all keys: any two will do */
     func on(_ l: Int) -> Bool { kind == .drop || lane == l || lane2 == l }
@@ -1132,7 +1132,7 @@ final class LyricsGameModel: ObservableObject {
             live[p.idx].held = true
             live[p.idx].err = e
             live[p.idx].part = lane
-            GameSfx.shared.hit(0)
+            if live[p.idx].target.drum == 0 { GameSfx.shared.hit(0) }
             Haptics.tick()
         case .both, .drop:
             if live[p.idx].part < 0 {
