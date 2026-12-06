@@ -10,9 +10,9 @@ extension GameDiff {
     /** beat mode: hits per second and the shortest distance of two hits (real s) */
     var drums: (rate: Double, gap: Double) {
         switch self {
-        case .easy: return (1.1, 0.42)
-        case .normal: return (1.7, 0.28)
-        case .nightcore: return (2.3, 0.21)
+        case .easy: return (0.9, 0.45)
+        case .normal: return (1.35, 0.32)
+        case .nightcore: return (2.0, 0.23)
         case .extreme: return (2.9, 0.16)
         }
     }
@@ -143,6 +143,25 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
     var leftFree = Int(diff.drums.rate * (diff.hats > 0 ? 1.2 : 1) * freeDur / songRate)
     var sideT: [[Double]] = [[], vt]
     func clear(_ side: Int, _ t: Double, _ g: Double) -> Bool { !sideT[side].contains { abs($0 - t) < g } }
+    // two thumbs together: a tile of the other thumb comes either at the very same moment (both at once) or
+    // clearly before / after it – never a hair apart, that can't be played
+    let cross = max(gap * 1.1, 0.22 * songRate)
+    let same = 0.05 * songRate
+    // and never more than the difficulty's rate in any 2 s, words included
+    let perWin = max(2, Int((diff.drums.rate * 2).rounded()))
+    func together(_ side: Int, _ t: Double) -> Double?? {
+        var snap: Double? = nil
+        for u in sideT[1 - side] {
+            let d = abs(u - t)
+            if d < same { snap = u } else if d < cross { return nil }
+        }
+        return .some(snap)
+    }
+    func busy(_ t: Double) -> Bool {
+        var at: [Double] = []
+        for u in sideT[0] + sideT[1] where abs(u - t) < songRate && !at.contains(where: { abs($0 - u) < same }) { at.append(u) }
+        return at.count >= perWin
+    }
     var drums: [BeatItem] = []
     for c in cand.sorted(by: { $0.score == $1.score ? $0.t < $1.t : $0.score > $1.score }) {
         guard c.t >= firstT else { continue }
@@ -154,8 +173,12 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
         let g = c.drum == 4 ? max(0.12, 0.8 * diff.drums.gap) * songRate : gap * (isSung ? 2 : 1)
         // the words' thumb: no kick right under a word there either
         guard clear(side, c.t, g * 0.98), side == DRUM || toVoc(c.t) >= wGap else { continue }
-        sideT[side].append(c.t)
-        drums.append(BeatItem(t: c.t, side: side, drum: c.drum))
+        guard let snap = together(side, c.t) else { continue }
+        // a hit at the same moment as one of the other thumb lands exactly with it (a chord, not a flam)
+        let t = snap ?? c.t
+        if snap == nil && busy(t) { continue }
+        sideT[side].append(t)
+        drums.append(BeatItem(t: t, side: side, drum: c.drum))
         if isSung { leftSung -= 1 } else { leftFree -= 1 }
     }
 
