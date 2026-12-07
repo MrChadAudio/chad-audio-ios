@@ -27,7 +27,22 @@ struct DemoRoot: View {
     @EnvironmentObject var store: AppStore
     var body: some View {
         Group {
-            if DEMO.hasPrefix("game") {
+            if DEMO == "lyrfx" {
+                ZStack {
+                    AmbientBackground()
+                    VStack(alignment: .leading, spacing: 18) {
+                        ForEach(Array(["Set the city on fire tonight", "Ice cold, I freeze in silence", "Thank God, I pray, holy", "Pour the Hennessy, champagne",
+                                       "Gold chains, money, diamonds", "Feuer und Eis, Stille, Gott", "Love me, broken heart, tears in the rain",
+                                       "Crazy party, ocean waves, my phone"].enumerated()), id: \.offset) { i, l in
+                            LyricFx.text(l, alpha: i == 2 ? 1 : 0.6, iconSize: 24)
+                                .font(.system(size: 28, weight: .bold))
+                                .foregroundStyle(i == 2 ? Color.white : Color.white.opacity(0.4))
+                                .shadow(color: (i == 2 ? LyricFx.glow(l) : nil)?.opacity(0.75) ?? .clear, radius: 12)
+                        }
+                    }
+                    .padding(24)
+                }
+            } else if DEMO.hasPrefix("game") {
                 LyricsGameView(lines: DEMO_LINES, trackId: DEMO_TRACKS[0].id)
             } else {
                 RootView()

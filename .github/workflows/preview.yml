@@ -35,14 +35,11 @@ jobs:
           ID=$(xcrun simctl list devices available | grep -E "iPhone 1[67] Pro \(|iPhone 17 \(|iPhone 16 \(" | tail -1 | grep -oE "[0-9A-F-]{36}")
           xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID" -b > /dev/null
           xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/ChadAudio.app
-          for S in searchpm gamebeatmenu; do
+          for S in lyrfx home player library; do
             SIMCTL_CHILD_FEAT="$PWD/Preview/feat0.bin" SIMCTL_CHILD_DEMO=$S xcrun simctl launch --terminate-running-process "$ID" com.chadaudio.ios || true
             sleep 14
             xcrun simctl io "$ID" screenshot "shots/$S.png" || true
           done
-          SIMCTL_CHILD_FEAT="$PWD/Preview/feat0.bin" SIMCTL_CHILD_DEMO=gamebeat xcrun simctl launch --terminate-running-process --stdout="$PWD/shots/game.log" --stderr="$PWD/shots/err.log" "$ID" com.chadaudio.ios || true
-          xcrun simctl io "$ID" recordVideo --codec h264 shots/game.mp4 & R=$!
-          sleep 45; kill -INT $R; wait $R || true
           find ~/Library/Logs/DiagnosticReports -name "ChadAudio*" -exec cp {} shots/ \; || true
       - uses: actions/upload-artifact@v4
         if: always()
