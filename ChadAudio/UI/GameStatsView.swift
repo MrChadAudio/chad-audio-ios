@@ -21,7 +21,7 @@ struct GSLaunch: Identifiable {
 
     /** loads the synced lyrics of the playing song; says why if the game can't open */
     @MainActor static func load(_ t: Track, _ store: AppStore) async -> GSLaunch? {
-        let l = try? await LyricsService.fetch(title: t.title, artist: t.artist, duration: t.duration)
+        let l = try? await LyricsService.fetch(title: t.title, artist: t.artist, duration: store.current?.id == t.id && store.duration > 0 ? store.duration : t.duration)
         let lines = l?.synced.map { LyricsService.parseLrc($0) } ?? []
         // the beat mode plays the drums, it can do without lyrics
         let drums = store.isLocal && store.settings.gameMode == "beat"
@@ -31,8 +31,15 @@ struct GSLaunch: Identifiable {
         }
         guard store.current?.id == t.id else { return nil }
         let len = t.duration > 0 ? t.duration : store.duration
+        if drums && lines.isEmpty {
+            store.toast(L("Keine synchronen Lyrics gefunden – im Takt-Modus kommen nur die Drums."))
+            return GSLaunch(track: t, lines: [])
+        }
         if lyricsMismatch(lines, duration: len) {
-            if drums { return GSLaunch(track: t, lines: []) }
+            if drums {
+                store.toast(L("Die Lyrics passen nicht zu diesem Song – im Takt-Modus kommen nur die Drums."))
+                return GSLaunch(track: t, lines: [])
+            }
             store.toast(L("Keine passenden synchronen Lyrics gefunden – sie passen nicht zur Songlänge."), .error)
             return nil
         }

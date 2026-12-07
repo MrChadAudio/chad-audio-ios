@@ -177,7 +177,7 @@ final class Riser {
         // the crash hits about as loud as the riser is at its top
         crash.at.pointee = 0
         crashAt = 0
-        crash.p[0] = Float(min(0.8, pow(10, (level + 10.5) / 20)))
+        crash.p[0] = Float(min(0.7, pow(10, (level + 8) / 20)))
         crash.p[1] = 0
     }
 
@@ -199,6 +199,13 @@ final class Riser {
         crash.at.pointee = 0
         crashAt = 0
         crash.p[1] = 1
+        stop()
+    }
+
+    /** the new song comes in early (skipped to it): the riser stops, no crash – one that already rings rings out */
+    func calm() {
+        crash.at.pointee = 0
+        crashAt = 0
         stop()
     }
 

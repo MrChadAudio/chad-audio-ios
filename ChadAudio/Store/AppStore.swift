@@ -165,6 +165,10 @@ final class AppStore: ObservableObject {
     }
     var glowA: Color { Color(rgb: glowRGB.a) }
     var glowB: Color { Color(rgb: glowRGB.b) }
+    /** third colour (like the desktop's --accent-3): the cover colour turned the other way round the wheel */
+    var glowC: Color { Color(rgb: vivid(hueShift(glowRGB.a, -48)).map { $0 * 0.82 + 255 * 0.18 }) }
+    /** Auto accent without a design: several contrasting colours in the backdrop and the panels (desktop data-multi) */
+    var multiColor: Bool { settings.accent == "auto" && design == nil }
     /** the current song's exact position (the file engine's own clock; the web player's last report) */
     var livePosition: Double { isLocal ? local.position : position }
     /** the active desktop design (Polar, Flamingo, Crimson, Forest, Stars) */
@@ -493,6 +497,8 @@ final class AppStore: ObservableObject {
             return
         }
         if !auto { Haptics.soft() }
+        // skipped while the AI transition already brings the next song in: it simply takes over now (no restart)
+        if !auto && isLocal && local.hurryTransition() { return }
         if index + 1 < queue.count { playAt(index + 1); return }
         if settings.repeatMode == .all && !queue.isEmpty { playAt(0); return }
         if settings.autoplay, current != nil, !autoplayLoading {

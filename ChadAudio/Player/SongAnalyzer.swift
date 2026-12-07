@@ -66,6 +66,11 @@ struct SongAnalysis: Codable {
 
     static let version = 2
 
+    /** stands in when a song's analysis isn't there: no beat grid, so the AI transition does a plain blend */
+    static func plain(dur: Double, lvl: Double) -> SongAnalysis {
+        SongAnalysis(dur: dur, bpm: 0, conf: 0, beat0: 0, bar0: 0, firstSound: 0, lastSound: dur, outroAt: dur, lvlAvg: lvl)
+    }
+
     var beatSec: Double { bpm > 0 ? 60 / bpm : 0 }
     var hasBeat: Bool { bpm > 0 && conf >= 1.5 }
     var songKey: MusicKey? {

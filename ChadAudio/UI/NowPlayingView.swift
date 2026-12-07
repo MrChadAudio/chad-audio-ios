@@ -632,9 +632,11 @@ struct LyricsPanel: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     ForEach(Array(lines.enumerated()), id: \.element.id) { i, l in
-                        Text(l.text.isEmpty ? "♪" : l.text)
+                        // key words (fire, ice, God …) in their own colours with an icon, like on the desktop
+                        (l.text.isEmpty ? Text("♪") : LyricFx.text(l.text, alpha: i == cur ? 1 : 0.6, iconSize: 24))
                             .font(.system(size: 28, weight: .bold))
                             .foregroundStyle(i == cur ? DS.C.text : Color.white.opacity(i < cur ? 0.25 : 0.4))
+                            .shadow(color: (i == cur ? LyricFx.glow(l.text) : nil)?.opacity(0.75) ?? .clear, radius: 12)
                             .scaleEffect(i == cur ? 1 : 0.95, anchor: .leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .id(i)

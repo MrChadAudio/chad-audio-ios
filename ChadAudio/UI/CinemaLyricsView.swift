@@ -103,7 +103,7 @@ struct CinemaLyricsView: View {
                             if i == cur {
                                 activeLine(l, next: i + 1 < lines.count ? lines[i + 1].t : nil, now: now)
                             } else {
-                                Text(l.text.isEmpty ? "♪" : l.text)
+                                (l.text.isEmpty ? Text("♪") : LyricFx.text(l.text, alpha: i < cur ? 0.4 : 0.6, iconSize: 26))
                                     .foregroundStyle(Color.white.opacity(i < cur ? max(0.12, 0.45 - Double(cur - i) * 0.07) : 0.4))
                                     .blur(radius: i > cur ? min(2.5, Double(i - cur) * 0.6) : 0)
                             }
@@ -155,10 +155,13 @@ struct CinemaLyricsView: View {
                 words.enumerated().reduce(Text("")) { acc, item in
                     let (i, w) = item
                     let v = max(0, min(1, (pos - w.s) / max(0.08, w.e - w.s)))
-                    let word = Text(w.text).foregroundColor(Color.white.opacity(0.34 + 0.66 * v))
+                    // key words light up in their own colours; the gradient shimmers while the line is sung
+                    let shimmer = 0.35 * sin(now.timeIntervalSinceReferenceDate * 2.4 + Double(i))
+                    let word = LyricFx.word(w.text, alpha: 0.45 + 0.55 * v, shift: shimmer, iconSize: 28)
+                        ?? Text(w.text).foregroundColor(Color.white.opacity(0.34 + 0.66 * v))
                     return i == 0 ? word : acc + Text(" ") + word
                 }
-                .shadow(color: store.accentInk.opacity(0.55), radius: 16)
+                .shadow(color: (LyricFx.glow(l.text) ?? store.accentInk).opacity(0.7), radius: 16)
                 .shadow(color: .black.opacity(0.4), radius: 8, y: 2)
             }
         }

@@ -14,6 +14,12 @@ struct BeatMap {
     var div: Int
     var kick: [Double]
     var snare: [Double]
+    /** hi-hats / cymbals (above ~8 kHz) on each step */
+    var hat: [Double]
+    /** song s where each instrument really hits near each step (sub-frame peak), the step itself when it doesn't */
+    var kickT: [Double]
+    var snareT: [Double]
+    var hatT: [Double]
     /** song s where the low end comes (back) in with force */
     var drops: [Double]
     /** two of these make the wait before a drop (0.42 … 0.85 s) */
@@ -41,12 +47,17 @@ struct BeatMap {
         guard f.length > Int64(sr * 20), let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 65536) else { return nil }
         func pole(_ hz: Double) -> Float { Float(1 - exp(-2 * Double.pi * hz / sr)) }
         let aL = pole(110), aH = pole(2000)
+        // the snare's crack (1.5 … 5 kHz) and the hi-hats (above 8 kHz), each in its own band
+        let aM1 = pole(1500), aM2 = pole(5000), aT = pole(min(8000, sr * 0.4))
         var l1: Float = 0, l2: Float = 0, h1: Float = 0, h2: Float = 0
-        var sumL: Float = 0, sumH: Float = 0, n = 0
-        var low: [Float] = [], high: [Float] = []
+        var m1: Float = 0, m2: Float = 0, m3: Float = 0, m4: Float = 0, t1: Float = 0, t2: Float = 0
+        var sumL: Float = 0, sumH: Float = 0, sumM: Float = 0, sumT: Float = 0, n = 0
+        var low: [Float] = [], high: [Float] = [], mid: [Float] = [], top: [Float] = []
         let cap = Int(f.length) / hop + 2
         low.reserveCapacity(cap)
         high.reserveCapacity(cap)
+        mid.reserveCapacity(cap)
+        top.reserveCapacity(cap)
         while f.framePosition < f.length {
             buf.frameLength = 0
             do { try f.read(into: buf, frameCount: 65536) } catch { break }
@@ -61,20 +72,35 @@ struct BeatMap {
                 let u = s - h1
                 h2 += (u - h2) * aH
                 let v = u - h2
+                // band-pass: two high-pass poles at 1.5 kHz, then two low-pass poles at 5 kHz
+                m1 += (s - m1) * aM1
+                let mu = s - m1
+                m2 += (mu - m2) * aM1
+                let mh = mu - m2
+                m3 += (mh - m3) * aM2
+                m4 += (m3 - m4) * aM2
+                t1 += (s - t1) * aT
+                let tu = s - t1
+                t2 += (tu - t2) * aT
+                let tv = tu - t2
                 sumL += l2 * l2
                 sumH += v * v
+                sumM += m4 * m4
+                sumT += tv * tv
                 n += 1
                 if n == hop {
                     low.append(sumL / Float(hop))
                     high.append(sumH / Float(hop))
-                    sumL = 0; sumH = 0; n = 0
+                    mid.append(sumM / Float(hop))
+                    top.append(sumT / Float(hop))
+                    sumL = 0; sumH = 0; sumM = 0; sumT = 0; n = 0
                 }
             }
         }
-        return make(low: low, high: high, fps: sr / Double(hop))
+        return make(low: low, high: high, mid: mid, top: top, fps: sr / Double(hop))
     }
 
-    static func make(low: [Float], high: [Float], fps: Double) -> BeatMap? {
+    static func make(low: [Float], high: [Float], mid: [Float], top: [Float], fps: Double) -> BeatMap? {
         let N = low.count
         guard N > Int(fps * 20) else { return nil }
         let k = flux(low), s = flux(high)
@@ -97,23 +123,36 @@ struct BeatMap {
             if best == nil || q > best!.fit + 0.06 { best = (q, beats) }
         }
         guard let pick = best else { return nil }
-        let beats = pick.beats
+        let beats = align(pick.beats, nov)
         let P = median(beats) / fps
+        // fine enough for 16th-note hi-hats
         var div = 1
-        while P / Double(div) > 0.3 { div *= 2 }
+        while P / Double(div) > 0.17 { div *= 2 }
         var at: [Double] = []
         for i in 0..<(beats.count - 1) {
             for j in 0..<div { at.append(beats[i] + (beats[i + 1] - beats[i]) * Double(j) / Double(div)) }
         }
-        func strength(_ f: [Double]) -> [Double] {
-            at.map { x in
+        // how strong each instrument hits around each step, and exactly when (± 4 frames ≈ ± 23 ms)
+        func strength(_ f: [Double]) -> (v: [Double], t: [Double]) {
+            var vs: [Double] = [], tt: [Double] = []
+            vs.reserveCapacity(at.count); tt.reserveCapacity(at.count)
+            for x in at {
                 let c = Int(x.rounded())
-                var m = 0.0
-                for i in max(0, c - 4)...max(0, min(N - 1, c + 4)) where i < N { m = max(m, f[i]) }
-                return m
+                var m = 0.0, bi = -1
+                for i in max(0, c - 4)...max(0, min(N - 1, c + 4)) where i < N && f[i] > m { m = f[i]; bi = i }
+                var t = x
+                if bi > 0 && bi < N - 1 && bi > c - 4 && bi < c + 4 {
+                    let y0 = f[bi - 1], y1 = f[bi], y2 = f[bi + 1]
+                    let den = y0 - 2 * y1 + y2
+                    t = Double(bi) + (den < -1e-9 ? max(-0.5, min(0.5, 0.5 * (y0 - y2) / den)) : 0)
+                }
+                vs.append(m); tt.append(t / fps)
             }
+            return (vs, tt)
         }
-        return BeatMap(bpm: 60 / P, fit: pick.fit, steps: at.map { $0 / fps }, div: div, kick: strength(k), snare: strength(s),
+        let kk = strength(k), ss = strength(mid.count == N ? flux(mid) : s), hh = strength(top.count == N ? flux(top) : s)
+        return BeatMap(bpm: 60 / P, fit: pick.fit, steps: at.map { $0 / fps }, div: div, kick: kk.v, snare: ss.v,
+                       hat: hh.v, kickT: kk.t, snareT: ss.t, hatT: hh.t,
                        drops: findDrops(low, beats, P).map { $0 / fps }, pulse: P < 0.42 ? P * 2 : P)
     }
 
@@ -232,6 +271,36 @@ struct BeatMap {
                 xx += dx * dx
             }
             return my - xy / xx * mx
+        }
+    }
+
+    /** every beat moved onto the hits around it, finer than a frame: the straight line through the beats is right on
+        average, but a live drummer drifts a little – the median offset of the clear hits within ±6 beats follows that */
+    private static func align(_ b: [Double], _ nov: [Double]) -> [Double] {
+        let n = b.count, N = nov.count
+        guard n > 8, N > 4 else { return b }
+        let P = median(b)
+        let reach = max(2, Int((P * 0.12).rounded()))
+        var off = [Double?](repeating: nil, count: n)
+        for i in 0..<n {
+            let c = Int(b[i].rounded())
+            let lo = max(1, c - reach), hi = min(N - 2, c + reach)
+            guard lo <= hi else { continue }
+            var bi = -1, bv = 0.5
+            for k in lo...hi where nov[k] > bv && nov[k] >= nov[k - 1] && nov[k] >= nov[k + 1] { bv = nov[k]; bi = k }
+            guard bi > 0 else { continue }
+            // the peak between the frames (parabola through the three around it)
+            let y0 = nov[bi - 1], y1 = nov[bi], y2 = nov[bi + 1]
+            let den = y0 - 2 * y1 + y2
+            let d = den < -1e-9 ? max(-0.5, min(0.5, 0.5 * (y0 - y2) / den)) : 0
+            off[i] = Double(bi) + d - b[i]
+        }
+        return (0..<n).map { i in
+            var v: [Double] = []
+            for j in max(0, i - 6)...min(n - 1, i + 6) { if let o = off[j] { v.append(o) } }
+            guard v.count >= 5 else { return b[i] }
+            v.sort()
+            return b[i] + max(-0.08 * P, min(0.08 * P, v[v.count / 2]))
         }
     }
 

@@ -21,22 +21,22 @@ enum GameDiff: String, CaseIterable, Identifiable {
         }
     }
     /** mode while the run lasts; gap = shortest distance of two targets (song s); late = time to tap (real s);
-        rate = a fixed speed for the run (Nightcore 1.1×, Extreme 1.3×) */
+        rate = a fixed speed for the run (Nightcore 1.2×, Extreme 1.4×) */
     var cfg: (mode: PlayMode, gap: Double, late: Double, rate: Double?) {
         switch self {
         // shorter than the desktop's 1.6 / 1.35 / 1.1 / 0.85 s: on a phone the finger is right on the word
         case .easy: return (.slowed, 0.42, 1.3, nil)
         case .normal: return (.normal, 0.25, 1.05, nil)
-        case .nightcore: return (.speed, 0.2, 0.88, 1.1)
-        case .extreme: return (.speed, 0.17, 0.7, 1.3)
+        case .nightcore: return (.speed, 0.2, 0.88, 1.2)
+        case .extreme: return (.speed, 0.17, 0.7, 1.4)
         }
     }
     var sub: String {
         switch self {
         case .easy: return L("Slowed, mehr Zeit pro Wort")
         case .normal: return L("Originaltempo")
-        case .nightcore: return L("1.1× Nightcore, schnell und knapp")
-        case .extreme: return L("1.3× Speed, kaum Zeit pro Wort")
+        case .nightcore: return L("1.2× Nightcore, schnell und knapp")
+        case .extreme: return L("1.4× Speed, kaum Zeit pro Wort")
         }
     }
 }
@@ -121,7 +121,7 @@ struct GameTarget {
     var lane2: Int = -1
     /** the first ones of a kind say what to do */
     var hint: Bool = false
-    /** beat mode: 1 kick, 2 snare, 3 both */
+    /** beat mode: 1 kick, 2 snare, 3 both / drop, 4 hi-hat, 8 sung word */
     var drum: Int = 0
     /** the drop lies over all keys: any two will do */
     func on(_ l: Int) -> Bool { kind == .drop || lane == l || lane2 == l }
@@ -792,7 +792,7 @@ final class LyricsGameModel: ObservableObject {
         guard !targets.isEmpty else { return }
         s.gameEnded = false
         let c = cfg
-        // Nightcore runs at a fixed 1.1×, Extreme at 1.3×; Easy and Normal get the user's own speed back
+        // Nightcore runs at a fixed 1.2×, Extreme at 1.4×; Easy and Normal get the user's own speed back
         let speed = c.rate ?? prevSpeed
         if s.settings.speedRate != speed { s.settings.speedRate = speed }
         if s.settings.mode != c.mode { s.settings.mode = c.mode }
@@ -1132,7 +1132,7 @@ final class LyricsGameModel: ObservableObject {
             live[p.idx].held = true
             live[p.idx].err = e
             live[p.idx].part = lane
-            GameSfx.shared.hit(0)
+            if live[p.idx].target.drum == 0 { GameSfx.shared.hit(0) }
             Haptics.tick()
         case .both, .drop:
             if live[p.idx].part < 0 {
@@ -1206,10 +1206,8 @@ final class LyricsGameModel: ObservableObject {
         stats.cleared += 1
         addPop(live[idx], kind, at: at)
         let t = live[idx].target
-        // held words were pressed long ago; over slow Bluetooth a drum would only come in the way
-        if t.drum > 0 && t.kind != .hold && t.kind != .swipe && delay < 0.1 {
-            GameSfx.shared.drum(t.drum)
-        } else {
+        // beat mode: the song's own drums are the sound – no extra drum or click on top, only the haptic
+        if t.drum == 0 {
             GameSfx.shared.hit(kind == .perfect ? 2 : kind == .good ? 1 : 0)
         }
         if t.drum > 0 { Haptics.drum() } else { Haptics.tick() }
