@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // Look & feel of the desktop app: deep / OLED / space themes, cover-driven accent colour and
 // "liquid glass" panels (translucent material + fine light stroke + top sheen).
@@ -20,6 +21,21 @@ extension Color {
 /** second accent colour: hue-shifted, like --accent-2 on the desktop */
 func accent2(_ c: [Double]) -> [Double] {
     [min(255, c[2] * 0.9 + 40), min(255, c[0] * 0.6 + 30), min(255, c[1] * 0.9 + 60)]
+}
+
+/** the colour turned around the colour wheel by `deg` degrees and mixed `lighten` towards white
+ *  (like --accent-3 on the desktop: hue −48°, 18 % lighter) */
+func hueShift(_ c: [Double], _ deg: Double, lighten: Double = 0) -> [Double] {
+    guard c.count >= 3 else { return c }
+    let u = UIColor(red: c[0] / 255, green: c[1] / 255, blue: c[2] / 255, alpha: 1)
+    var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+    u.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+    var nh = Double(h) + deg / 360
+    nh -= floor(nh)
+    let o = UIColor(hue: CGFloat(nh), saturation: s, brightness: b, alpha: 1)
+    var r: CGFloat = 0, g: CGFloat = 0, bl: CGFloat = 0
+    o.getRed(&r, green: &g, blue: &bl, alpha: &a)
+    return [Double(r), Double(g), Double(bl)].map { v in (v * 255) * (1 - lighten) + 255 * lighten }
 }
 
 /** the same hue, but bright and strongly saturated – for the lights in the background */
@@ -66,7 +82,7 @@ struct GlassModifier: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let fill: Color = store.design.map { Color(rgb: $0.b, opacity: 0.1) } ?? Color.white.opacity(0.09)
         return content
-            .background { shape.fill(fill) }
+            .background { ZStack { shape.fill(fill); multiTint(shape, 0.75) } }
             .clipShape(shape)
     }
 
@@ -86,7 +102,7 @@ struct GlassModifier: ViewModifier {
         }
         return content
             // a faint dark film keeps text readable on bright covers
-            .background { shape.fill(Color.black.opacity(oled ? 0.3 : strong ? 0.16 : 0.08)).allowsHitTesting(false) }
+            .background { ZStack { shape.fill(Color.black.opacity(oled ? 0.3 : strong ? 0.16 : 0.08)); multiTint(shape, 1) }.allowsHitTesting(false) }
             // backgrounds inside the panel (a scaled blurred cover) must stay in its shape, like the old glass
             .clipShape(shape)
             .glassEffect(.regular.tint(tint), in: shape)
@@ -132,6 +148,7 @@ struct GlassModifier: ViewModifier {
                         shape.fill(LinearGradient(colors: [store.accentColor.opacity(0.10), store.accent2Color.opacity(0.05), store.accentColor.opacity(0.08)],
                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
                     }
+                    multiTint(shape, lite ? 0.6 : 1)
                     // specular highlight, like light catching curved glass
                     shape.fill(RadialGradient(colors: [.white.opacity(oled ? 0.06 : 0.12), .clear], center: .topLeading, startRadius: 0, endRadius: 240))
                 }
@@ -155,6 +172,18 @@ struct GlassModifier: ViewModifier {
                     .padding(-40)
                     .allowsHitTesting(false)
             }
+    }
+
+    /** Auto accent: contrasting colours in the corners of every panel (like the desktop's .glass::after) */
+    @ViewBuilder private func multiTint(_ shape: RoundedRectangle, _ k: Double) -> some View {
+        if store.multiColor {
+            ZStack {
+                shape.fill(RadialGradient(colors: [store.glowB.opacity(0.3 * k), store.glowB.opacity(0.1 * k), .clear], center: .topTrailing, startRadius: 0, endRadius: 230))
+                shape.fill(RadialGradient(colors: [store.glowC.opacity(0.26 * k), store.glowC.opacity(0.08 * k), .clear], center: .bottomLeading, startRadius: 0, endRadius: 210))
+                shape.fill(RadialGradient(colors: [store.glowB.opacity(0.12 * k), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 170))
+            }
+            .allowsHitTesting(false)
+        }
     }
 
     /** the rim picks up the design colour (light catching tinted glass) */
@@ -285,6 +314,13 @@ struct AmbientBackground: View {
                 let w: Double = store.colorful ? 1 : 0
                 RadialGradient(colors: [store.glowA.opacity(0.85 * w), store.glowA.opacity(0.3 * w), .clear], center: UnitPoint(x: 0.95, y: 0.02), startRadius: 0, endRadius: 430)
                 RadialGradient(colors: [store.glowB.opacity(0.68 * w), store.glowB.opacity(0.22 * w), .clear], center: UnitPoint(x: 0.0, y: 0.78), startRadius: 0, endRadius: 400)
+                if store.multiColor {
+                    // Auto accent: more spots of contrasting colour (desktop data-multi): a third colour bottom right,
+                    // the second one again top left and the third once more in the middle
+                    RadialGradient(colors: [store.glowC.opacity(0.62), store.glowC.opacity(0.2), .clear], center: UnitPoint(x: 1.0, y: 0.96), startRadius: 0, endRadius: 380)
+                    RadialGradient(colors: [store.glowB.opacity(0.42), store.glowB.opacity(0.12), .clear], center: UnitPoint(x: 0.02, y: 0.12), startRadius: 0, endRadius: 300)
+                    RadialGradient(colors: [store.glowC.opacity(0.26), .clear], center: UnitPoint(x: 0.6, y: 0.45), startRadius: 0, endRadius: 260)
+                }
                 if !store.colorful {
                     RadialGradient(colors: [.white.opacity(0.2), .clear], center: UnitPoint(x: 0.95, y: 0.02), startRadius: 0, endRadius: 420)
                 }

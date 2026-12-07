@@ -31,6 +31,7 @@ struct PlaybackGlow: View {
     var body: some View {
         let ca = store.glowA
         let cb = store.glowB
+        let cc = store.multiColor ? store.glowC : store.glowA
         let k = strength * max(0, min(100, store.settings.bgReact)) / 50
         TimelineView(.animation(minimumInterval: fps.bg, paused: !store.playing || !visible || !active || scroll.scrolling)) { tl in
             let t = tl.date.timeIntervalSinceReferenceDate
@@ -47,7 +48,7 @@ struct PlaybackGlow: View {
                 let glows: [(d: Double, op: Double, x: Double, y: Double, c: Color)] = [
                     (w * (1.5 + 0.3 * level * k + 0.35 * drop), op(0.07 + 0.2 * level * k + 0.22 * drop * k), w * (0.5 + 0.08 * sin(t * 0.23)), h * 0.2, ca),
                     (w * (1.3 + 0.4 * b * k + 0.12 * kick * k), op(0.05 + 0.28 * b * k + 0.12 * kick * k), w * (0.22 + 0.06 * cos(t * 0.31)), h * 0.62, cb),
-                    (w * (1.2 + 0.28 * level * k), op(0.04 + 0.17 * level * k + 0.08 * kick * k), w * (0.84 + 0.05 * sin(t * 0.41)), h * 0.86, ca),
+                    (w * (1.2 + 0.28 * level * k), op(0.04 + 0.17 * level * k + 0.08 * kick * k), w * (0.84 + 0.05 * sin(t * 0.41)), h * 0.86, cc),
                 ]
                 for g in glows {
                     let rect = CGRect(x: g.x - g.d / 2, y: g.y - g.d / 2, width: g.d, height: g.d)
