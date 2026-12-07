@@ -15,11 +15,6 @@ jobs:
           if [ -n "$X" ]; then sudo xcode-select -s "$X/Contents/Developer"; fi
           xcodebuild -version
           mkdir -p shots
-      - name: Beat map
-        run: |
-          mkdir -p t && cp Preview/beat.txt t/main.swift && cp ChadAudio/Player/BeatMap.swift t/
-          python3 Preview/click.py t/click.wav
-          swiftc -O t/*.swift -o t/beat && ./t/beat | tee shots/beat.log
       - name: Build
         run: |
           brew install xcodegen

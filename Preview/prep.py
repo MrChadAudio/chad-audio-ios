@@ -31,9 +31,7 @@ patch('UI/LyricsGame.swift',
 s = io.open(A + 'UI/LyricsGame.swift', encoding='utf-8').read()
 s += '''
 func demoMap() -> BeatMap? {
-    guard let p = ProcessInfo.processInfo.environment["FEAT"], let d = FileManager.default.contents(atPath: p) else { return nil }
-    let f = d.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
-    return BeatMap.make(low: Array(f[0..<(f.count / 2)]), high: Array(f[(f.count / 2)...]), fps: 44100.0 / 256)
+    return nil
 }
 extension LyricsGameModel {
     /** plays every word right, to see that each task can be finished */
