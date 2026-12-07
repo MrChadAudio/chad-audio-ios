@@ -164,16 +164,18 @@ enum LyricFx {
     }
 
     private static func iconImage(_ s: Style, size: CGFloat) -> Image? {
-        if let c = s.custom { return Image(uiImage: drawn(c)) }
+        if let c = s.custom { return Image(uiImage: drawn(c, size: size * 0.86)) }
         if let n = s.icon { return Image(systemName: n) }
         return nil
     }
 
     /** bottle and cross, drawn once as template images (SF Symbols has neither) */
-    private static var cache: [Custom: UIImage] = [:]
-    private static func drawn(_ c: Custom) -> UIImage {
-        if let im = cache[c] { return im }
-        let side: CGFloat = 48
+    // drawn at the text's size (an image in a Text is not scaled by the font)
+    private static var cache: [String: UIImage] = [:]
+    private static func drawn(_ c: Custom, size: CGFloat) -> UIImage {
+        let key = "\(c)-\(Int(size))"
+        if let im = cache[key] { return im }
+        let side: CGFloat = max(8, size.rounded())
         let im = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
             UIColor.black.setFill()
             UIColor.black.setStroke()
@@ -204,7 +206,7 @@ enum LyricFx {
                 UIBezierPath(roundedRect: CGRect(x: 7.9 * k, y: 15.5 * k, width: 8.2 * k, height: 5.7 * k), cornerRadius: 1.2 * k).fill()
             }
         }.withRenderingMode(.alwaysTemplate)
-        cache[c] = im
+        cache[key] = im
         return im
     }
 }
