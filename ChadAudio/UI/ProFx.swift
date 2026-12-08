@@ -542,11 +542,7 @@ struct AiMixButton: View {
             withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { store.settings.aiTransition.toggle() }
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 13, weight: .bold))
-                    .rotationEffect(.degrees(on ? 18 : 0))
-                    .scaleEffect(on ? 1.1 : 1)
-                    .symbolEffect(.pulse, options: .repeating, isActive: mixing)
+                AiMixStar(on: on, mixing: mixing && on, glow: store.accentInk)
                 Text(L("KI-Übergang")).font(.system(size: 12.5, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
             }
             .foregroundStyle(on ? Color.white : DS.C.text2)
@@ -571,6 +567,25 @@ struct AiMixButton: View {
         .accessibilityAddTraits(on ? .isSelected : [])
         .animation(.easeInOut(duration: 0.5), value: mixing)
     }
+}
+
+/** the button's star: still while nothing happens; while a transition is mixing it spins and twinkles */
+private struct AiMixStar: View {
+    let on: Bool, mixing: Bool, glow: Color
+    var body: some View {
+        if mixing {
+            TimelineView(.animation(minimumInterval: FrameRate.shared.bg)) { tl in
+                let t = tl.date.timeIntervalSinceReferenceDate
+                let tw = 0.5 + 0.5 * sin(t * 2 * .pi / 0.65)
+                star.rotationEffect(.degrees((t / 1.3).truncatingRemainder(dividingBy: 1) * 360))
+                    .scaleEffect(1.05 + 0.12 * tw)
+                    .shadow(color: glow.opacity(0.5 + 0.45 * tw), radius: 2 + 5 * tw)
+            }
+        } else {
+            star.rotationEffect(.degrees(on ? 18 : 0)).scaleEffect(on ? 1.1 : 1)
+        }
+    }
+    private var star: some View { Image(systemName: "sparkles").font(.system(size: 13, weight: .bold)) }
 }
 
 // MARK: - AI transition animation (desktop MixFx): a light rim racing around the edge, a frosted wave

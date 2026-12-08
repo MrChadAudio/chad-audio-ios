@@ -1534,7 +1534,7 @@ final class LocalEngine {
             // never in the middle of a song (the planner itself prefers the last bars of A's music)
             guard pos >= dur * 0.35 else { return true }
             let minPos = max(pos, dur * 0.6 - 12 * rate)
-            guard let p = Mix3Planner.makePlan(a, b, Mix3Opts(posA: minPos, rate: rate, reverb: A.modeWet > 0.05)) else {
+            guard let p = Mix3Planner.makePlan(a, b, Mix3Opts(posA: minPos, rate: rate, reverb: A.modeWet > 0.05, prep: 16)) else {
                 NSLog("[mix3] no plan → 2.0")
                 p3?.failed = true
                 return false

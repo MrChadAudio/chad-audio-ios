@@ -4,13 +4,15 @@ import Foundation
 // maps it builds candidates (where A leaves, where B comes in, how long, which technique), scores each one like a
 // DJ would and turns the best into a score of events on one time line: audible seconds around the "one" where A's
 // bar ka and B's bar kb sound together.
-//   blend – phrase blend with a bass swap on the one (steady grid, ≤ 8 % stretch)
-//   cut   – a cut on B's hook / drop with B's pickup kept whole, a riser with a big hall into the one, A's last
-//           beat into a delay + reverb tail that rings out over four bars of B
-//   echo  – controlled echo out of A, B on its first kick / word
-//   vox   – vocal handover (question / answer), bass swap on the one
+//   blend – long phrase blend (8–16 bars) with a bass swap, B swells in, A washes out into its reverb
+//           (steady grid, ≤ 10 % stretch)
+//   wash  – seamless filter blend for songs whose tempos are too far apart to beat-match: over ~8 bars B grows in
+//           under A without bass and high-passed while A washes out into its reverb; on B's bar line A's bass
+//           leaves, B opens fully, A's rest rings out in reverb and echo
+//   cut / echo – no longer picked (a hard cut felt too dry); kept for the code paths only
+//   vox   – vocal handover (question / answer), 2–4 bars, bass swap on the one
 
-enum Mix3Tech: String { case blend, cut, echo, vox }
+enum Mix3Tech: String { case blend, wash, cut, echo, vox }
 
 /** one change on one deck – the same keys as the desktop deck messages */
 struct Mix3Msg {
@@ -158,8 +160,9 @@ enum Mix3Planner {
             for kb in entries {
                 let pickB = at(b.pick, kb, 0)
                 // ── blend ──
-                if stretch <= 0.08 {
-                    for N in [16, 8, 4] {
+                if stretch <= 0.1 {
+                    for N in [32, 16, 8] {
+                        if Double(N) * barA > 48 { continue } // a blend much longer than ~45 s drags
                         if bt(a, ka + N) > playEnd || ka + N > a.nBars { continue }
                         let kbEnd = bBar(kb, Double(N) * barA, tr.mul)
                         if kbEnd + 4 > b.nBars { continue }
@@ -170,7 +173,7 @@ enum Mix3Planner {
                         }
                         st /= Double(N); on /= Double(N)
                         let rhythm = st * clamp(bpmOk * 1.4) * clamp(0.4 + on) * groove
-                        if rhythm < 0.28 { continue }
+                        if rhythm < 0.22 { continue }
                         var swap = N / 2, best = -1.0
                         for s in 2...(N - 2) {
                             let kB = bBar(kb, Double(s) * barA, tr.mul)
@@ -200,48 +203,37 @@ enum Mix3Planner {
                             "vocal": soft(clamp(1 - 2.2 * clash), voxConf) - (1 - voxConf) * 0.12 * (Double(N) / 16),
                             "bass": clamp(1 - (thin / Double(N)) * 2),
                             "energy": clamp(1 - max(0, LA - LB - 2) / 8 - max(0, LA - LBmid - 5) / 8),
-                            "tempo": clamp(1 - stretch / 0.08) * groove,
+                            "tempo": clamp(1 - stretch / 0.12) * groove,
                             "key": soft(kf, keyConf),
                             "late": late(bt(a, ka + N)) * (1 - fadeA),
                             "skip": skip(kb),
                         ]
                         add(Mix3Cand(tech: .blend, ka: ka, kb: kb, exitT: bt(a, ka), entryT: bt(b, kb), mul: tr.mul, m: tr.m, bars: N, swap: swap, gainB: gainFor(ka, kbEnd), score: 0), parts,
-                            ["phrase": 0.2, "rhythm": 0.2, "vocal": 0.14, "bass": 0.1, "energy": 0.1, "tempo": 0.1, "key": 0.08, "late": 0.05, "skip": 0.03], 0.01 * (Double(N) / 16))
+                            ["phrase": 0.2, "rhythm": 0.2, "vocal": 0.14, "bass": 0.1, "energy": 0.1, "tempo": 0.1, "key": 0.08, "late": 0.05, "skip": 0.03], N >= 16 ? 0.07 : 0.03)
                     }
                 }
-                // ── cut on B's hook / drop ──
-                if pickB >= 0 && bt(a, ka) <= playEnd {
-                    let nov = clamp(at(b.nov, kb, 0) / 2), LB = pmean(b.loud, kb, kb + 2)
-                    let parts: [String: Double] = [
-                        "phrase": soft(0.5 * at(a.phrase, ka, 0.5) + 0.5 * at(b.phrase, kb, 0.5), barConf),
-                        "rhythm": soft(min(at(a.stab, ka - 1, 0), at(b.stab, kb, 0)), min(a.bpmConf, b.bpmConf)),
-                        "vocal": soft(clamp(1 - 1.6 * aCut), a.voxConf),
-                        "bass": clamp(1 - max(0, loB - 8 - at(b.lo, kb, -99)) / 10),
-                        "energy": clamp(0.45 * nov + 0.55 * clamp(1 - max(0, LA - LB - 1) / 7) + (kb == b.musicStart ? 0.15 : 0)),
-                        "late": late(bt(a, ka)) * (1 - fadeA),
-                        "skip": skip(kb),
-                    ]
-                    add(Mix3Cand(tech: .cut, ka: ka, kb: kb, exitT: bt(a, ka), entryT: bt(b, kb), mul: 1, m: 1, bars: 0, swap: 0, gainB: gainFor(ka, kb), score: 0), parts,
-                        ["phrase": 0.24, "rhythm": 0.12, "vocal": 0.14, "bass": 0.06, "energy": 0.22, "late": 0.1, "skip": 0.12], -0.02)
-                }
-                // ── echo out ──
-                if pickB >= 0 && bt(a, ka) <= playEnd {
-                    let LB = pmean(b.loud, kb, kb + 2)
-                    let lastWord = voxS(a, ka - 1, MIX3_SLOTS - 6)
-                    let parts: [String: Double] = [
-                        "phrase": 0.6 * soft(at(a.phrase, ka, 0.5), a.barConf) + 0.4 * soft(at(b.phrase, kb, 0.5), b.barConf),
-                        "rhythm": clamp(a.bpmConf * 1.3),
-                        "vocal": soft(0.55 + 0.45 * lastWord - 0.4 * voxS(a, ka, 0, 4), a.voxConf),
-                        "energy": clamp(0.5 + 0.3 * clamp(at(b.nov, kb, 0) / 2) + 0.2 * (kb == b.musicStart ? 1 : 0) - max(0, LA - LB - 6) / 12),
-                        "late": late(bt(a, ka)) * (1 - fadeA),
-                        "skip": skip(kb),
-                    ]
-                    add(Mix3Cand(tech: .echo, ka: ka, kb: kb, exitT: bt(a, ka), entryT: bt(b, kb), mul: 1, m: 1, bars: 0, swap: 0, gainB: gainFor(ka, kb), score: 0), parts,
-                        ["phrase": 0.25, "rhythm": 0.1, "vocal": 0.12, "energy": 0.18, "late": 0.15, "skip": 0.2], -0.07)
+                // ── wash: seamless filter blend (any tempo) ──
+                do {
+                    let L = max(8, min(8 * barA, 16))
+                    // B starts up to L before the exit: that much more time to prepare
+                    if bt(a, ka) + L * rate <= playEnd && bt(a, ka) - L * rate >= o.posA + prep * rate {
+                        let nov = clamp(at(b.nov, kb, 0) / 2), LB = pmean(b.loud, kb, kb + 4)
+                        let parts: [String: Double] = [
+                            "phrase": soft(0.5 * at(a.phrase, ka, 0.5) + 0.5 * at(b.phrase, kb, 0.5), barConf),
+                            "vocal": soft(clamp(1 - 1.2 * aCut), a.voxConf),
+                            "bass": clamp(1 - max(0, loB - 8 - at(b.lo, kb, -99)) / 10),
+                            "energy": clamp(0.35 * nov + 0.65 * clamp(1 - max(0, LA - LB - 1) / 7) + (kb == b.musicStart ? 0.1 : 0)),
+                            "tempo": clamp(1 - stretch / 0.35),
+                            "late": late(bt(a, ka) + L * rate) * (1 - fadeA),
+                            "skip": skip(kb),
+                        ]
+                        add(Mix3Cand(tech: .wash, ka: ka, kb: kb, exitT: bt(a, ka), entryT: bt(b, kb), mul: 1, m: 1, bars: 0, swap: 0, gainB: gainFor(ka, kb), score: 0), parts,
+                            ["phrase": 0.24, "vocal": 0.16, "bass": 0.06, "energy": 0.2, "tempo": 0.08, "late": 0.12, "skip": 0.14], -0.08)
+                    }
                 }
                 // ── vocal handover ──
                 if stretch <= 0.08 && a.voxConf >= 0.35 && b.voxConf >= 0.35 && pickB >= 0 {
-                    let ov = voxConf >= 0.6 ? 2 : 1
+                    let ov = voxConf >= 0.6 ? 4 : 2
                     if bt(a, ka + ov) > playEnd { continue }
                     let aDone = 1 - max(voxS(a, ka, 0, 8), 0.7 * voxS(a, ka + 1))
                     let aHad = max(voxS(a, ka - 1, 0, 12), voxS(a, ka - 2, 4))
@@ -290,23 +282,65 @@ enum Mix3Planner {
             let k0 = Int(((c.entryT + sw * rateB - b.t0) / b.bar + 1e-6).rounded(.down)), k1 = Int(((c.entryT + Double(N) * barA * rateB - b.t0) / b.bar + 1e-6).rounded(.down))
             let LAx = pmean(a.loud, c.ka - 4, c.ka), LBm = pmean(b.loud, k0, max(k0 + 1, k1))
             let pkM = max(slice(b.peak, k0, max(k0 + 1, k1)).max() ?? -60, -60)
-            let gRide = min(g * 1.41, max(g, min(pow(10, (LAx - LBm - 1.5) / 20), pow(10, (-1 - pkM) / 20))))
+            let gRide = min(g * 1.41, 1.55, max(g, min(pow(10, (LAx - LBm - 1.5) / 20), pow(10, (-1 - pkM) / 20))))
             B(min(-0.5, -pick - 0.05), Mix3Msg(gain: 0, gainSec: 0, lo: KILL, mid: -8, hi: -2, eqSec: 0, vocal: voxS(b, c.kb, 0, MIX3_SLOTS) > 0.4 ? 0.3 : 1, stemSec: 0))
             bIn = -pick
-            B(-pick, Mix3Msg(gain: g * H, gainSec: max(barA, pick)))
+            // B swells in slowly (up to 4 bars) with a little room on it; A is still at full level: together ≤ ~1.85
+            let inSec = max(barA, pick, min(4 * barA, sw * 0.75))
+            let gPre = min(g * H, 0.85)
+            B(-pick, Mix3Msg(gain: gPre, gainSec: inSec, rev: 0.15 * (o.reverb ? 0.5 : 1), revSec: 0))
             A(0, Mix3Msg(hi: -3, eqSec: barA * 2))
             B(sw / 2, Mix3Msg(mid: -3, eqSec: sw / 2))
             A(sw - 0.03, Mix3Msg(gain: H, gainSec: 0.06, lo: KILL, eqSec: 0.06))
             B(sw - 0.03, Mix3Msg(lo: 0, eqSec: 0.06))
-            var bm = Mix3Msg(mid: 0, hi: 0, eqSec: barA, vocal: 1, stemSec: barA)
-            if gRide > g * H * 1.02 { bm.gain = gRide; bm.gainSec = barA }
+            var bm = Mix3Msg(mid: 0, hi: 0, eqSec: barA, vocal: 1, stemSec: barA, rev: 0, revSec: 2 * barA)
+            if gRide > g * H * 1.02 { bm.gain = gRide; bm.gainSec = barA } else if gPre < g * H { bm.gain = g * H; bm.gainSec = barA }
             B(sw + 0.08, bm)
-            A(sw + 0.08, Mix3Msg(mid: -4, hi: -6, eqSec: barA * 2, vocal: voxS(a, c.ka + c.swap, 0, MIX3_SLOTS) > 0.3 ? 0.35 : 1, stemSec: barA))
+            // after the swap A only carries mids / highs: it steps back so both together stay ≤ ~1.85
+            let gBpost = gRide > g * H * 1.02 ? gRide : g * H
+            var am = Mix3Msg(mid: -4, hi: -6, eqSec: barA * 2, vocal: voxS(a, c.ka + c.swap, 0, MIX3_SLOTS) > 0.3 ? 0.35 : 1, stemSec: barA)
+            if H + gBpost > 1.85 { am.gain = max(0.3, 1.85 - gBpost); am.gainSec = barA }
+            A(sw + 0.08, am)
             commitT = sw
-            let fadeAt = max(sw + 0.1, Double(N - 2) * barA)
-            A(fadeAt, Mix3Msg(gain: 0, gainSec: Double(N) * barA - fadeAt))
-            B(fadeAt, Mix3Msg(gain: g, gainSec: Double(N) * barA - fadeAt))
+            // A leaves over its last four bars, washing out into its reverb and thinning from below
+            let fadeAt = max(sw + 0.1, Double(N - (N >= 8 ? 4 : 2)) * barA)
+            let wetA = o.reverb ? 0.22 : 0.36
+            let fl = Double(N) * barA - fadeAt
+            A(fadeAt, Mix3Msg(gain: 0, gainSec: fl, cut: 0.75, cutSec: fl, rev: wetA, revSec: fl * 0.6))
+            A(Double(N) * barA, Mix3Msg(rev: 0, revSec: 0.2))
+            B(fadeAt, Mix3Msg(gain: g, gainSec: fl))
             endT = Double(N) * barA + 0.25
+        case .wash:
+            let barB = b.bar / rateB
+            let wet = o.reverb ? 0.5 : 1
+            let L = max(8, min(8 * barA, 16))
+            // B's own music before its entry bar: the blend runs as far before the one as B allows and the rest
+            // after it; the full opening lands on one of B's bar lines
+            let pre = min(L, max(0, (c.entryT - max(0, b.t0 - 0.05)) / rateB))
+            let sw = pre >= L - 0.5 ? 0 : ((L - pre) / barB - 1e-6).rounded(.up) * barB
+            let t0 = min(-0.3, sw - L)
+            let span = sw - t0
+            B(t0 - 0.05, Mix3Msg(gain: 0, gainSec: 0, lo: KILL, mid: -5, hi: 0, eqSec: 0, vocal: 0.45, stemSec: 0, cut: 1.0, cutSec: 0, rev: 0.25 * wet, revSec: 0))
+            B(t0, Mix3Msg(gain: g * 0.78, gainSec: span * 0.85, mid: -2, eqSec: span, cut: 0.35, cutSec: span))
+            bIn = t0
+            A(t0, Mix3Msg(gain: 0.6, gainSec: span, hi: 1.5, eqSec: span, cut: 0.85, cutSec: span, rev: 0.42 * wet, revSec: span))
+            let rel = pmean(b.loud, c.kb, c.kb + 2) + 20 * log10(max(1e-3, g)) - pmean(a.loud, c.ka - 2, c.ka)
+            func under(_ db: Double, _ mx: Double) -> Double { max(0.05, min(mx, pow(10, (rel - db) / 20))) }
+            let riserSec = max(2, min(4 * barA, 8, span))
+            A(sw - riserSec, Mix3Msg(riser: riserSec, riserLvl: under(12, 0.16) * (o.reverb ? 0.8 : 1)))
+            let tail = min(6 * barB, 12)
+            let fadeA = min(2 * barB, 4.5)
+            let echoT = b.bpmConf >= 0.3 ? max(0.3, min(1.5, barB / 2 >= 0.6 ? barB / 2 : barB)) : 0.75
+            let fb = min(0.6, pow(10, -30 / 20 / max(1, tail / echoT)))
+            A(sw - beatA, Mix3Msg(echoTime: echoT, echoFb: fb, echoOut: under(11, 0.35) * wet, echoOutSec: 0, echo: 0.6, echoSec: 0.01, rev: 0.55 * wet, revSec: beatA))
+            A(sw - 0.03, Mix3Msg(gain: under(10, 0.4), gainSec: 0.06, lo: KILL, eqSec: 0.06))
+            B(sw - 0.03, Mix3Msg(gain: g, gainSec: 0.08, lo: 0, eqSec: 0.06, cut: 0, cutSec: 0.06))
+            B(sw + 0.05, Mix3Msg(mid: 0, eqSec: barB, vocal: 1, stemSec: barB / 2, rev: 0, revSec: 2 * barB))
+            A(sw + 0.05, Mix3Msg(gain: 0, gainSec: fadeA, cut: 1.4, cutSec: fadeA, rev: 0.6 * wet, revSec: fadeA * 0.5))
+            A(sw + fadeA, Mix3Msg(echo: 0, echoSec: 0.05, rev: 0, revSec: 0.6))
+            A(sw + fadeA + 0.05, Mix3Msg(echoOut: 0, echoOutSec: max(0.5, tail - fadeA - 0.05)))
+            commitT = sw
+            endT = sw + tail + 0.3
         case .cut:
             B(min(-0.6, -pick - 0.05), Mix3Msg(gain: 0, gainSec: 0, lo: 0, mid: 0, hi: 0, eqSec: 0, vocal: 1, stemSec: 0))
             if pick > 0.02 {
@@ -360,7 +394,8 @@ enum Mix3Planner {
             A(-lead, Mix3Msg(vocal: 0.25, stemSec: max(0.05, lead)))
             A(-0.03, Mix3Msg(lo: KILL, eqSec: 0.06))
             B(-0.03, Mix3Msg(lo: 0, eqSec: 0.06))
-            A(0.03, Mix3Msg(gain: 0, gainSec: ov, mid: -6, eqSec: ov))
+            A(0.03, Mix3Msg(gain: 0, gainSec: ov, mid: -6, eqSec: ov, cut: 0.6, cutSec: ov, rev: o.reverb ? 0.22 : 0.4, revSec: ov * 0.5))
+            A(ov, Mix3Msg(rev: 0, revSec: 0.3))
             B(ov, Mix3Msg(gain: g, gainSec: barA))
             bIn = -lead
             commitT = 0
@@ -370,6 +405,7 @@ enum Mix3Planner {
         let tech: String
         switch c.tech {
         case .blend: tech = "Blend \(c.bars) Takte, Bass-Tausch nach \(c.swap)"
+        case .wash: tech = "Filter-Blend mit Hall"
         case .cut: tech = "Schnitt auf die Eins mit Riser und Hall-/Delay-Fahne"
         case .echo: tech = "Echo-Out"
         case .vox: tech = "Gesangs-Übergabe \(c.bars) Takt(e)"

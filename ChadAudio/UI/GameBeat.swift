@@ -5,6 +5,8 @@ import SwiftUI
 // sings, the kick moves over to the right thumb. The lyrics come first: every word gets its tile, the drums only fill
 // in around them. Before a drop a key is held, on the drop one tile over all four lanes wants both thumbs.
 // There are only two thumbs: one thumb never has two tiles at once, and while it holds, its side stays empty.
+// The backbeat snares (2 and 4) that stand free come as a double tile for both thumbs (the inner two keys) –
+// that is where the song hits hardest. No lane gets more than two tiles in a row.
 
 extension GameDiff {
     /** beat mode: hits per second and the shortest distance of two hits (real s) */
@@ -28,7 +30,7 @@ extension GameDiff {
 
 private struct BeatItem {
     var t: Double
-    /** 0 left thumb (drums), 1 right thumb (words), -1 both (drop) */
+    /** 0 left thumb (drums), 1 right thumb (words), -1 both (drop), 2 both thumbs on the backbeat snare */
     var side: Int
     /** 1 kick, 2 snare, 3 drop / wait, 4 hi-hat, 8 sung word */
     var drum: Int
@@ -118,7 +120,9 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
     for i in 0..<n {
         let k = map.kick[i], s = map.snare[i], h = map.hat[i]
         let p = i % div
-        let onBeat = p == 0 ? 0.25 : p * 2 == div ? 0.1 : 0
+        // the beat itself first: quarters clearly before eighths, anything off the eighths only as a filler
+        let onEighth = p == 0 || p * 2 == div
+        let onBeat = p == 0 ? 0.4 : onEighth ? 0.12 : (diff == .extreme ? -0.05 : -0.18)
         if max(k, s) >= 0.42 && (peak(map.kick, i) || peak(map.snare, i)) {
             var kk = gK[i], ss = gS[i]
             if p == 0 {
@@ -183,6 +187,28 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
         if isSung { leftSung -= 1 } else { leftFree -= 1 }
     }
 
+    // 3b. the backbeat: a strong snare on 2 or 4 where both thumbs are free becomes a double tile (both thumbs at
+    //     once) – it plays like hitting the snare. Not closer than about a bar's half to the last one.
+    let BOTH = 2
+    var lastDouble = -10.0
+    let dGap = max(0.85 * songRate, 2 * map.pulse * 0.95)
+    let crossD = max(cross, 0.3 * songRate)
+    drums.sort { $0.t < $1.t }
+    for i in drums.indices where drums[i].drum == 2 && drums[i].side == DRUM {
+        let t = drums[i].t
+        let k = step(at: t)
+        guard abs(ts[k] - t) < 0.06 * songRate, k % div == 0 else { continue }
+        let beatNo = ((k / div - bestO) % 4 + 4) % 4
+        guard beatNo == 1 || beatNo == 3, gS[k] >= 0.5, t - lastDouble >= dGap else { continue }
+        // the words' thumb must be free around it (no word, no kick of the right thumb)
+        guard toVoc(t) >= crossD, !drums.contains(where: { $0.side == VOC && abs($0.t - t) < crossD }) else { continue }
+        // and the drum thumb right around it as well
+        guard !drums.contains(where: { $0.side == DRUM && $0.t != t && abs($0.t - t) < crossD * 0.8 }) else { continue }
+        drums[i].side = BOTH
+        drums[i].kind = .both
+        lastDouble = t
+    }
+
     // 4. drops – always, also when it is sung over: silence, a held key on the drum thumb, then everything.
     //    A word sung right on the drop goes onto the drop tile itself (both thumbs, the word on it); words
     //    before / after it stay – they are on the other thumb.
@@ -231,11 +257,12 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
     var upcoming: [Double] = [.infinity, .infinity]
     for j in stride(from: all.count - 1, through: 0, by: -1) {
         let s = all[j].side
-        nextSame[j] = s < 0 ? min(upcoming[0], upcoming[1]) : upcoming[s]
-        if s < 0 { upcoming = [all[j].t, all[j].t] } else { upcoming[s] = all[j].t }
+        let both = s < 0 || s == 2
+        nextSame[j] = both ? min(upcoming[0], upcoming[1]) : upcoming[s]
+        if both { upcoming = [all[j].t, all[j].t] } else { upcoming[s] = all[j].t }
     }
     var out: [GameTarget] = []
-    var lastLane = [1, 2], lastT = [-10.0, -10.0]
+    var lastLane = [1, 2], lastT = [-10.0, -10.0], run = [0, 0]
     var seen: [NoteKind: Int] = [:]
     var since = 0
     for (j, b) in all.enumerated() {
@@ -246,6 +273,15 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
         if b.side < 0 {
             g.lane = 0
             g.lane2 = GAME_LANES - 1
+            run = [0, 0]
+        } else if b.side == 2 {
+            // both thumbs at once on the snare: the inner key of each thumb
+            g.lane = 1
+            g.lane2 = 2
+            g.kind = .both
+            run = [0, 0]
+            lastLane = [1, 2]
+            lastT = [b.t, b.t]
         } else {
             let s = b.side
             let base = s * 2
@@ -253,13 +289,16 @@ func placeBeat(_ map: BeatMap, lines: [LyricLine], songRate: Double, diff: GameD
             let after = (nextSame[j] - b.t) / songRate
             let other = base + (1 - (lastLane[s] - base))
             if b.drum == 8 || s == VOC {
-                // the words' thumb: switch lanes when it comes fast, now and then anyway
-                g.lane = before < 0.5 || rnd.next() < 0.3 ? other : lastLane[s]
+                // the words' thumb: it walks between its two keys – staying only now and then, never a third time
+                g.lane = before < 0.5 || rnd.next() < 0.72 ? other : lastLane[s]
             } else {
                 // the drums' thumb: kick on the inner key, snare and hi-hat on the outer, a fast one on the other
                 let want = b.drum == 1 ? 1 : 0
                 g.lane = before < 0.22 && want == lastLane[s] ? other : want
             }
+            // never three in a row on the same key
+            if g.lane == lastLane[s] && run[s] >= 2 { g.lane = other }
+            run[s] = g.lane == lastLane[s] ? run[s] + 1 : 1
             since += 1
             if g.kind == .tap && since > 3 && b.drum != 4 {
                 let roll = rnd.next()
