@@ -1433,26 +1433,9 @@ struct LyricsGameView: View {
     // MARK: backdrop – the cover, dark; the flow state darkens everything but the words
 
     private func backdrop(flowOn: Bool, expert: Bool, calm: Bool) -> some View {
-        ZStack {
-            Color.black
-            if let t = store.current {
-                BlurredCover(id: t.id, amount: 0.22, saturation: store.colorful ? 1.5 : 0)
-                    .scaleEffect(1.4)
-                    .opacity(flowOn ? (expert ? 0.08 : 0.16) : 0.32)
-            }
-            RadialGradient(colors: [Color.black.opacity(0.2), Color.black.opacity(0.85)], center: .center, startRadius: 40, endRadius: 520)
-            // slowly drifting colour lights behind the glass
-            LiquidBlobs(a: store.glowA, b: store.glowB)
-                .opacity(expert ? 0.35 : 0.6)
-            // flow: a slow glow in the design / cover colour breathes at the edges
-            RadialGradient(colors: [.clear, store.glowA.opacity(flowOn ? (expert ? 0.22 : 0.3) : calm ? 0.12 : 0)],
-                           center: .center, startRadius: 180, endRadius: 620)
-            Color.black.opacity(expert ? 0.35 : 0)
-        }
-        .ignoresSafeArea()
-        .animation(.easeInOut(duration: 1.2), value: flowOn)
-        .animation(.easeInOut(duration: 1.2), value: expert)
-        .allowsHitTesting(false)
+        GameBackdrop(id: store.current?.id, colorful: store.colorful, a: store.glowRGB.a, b: store.glowRGB.b,
+                     flowOn: flowOn, expert: expert, calm: calm)
+            .equatable()
     }
 
     // MARK: words – one clock drives every ring and timer line
@@ -2081,5 +2064,41 @@ private struct DiffPicker: View {
         }
         .padding(3)
         .background(Capsule().fill(Color.white.opacity(0.06)))
+    }
+}
+
+/** the game's backdrop: the cover, dark, the drifting lights; the flow state darkens everything but the words.
+    Equatable, so the 60 updates a second of the game don't rebuild it. */
+private struct GameBackdrop: View, Equatable {
+    let id: String?
+    let colorful: Bool
+    let a: [Double]
+    let b: [Double]
+    let flowOn: Bool
+    let expert: Bool
+    let calm: Bool
+
+    var body: some View {
+        let ga = Color(rgb: a), gb = Color(rgb: b)
+        ZStack {
+            Color.black
+            if let id {
+                BlurredCover(id: id, amount: 0.22, saturation: colorful ? 1.5 : 0)
+                    .scaleEffect(1.4)
+                    .opacity(flowOn ? (expert ? 0.08 : 0.16) : 0.32)
+            }
+            RadialGradient(colors: [Color.black.opacity(0.2), Color.black.opacity(0.85)], center: .center, startRadius: 40, endRadius: 520)
+            // slowly drifting colour lights behind the glass
+            LiquidBlobs(a: ga, b: gb)
+                .opacity(expert ? 0.35 : 0.6)
+            // flow: a slow glow in the design / cover colour breathes at the edges
+            RadialGradient(colors: [.clear, ga.opacity(flowOn ? (expert ? 0.22 : 0.3) : calm ? 0.12 : 0)],
+                           center: .center, startRadius: 180, endRadius: 620)
+            Color.black.opacity(expert ? 0.35 : 0)
+        }
+        .ignoresSafeArea()
+        .animation(.easeInOut(duration: 1.2), value: flowOn)
+        .animation(.easeInOut(duration: 1.2), value: expert)
+        .allowsHitTesting(false)
     }
 }

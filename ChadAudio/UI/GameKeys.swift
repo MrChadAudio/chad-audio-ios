@@ -327,7 +327,7 @@ extension View {
 
     /** moving things (the falling words): drawn glass – a live glass on every tile in every frame costs too much */
     func clearGlass<S: InsettableShape>(_ shape: S, tint: Color, strength: Double) -> some View {
-        modifier(ClearGlass(shape: shape, tint: tint, strength: strength))
+        modifier(ClearGlass(shape: shape, tint: tint, strength: strength, glow: false))
     }
 }
 
@@ -337,6 +337,8 @@ struct ClearGlass<S: InsettableShape>: ViewModifier {
     let tint: Color
     /** 0 faint … 1 lit */
     let strength: Double
+    /** a soft glow under it – only for things that stand still (a blurred shadow costs a render pass per frame) */
+    var glow = true
 
     func body(content: Content) -> some View {
         let s = max(0, min(1, strength))
@@ -352,28 +354,35 @@ struct ClearGlass<S: InsettableShape>: ViewModifier {
                 shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.7), .white.opacity(0.1), tint.opacity(0.55), .white.opacity(0.28)],
                                                   startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.2)
             }
-            .shadow(color: tint.opacity(0.5 * s), radius: 4 + 10 * s, y: 2)
+            .shadow(color: tint.opacity(glow ? 0.5 * s : 0), radius: glow ? 4 + 10 * s : 0, y: glow ? 2 : 0)
     }
 }
 
-/** the game's backdrop moves: three soft colour lights drift slowly, so the glass has something to bend */
+/** the game's backdrop moves: three soft colour lights drift slowly, so the glass has something to bend.
+    The drift is one endless animation the render server runs by itself – no view update per frame. */
 struct LiquidBlobs: View {
     let a: Color
     let b: Color
+    @State private var go = false
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate
-            GeometryReader { g in
-                let w = g.size.width, h = g.size.height
-                ZStack {
-                    blob(a, 0.9 * w).position(x: w * (0.3 + 0.18 * sin(t * 0.21)), y: h * (0.3 + 0.12 * cos(t * 0.17)))
-                    blob(b, 0.8 * w).position(x: w * (0.72 + 0.16 * cos(t * 0.19)), y: h * (0.55 + 0.15 * sin(t * 0.23)))
-                    blob(a, 0.7 * w).position(x: w * (0.45 + 0.2 * sin(t * 0.13 + 2)), y: h * (0.85 + 0.08 * cos(t * 0.29)))
-                }
+        GeometryReader { g in
+            let w = g.size.width, h = g.size.height
+            ZStack {
+                blob(a, 0.9 * w)
+                    .position(x: w * (go ? 0.42 : 0.18), y: h * (go ? 0.38 : 0.22))
+                    .animation(.easeInOut(duration: 13).repeatForever(autoreverses: true), value: go)
+                blob(b, 0.8 * w)
+                    .position(x: w * (go ? 0.6 : 0.85), y: h * (go ? 0.68 : 0.45))
+                    .animation(.easeInOut(duration: 17).repeatForever(autoreverses: true), value: go)
+                blob(a, 0.7 * w)
+                    .position(x: w * (go ? 0.62 : 0.3), y: h * (go ? 0.8 : 0.9))
+                    .animation(.easeInOut(duration: 21).repeatForever(autoreverses: true), value: go)
             }
         }
+        .drawingGroup()
         .allowsHitTesting(false)
+        .onAppear { go = true }
     }
 
     private func blob(_ c: Color, _ d: CGFloat) -> some View {

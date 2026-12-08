@@ -14,9 +14,11 @@ struct ChadLiveBundle: WidgetBundle {
     }
 }
 
-private func icon(_ mode: String) -> String { mode == "slowed" ? "tortoise.fill" : mode == "speed" ? "hare.fill" : "music.note" }
-private func label(_ mode: String) -> String { mode == "slowed" ? "Slowed" : mode == "speed" ? "Speed Up" : "Normal" }
-private func short(_ mode: String) -> String { mode == "slowed" ? "SLOW" : mode == "speed" ? "FAST" : "1×" }
+// the same names and colours as the mode button in the app – text only
+private func label(_ mode: String) -> String { mode == "slowed" ? "Slowed" : mode == "speed" ? "Nightcore" : "Normal" }
+private func modeColor(_ mode: String) -> Color? {
+    mode == "slowed" ? Color(red: 140 / 255, green: 160 / 255, blue: 1) : mode == "speed" ? Color(red: 1, green: 110 / 255, blue: 210 / 255) : nil
+}
 
 private func clock(_ s: Double) -> String {
     let t = max(0, Int(s.rounded()))
@@ -62,15 +64,12 @@ struct ChadLiveActivity: Widget {
             } compactLeading: {
                 Cover(data: s.art, size: 24, tint: s.color)
             } compactTrailing: {
-                HStack(spacing: 3) {
-                    Image(systemName: icon(s.mode)).font(.system(size: 11, weight: .bold))
-                    Text(short(s.mode)).font(.system(size: 11, weight: .heavy))
-                }
-                .foregroundStyle(s.color)
-            } minimal: {
-                Image(systemName: icon(s.mode))
+                Text(label(s.mode))
                     .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(s.color)
+                    .foregroundStyle(modeColor(s.mode) ?? .white.opacity(0.8))
+                    .lineLimit(1)
+            } minimal: {
+                Cover(data: s.art, size: 22, tint: s.color)
             }
             .keylineTint(s.color)
         }
@@ -178,12 +177,7 @@ private struct FxRow: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Chip(action: "mode", on: s.mode != "normal", tint: s.color) {
-                HStack(spacing: 4) {
-                    Image(systemName: icon(s.mode)).font(.system(size: 11, weight: .bold))
-                    Text(label(s.mode))
-                }
-            }
+            Chip(action: "mode", on: s.mode != "normal", tint: modeColor(s.mode) ?? s.color) { Text(label(s.mode)) }
             Chip(action: "8d", on: s.eightD, tint: s.color) { Text("8D") }
             Chip(action: "bp", on: s.bp, tint: s.color) { Text("BP") }
         }

@@ -559,6 +559,8 @@ struct LyricsPanel: View {
     @State private var error = ""
     @State private var userScrolled = Date.distantPast
     @State private var cinema = false
+    /** the video length the lines were moved for (the real one is known only once the player has loaded) */
+    @State private var syncedFor = 0.0
     @EnvironmentObject var clock: PlaybackClock
 
     var body: some View {
@@ -566,6 +568,8 @@ struct LyricsPanel: View {
             if let t = store.current {
                 content
                     .task(id: t.id) { await load(t) }
+                    // the player reports the video's real length a moment after the song changed: line the lyrics up again
+                    .task(id: "\(t.id)|\(Int((clock.duration * 2).rounded()))") { await resync(t) }
             } else {
                 Text(L("Nichts wird abgespielt")).foregroundStyle(DS.C.text2)
             }
@@ -657,21 +661,38 @@ struct LyricsPanel: View {
         }
     }
 
+    /** the lines on this video: moved at once by what is known, then by what its audio says (intro, a break) */
+    private func place(_ l: Lyrics, _ t: Track, _ played: Double) async {
+        syncedFor = played
+        lines = LyricSync.quickLines(l, trackId: t.id, played: played)
+        if LyricSync.extra(l, played: played) != nil {
+            let synced = await LyricSync.syncedLines(l, track: t, played: played)
+            if !Task.isCancelled && store.current?.id == t.id && syncedFor == played { lines = synced }
+        }
+    }
+
+    /** the real length came in and differs from the one the lines were moved for */
+    private func resync(_ t: Track) async {
+        let d = clock.duration
+        guard let l = lyrics, l.synced != nil, store.current?.id == t.id, d > 0, syncedFor > 0, abs(d - syncedFor) >= 0.5 else { return }
+        await place(l, t, d)
+    }
+
     private func load(_ t: Track) async {
         state = 0
         lines = []
+        lyrics = nil
+        syncedFor = 0
         do {
-            let played = store.duration > 0 ? store.duration : t.duration
+            // store.duration may still be the song before's right after a change: the track's own length first
+            let played = t.duration > 0 ? t.duration : store.duration
             let l = try await LyricsService.fetch(title: t.title, artist: t.artist, duration: played)
             if Task.isCancelled { return }
             lyrics = l
-            if let l { lines = LyricSync.quickLines(l, trackId: t.id, played: played) }
             state = (l == nil || (l?.synced == nil && l?.plain == nil)) ? 2 : 1
-            // a music video longer than the lyrics' audio (intro, a scene without music): the audio says by how much
-            if let l, LyricSync.extra(l, played: played) != nil {
-                let synced = await LyricSync.syncedLines(l, track: t, played: played)
-                if !Task.isCancelled && store.current?.id == t.id { lines = synced }
-            }
+            // the player's length, once it is there, is the exact one
+            let len = store.current?.id == t.id && clock.duration > 0 && abs(clock.duration - played) < 5 ? clock.duration : played
+            if let l { await place(l, t, len) }
         } catch {
             if Task.isCancelled { return }
             self.error = error.localizedDescription
