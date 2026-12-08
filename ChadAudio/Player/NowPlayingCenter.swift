@@ -13,6 +13,7 @@ final class NowPlayingCenter {
 
     func setup(_ store: AppStore) {
         self.store = store
+        LiveIsland.shared.connect(store)
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default, options: [])
         try? session.setActive(true)
@@ -64,9 +65,13 @@ final class NowPlayingCenter {
     func update() {
         guard let s = store, let t = s.current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            LiveIsland.shared.end()
             return
         }
         let p = prettify(t)
+        // the Dynamic Island with the mode buttons
+        LiveIsland.shared.update(id: t.id, title: p.title, artist: p.artist, mode: s.settings.mode.rawValue,
+                                 playing: s.playing, tint: s.glowRGB.a)
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: p.title,
             MPMediaItemPropertyArtist: p.artist,
@@ -91,6 +96,7 @@ final class NowPlayingCenter {
                 guard let img = await ColorExtractor.image(for: id), let self, self.artworkId == id else { return }
                 // crop the 4:3 letterbox of hqdefault to the 16:9 picture, then to a centred square
                 let cropped = img.centerSquare()
+                LiveIsland.shared.setArt(cropped, id: id)
                 self.artwork = NowPlayingCenter.makeArtwork(cropped)
                 self.update()
             }

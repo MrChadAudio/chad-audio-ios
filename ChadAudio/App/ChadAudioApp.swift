@@ -33,6 +33,8 @@ struct ChadAudioApp: App {
         }
         .onChange(of: phase) { _, p in
             if p != .active { store.saveNow() }
+            // a Live Activity can only be started in front: try again when the app comes back
+            if p == .active { store.nowPlaying.update() }
         }
     }
 }

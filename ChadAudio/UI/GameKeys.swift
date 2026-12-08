@@ -30,12 +30,23 @@ struct FallWord: View {
             .padding(.horizontal, 6)
             // beat mode: the kick a big tile, the snare a middle one, a hi-hat a small one
             .frame(width: width - (bare ? (t.drum == 4 ? 30 : 18) : 4), height: bare ? (t.drum == 1 ? 30 : t.drum == 4 ? 20 : 26) : 42)
+            // a clear glass tile: tinted in its colour, lit from above, brighter the nearer it is to the line
             .background {
-                shape.fill(c.opacity((bare ? 0.3 : 0.14) + 0.3 * near))
-                    .overlay(shape.fill(Color.white.opacity(word.held || word.part >= 0 ? 0.3 : 0)))
-                    .overlay {
-                        if t.kind != .tap { shape.strokeBorder(c.opacity(0.85), lineWidth: 1.5) }
-                    }
+                shape.fill(Color.white.opacity(word.held || word.part >= 0 ? 0.3 : 0))
+            }
+            .clearGlass(shape, tint: c, strength: (bare ? 0.35 : 0.1) + 0.7 * near)
+            .overlay {
+                if t.kind != .tap { shape.strokeBorder(c.opacity(0.85), lineWidth: 1.5) }
+            }
+            // a thin shine along the top edge, like light on the rim of a glass
+            .overlay(alignment: .top) {
+                Capsule()
+                    .fill(LinearGradient(colors: [.white.opacity(0), .white.opacity(0.75), .white.opacity(0)],
+                                         startPoint: .leading, endPoint: .trailing))
+                    .frame(height: 1.5)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 2)
+                    .allowsHitTesting(false)
             }
             .overlay(alignment: .top) {
                 if t.hint && hit == nil && !word.held {
@@ -126,10 +137,13 @@ struct GameKeys: View {
     private func key(_ l: Int, on: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         let idle = 0.06 + 0.07 * Double(level)
+        let lit: Double = on ? 1 : min(0.6, idle * 2)
+        let top: Color = on ? glow.opacity(0.55) : Color.clear
+        // a glass key: Apple's glass on iOS 26 (drawn glass before), lit in the song's colour while pressed
         return shape
-            .fill(LinearGradient(colors: [on ? glow.opacity(0.75) : glow.opacity(idle), on ? glow.opacity(0.3) : Color.white.opacity(0.03)],
-                                 startPoint: .top, endPoint: .bottom))
-            .overlay(shape.strokeBorder(Color.white.opacity(on ? 0.45 : 0.08), lineWidth: 1))
+            .fill(LinearGradient(colors: [top, Color.clear], startPoint: .top, endPoint: .bottom))
+            .gameGlass(shape, tint: glow, strength: lit)
+            .overlay(shape.strokeBorder(Color.white.opacity(on ? 0.5 : 0.14), lineWidth: 1))
             .overlay(alignment: .top) {
                 Capsule()
                     .fill(Color.white.opacity(on ? 1 : 0.45 + 0.08 * Double(level)))
@@ -193,6 +207,8 @@ struct StreakRing: View {
                 .padding(5)
         }
         .frame(width: 46, height: 46)
+        .padding(4)
+        .gameGlass(Circle(), tint: ink, strength: min(1, Double(lv) * 0.25))
         .overlay(alignment: .bottom) {
             if lv > 0 {
                 Text("\(lv + 1)×")
@@ -289,5 +305,80 @@ struct TimingMeter: View {
         case .good: return Color(rgb: [120, 220, 140])
         default: return Color(rgb: [255, 190, 90])
         }
+    }
+}
+
+// MARK: - game glass
+
+extension View {
+    /** a still panel of the game in Liquid Glass: Apple's real glass on iOS 26, the clear tile before it */
+    @ViewBuilder func gameGlass<S: InsettableShape>(_ shape: S, tint: Color, strength: Double = 0) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) {
+            // never .interactive(): it takes the touch and the keys' gestures would no longer fire
+            self.glassEffect(.regular.tint(tint.opacity(0.1 + 0.45 * strength)), in: shape)
+        } else {
+            self.modifier(ClearGlass(shape: shape, tint: tint, strength: strength))
+        }
+        #else
+        self.modifier(ClearGlass(shape: shape, tint: tint, strength: strength))
+        #endif
+    }
+
+    /** moving things (the falling words): drawn glass – a live glass on every tile in every frame costs too much */
+    func clearGlass<S: InsettableShape>(_ shape: S, tint: Color, strength: Double) -> some View {
+        modifier(ClearGlass(shape: shape, tint: tint, strength: strength))
+    }
+}
+
+/** glass drawn by hand: a tinted body, light falling in from the top, a bright rim and a glow under it */
+struct ClearGlass<S: InsettableShape>: ViewModifier {
+    let shape: S
+    let tint: Color
+    /** 0 faint … 1 lit */
+    let strength: Double
+
+    func body(content: Content) -> some View {
+        let s = max(0, min(1, strength))
+        content
+            .background {
+                ZStack {
+                    shape.fill(tint.opacity(0.08 + 0.32 * s))
+                    shape.fill(LinearGradient(colors: [.white.opacity(0.24), .white.opacity(0.05), .clear, .white.opacity(0.06)],
+                                              startPoint: .top, endPoint: .bottom))
+                }
+            }
+            .overlay {
+                shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.7), .white.opacity(0.1), tint.opacity(0.55), .white.opacity(0.28)],
+                                                  startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.2)
+            }
+            .shadow(color: tint.opacity(0.5 * s), radius: 4 + 10 * s, y: 2)
+    }
+}
+
+/** the game's backdrop moves: three soft colour lights drift slowly, so the glass has something to bend */
+struct LiquidBlobs: View {
+    let a: Color
+    let b: Color
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
+            let t = ctx.date.timeIntervalSinceReferenceDate
+            GeometryReader { g in
+                let w = g.size.width, h = g.size.height
+                ZStack {
+                    blob(a, 0.9 * w).position(x: w * (0.3 + 0.18 * sin(t * 0.21)), y: h * (0.3 + 0.12 * cos(t * 0.17)))
+                    blob(b, 0.8 * w).position(x: w * (0.72 + 0.16 * cos(t * 0.19)), y: h * (0.55 + 0.15 * sin(t * 0.23)))
+                    blob(a, 0.7 * w).position(x: w * (0.45 + 0.2 * sin(t * 0.13 + 2)), y: h * (0.85 + 0.08 * cos(t * 0.29)))
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func blob(_ c: Color, _ d: CGFloat) -> some View {
+        Circle()
+            .fill(RadialGradient(colors: [c.opacity(0.55), c.opacity(0.18), .clear], center: .center, startRadius: 0, endRadius: d / 2))
+            .frame(width: d, height: d)
     }
 }

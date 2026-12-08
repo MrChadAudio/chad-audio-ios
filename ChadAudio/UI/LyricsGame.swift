@@ -1441,6 +1441,9 @@ struct LyricsGameView: View {
                     .opacity(flowOn ? (expert ? 0.08 : 0.16) : 0.32)
             }
             RadialGradient(colors: [Color.black.opacity(0.2), Color.black.opacity(0.85)], center: .center, startRadius: 40, endRadius: 520)
+            // slowly drifting colour lights behind the glass
+            LiquidBlobs(a: store.glowA, b: store.glowB)
+                .opacity(expert ? 0.35 : 0.6)
             // flow: a slow glow in the design / cover colour breathes at the edges
             RadialGradient(colors: [.clear, store.glowA.opacity(flowOn ? (expert ? 0.22 : 0.3) : calm ? 0.12 : 0)],
                            center: .center, startRadius: 180, endRadius: 620)
@@ -1540,8 +1543,10 @@ struct LyricsGameView: View {
                 }
                 .frame(height: 4)
                 Text("\(Int(m.prog * 100)) %").font(.system(size: 12, weight: .bold).monospacedDigit()).foregroundStyle(DS.C.text2)
-                    .frame(width: 44, alignment: .trailing)
+                    .frame(width: 40, alignment: .trailing)
             }
+            .padding(.leading, 14).padding(.trailing, 10).padding(.vertical, 7)
+            .gameGlass(Capsule(), tint: store.glowA)
             .padding(.horizontal, 12)
             .padding(.bottom, 14)
         }
@@ -1553,11 +1558,14 @@ struct LyricsGameView: View {
     private var countdown: some View {
         ZStack {
             if let c = m.count {
+                // the count in a glass lens
                 Text("\(c)")
-                    .font(.system(size: 110, weight: .black).monospacedDigit())
+                    .font(.system(size: 76, weight: .black).monospacedDigit())
                     .foregroundStyle(.white)
                     .fixedSize()
-                    .shadow(color: store.glowA.opacity(0.8), radius: 24)
+                    .shadow(color: store.glowA.opacity(0.8), radius: 18)
+                    .frame(width: 136, height: 136)
+                    .gameGlass(Circle(), tint: store.glowA, strength: 0.35)
                     .id(c)
                     .transition(.asymmetric(insertion: .scale(scale: 1.6).combined(with: .opacity), removal: .scale(scale: 0.6).combined(with: .opacity)))
             }
@@ -1806,7 +1814,7 @@ struct LyricsGameView: View {
                 Spacer()
                 if m.phase == .play { streak }
             }
-            .frame(height: 46)
+            .frame(height: 54)
             .overlay {
                 // accuracy in the middle of the same row: one clean bar instead of two
                 if m.phase == .play {
@@ -1816,6 +1824,8 @@ struct LyricsGameView: View {
                             .contentTransition(.numericText())
                             .animation(.easeOut(duration: 0.2), value: m.stats.judged)
                     }
+                    .padding(.horizontal, 16).padding(.vertical, 5)
+                    .gameGlass(Capsule(), tint: store.glowA)
                     .allowsHitTesting(false)
                 }
             }
