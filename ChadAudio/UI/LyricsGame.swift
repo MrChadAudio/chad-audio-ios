@@ -27,28 +27,34 @@ enum GameDiff: String, CaseIterable, Identifiable {
         // shorter than the desktop's 1.6 / 1.35 / 1.1 / 0.85 s: on a phone the finger is right on the word
         case .easy: return (.slowed, 0.42, 1.3, nil)
         case .normal: return (.normal, 0.25, 1.05, nil)
-        case .nightcore: return (.speed, 0.2, 0.88, 1.2)
-        case .extreme: return (.speed, 0.17, 0.7, 1.4)
+        // harder: Nightcore is the one you clear, Extreme the one you have to fight for
+        case .nightcore: return (.speed, 0.18, 0.8, 1.25)
+        case .extreme: return (.speed, 0.12, 0.6, 1.5)
         }
     }
     var sub: String {
         switch self {
         case .easy: return L("Slowed, mehr Zeit pro Wort")
         case .normal: return L("Originaltempo")
-        case .nightcore: return L("1.2× Nightcore, schnell und knapp")
-        case .extreme: return L("1.4× Speed, kaum Zeit pro Wort")
+        case .nightcore: return L("1.25× Nightcore, schnell und knapp")
+        case .extreme: return L("1.5× Speed, 2 Leben, kein Schild")
         }
     }
 }
 
-/** mistakes allowed: the third missed word ends the run */
+/** mistakes allowed: the third missed word ends the run (Extreme: the second) */
 private let LIVES = 3
+extension GameDiff {
+    var lives: Int { self == .extreme ? 2 : LIVES }
+    /** seconds without a mistake for a life back (Extreme: never) */
+    var regen: Double? { self == .extreme ? nil : self == .nightcore ? 45 : 30 }
+    /** a long streak brings a shield (not on Extreme) */
+    var shield: Bool { self != .extreme }
+}
 /** song seconds a word arrives in the game after it lights up in the lyrics */
 private let LAG = 0.8
 /** flow state: after a warm-up of this many words in a row */
 private let FLOW = 20
-/** seconds of playing without a mistake that silently give back one life */
-private let REGEN = 30.0
 /** seconds with nothing to tap (instrumental) after which the flow state rests */
 private let QUIET = 5.0
 
@@ -715,15 +721,16 @@ final class LyricsGameModel: ObservableObject {
         switch diff {
         case .easy: return 1.6
         case .normal: return 1.3
-        case .nightcore: return 1.1
-        case .extreme: return 0.94
+        case .nightcore: return 1.0
+        case .extreme: return 0.78
         }
     }
     /** keys mode: how far off the beat a press may be (real s) for perfect / good / still ok */
     var keyWin: (perfect: Double, good: Double, ok: Double) {
         let l = cfg.late
         // tighter again (was 0.1 / 0.17 / 0.235): Normal ≈ 85 / 145 / 200 ms
-        return (l * 0.08, l * 0.138, l * 0.19)
+        let k = diff == .extreme ? 0.9 : 1.0
+        return (l * 0.08 * k, l * 0.138 * k, l * 0.19 * k)
     }
     /** best runs are kept apart per mode (the keys mode is a different game) */
     private var bestKey: String { "\(trackId):\(diff.rawValue)" + (beat ? ":beat" : keys ? ":keys" : "") }
@@ -859,6 +866,7 @@ final class LyricsGameModel: ObservableObject {
         live = []
         armed = false
         stats = GameStats()
+        stats.lives = diff.lives
         prog = 0
         revOn = false; hvOn = false
         streakMsgAt = -100; heavenMsgAt = -100
@@ -1100,9 +1108,9 @@ final class LyricsGameModel: ObservableObject {
             gameTempo(1, 1.6)
         }
         // hidden: 30 s of playing without a mistake give one life back
-        if stats.lives < LIVES {
+        if let rg = diff.regen, stats.lives < diff.lives {
             clean += step
-            if clean >= (beat ? REGEN / 2 : REGEN) { clean = 0; stats.lives += 1 }
+            if clean >= (beat ? rg / 2 : rg) { clean = 0; stats.lives += 1 }
         } else { clean = 0 }
         // nothing left to tap for a while (instrumental): the flow (look and its reverb) slowly goes away
         if !live.contains(where: { $0.hit == nil }) {
@@ -1263,7 +1271,7 @@ final class LyricsGameModel: ObservableObject {
         if drop { boom += 1; Haptics.boom() }
         let later = n > 120 && (n - 120) % 40 == 0
         guard STREAKS.contains(n) || later else { return }
-        let shield = n >= 25 && !stats.shield
+        let shield = n >= 25 && !stats.shield && diff.shield
         if shield { stats.shield = true }
         GameSfx.shared.levelUp()
         Haptics.success()
