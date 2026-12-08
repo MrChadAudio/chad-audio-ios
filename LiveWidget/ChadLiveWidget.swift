@@ -4,8 +4,8 @@ import ActivityKit
 import AppIntents
 import UIKit
 
-// The Live Activity of Chad Audio: the song in the Dynamic Island and on the lock screen,
-// with Slowed / Normal / Speed Up right there.
+// The Live Activity of Chad Audio – the one player on the lock screen and in the Dynamic Island:
+// cover, title, a running bar, back / play / next, and small buttons for the mode (tap: next mode), 8D and BP.
 
 @main
 struct ChadLiveBundle: WidgetBundle {
@@ -14,14 +14,16 @@ struct ChadLiveBundle: WidgetBundle {
     }
 }
 
-private let MODES: [(id: String, label: String, icon: String)] = [
-    ("slowed", "Slowed", "tortoise.fill"),
-    ("normal", "Normal", "music.note"),
-    ("speed", "Speed Up", "hare.fill"),
-]
-
-private func icon(_ mode: String) -> String { MODES.first { $0.id == mode }?.icon ?? "music.note" }
+private func icon(_ mode: String) -> String { mode == "slowed" ? "tortoise.fill" : mode == "speed" ? "hare.fill" : "music.note" }
+private func label(_ mode: String) -> String { mode == "slowed" ? "Slowed" : mode == "speed" ? "Speed Up" : "Normal" }
 private func short(_ mode: String) -> String { mode == "slowed" ? "SLOW" : mode == "speed" ? "FAST" : "1×" }
+
+private func clock(_ s: Double) -> String {
+    let t = max(0, Int(s.rounded()))
+    return String(format: "%d:%02d", t / 60, t % 60)
+}
+
+private typealias LiveState = ChadActivityAttributes.ContentState
 
 private extension ChadActivityAttributes.ContentState {
     var color: Color {
@@ -40,23 +42,22 @@ struct ChadLiveActivity: Widget {
             let s = ctx.state
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Cover(data: s.art, size: 52, tint: s.color)
+                    Cover(data: s.art, size: 50, tint: s.color)
                         .padding(.leading, 4)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    PlayButton(playing: s.playing, tint: s.color)
-                        .padding(.trailing, 4)
+                    Transport(s: s, small: true)
+                        .padding(.trailing, 2)
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(s.title).font(.system(size: 15, weight: .bold)).lineLimit(1)
-                        Text(s.artist).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    TitleBlock(s: s, size: 15)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    ModeRow(mode: s.mode, tint: s.color)
-                        .padding(.top, 6)
+                    VStack(spacing: 10) {
+                        Bar(s: s)
+                        FxRow(s: s)
+                    }
+                    .padding(.top, 4)
                 }
             } compactLeading: {
                 Cover(data: s.art, size: 24, tint: s.color)
@@ -76,63 +77,143 @@ struct ChadLiveActivity: Widget {
     }
 }
 
-/** the three modes as glassy capsules, the active one lit in the song's colour */
-private struct ModeRow: View {
-    let mode: String
-    let tint: Color
+private struct LockScreenLive: View {
+    let s: LiveState
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                Cover(data: s.art, size: 52, tint: s.color)
+                TitleBlock(s: s, size: 16)
+                Spacer(minLength: 0)
+            }
+            Bar(s: s)
+            HStack(spacing: 0) {
+                FxRow(s: s)
+                Spacer(minLength: 8)
+                Transport(s: s, small: false)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(16)
+    }
+}
+
+private struct TitleBlock: View {
+    let s: LiveState
+    let size: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(s.title).font(.system(size: size, weight: .bold)).lineLimit(1)
+            Text(s.artist).font(.system(size: size - 3, weight: .medium)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/** the song's bar with the time played and left; while playing it runs on its own */
+private struct Bar: View {
+    let s: LiveState
 
     var body: some View {
         HStack(spacing: 8) {
-            ForEach(MODES, id: \.id) { m in
-                ModeButton(id: m.id, label: m.label, icon: m.icon, on: m.id == mode, tint: tint)
+            if s.playing, let a = s.start, let b = s.end, b > a {
+                Text(a, style: .timer)
+                    .frame(width: 40, alignment: .leading)
+                ProgressView(timerInterval: a...b, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
+                    .progressViewStyle(.linear)
+                    .tint(s.color)
+                Text(timerInterval: min(Date(), b)...b, countsDown: true)
+                    .frame(width: 44, alignment: .trailing)
+            } else {
+                Text(clock(s.elapsed))
+                    .frame(width: 40, alignment: .leading)
+                ProgressView(value: s.length > 0 ? min(1, s.elapsed / s.length) : 0)
+                    .progressViewStyle(.linear)
+                    .tint(s.color)
+                Text("-" + clock(s.length - s.elapsed))
+                    .frame(width: 44, alignment: .trailing)
             }
+        }
+        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+        .foregroundStyle(.white.opacity(0.6))
+        .lineLimit(1)
+    }
+}
+
+/** back · play/pause · next */
+private struct Transport: View {
+    let s: LiveState
+    let small: Bool
+
+    var body: some View {
+        HStack(spacing: small ? 4 : 10) {
+            if !small {
+                Button(intent: LiveActionIntent("prev")) {
+                    Image(systemName: "backward.fill").font(.system(size: 17, weight: .bold)).frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+            }
+            Button(intent: LiveActionIntent("toggle")) {
+                Image(systemName: s.playing ? "pause.fill" : "play.fill")
+                    .font(.system(size: small ? 17 : 19, weight: .bold))
+                    .frame(width: small ? 40 : 44, height: small ? 40 : 44)
+                    .background(Circle().fill(Color.white.opacity(0.12)))
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.2), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            Button(intent: LiveActionIntent("next")) {
+                Image(systemName: "forward.fill").font(.system(size: small ? 15 : 17, weight: .bold)).frame(width: 36, height: 36)
+            }
+            .buttonStyle(.plain)
+        }
+        .foregroundStyle(.white)
+    }
+}
+
+/** small chips: the mode (each tap the next one), 8D and BP */
+private struct FxRow: View {
+    let s: LiveState
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Chip(action: "mode", on: s.mode != "normal", tint: s.color) {
+                HStack(spacing: 4) {
+                    Image(systemName: icon(s.mode)).font(.system(size: 11, weight: .bold))
+                    Text(label(s.mode))
+                }
+            }
+            Chip(action: "8d", on: s.eightD, tint: s.color) { Text("8D") }
+            Chip(action: "bp", on: s.bp, tint: s.color) { Text("BP") }
         }
     }
 }
 
-private struct ModeButton: View {
-    let id: String
-    let label: String
-    let icon: String
+private struct Chip<Label: View>: View {
+    let action: String
     let on: Bool
     let tint: Color
+    @ViewBuilder let label: () -> Label
 
     var body: some View {
         let shape = Capsule()
-        let fill: Color = on ? tint.opacity(0.55) : Color.white.opacity(0.08)
-        let rim: Color = on ? Color.white.opacity(0.6) : Color.white.opacity(0.16)
-        Button(intent: LiveActionIntent(id)) {
-            HStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: 12, weight: .bold))
-                Text(label).font(.system(size: 13, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7)
-            }
-            .foregroundStyle(.white.opacity(on ? 1 : 0.75))
-            .frame(maxWidth: .infinity)
-            .frame(height: 36)
-            .background {
-                ZStack {
-                    shape.fill(fill)
-                    shape.fill(LinearGradient(colors: [.white.opacity(0.22), .clear], startPoint: .top, endPoint: .center))
+        let fill: Color = on ? tint.opacity(0.6) : Color.white.opacity(0.08)
+        let rim: Color = on ? Color.white.opacity(0.55) : Color.white.opacity(0.16)
+        Button(intent: LiveActionIntent(action)) {
+            label()
+                .font(.system(size: 12, weight: .bold))
+                .lineLimit(1)
+                .foregroundStyle(.white.opacity(on ? 1 : 0.75))
+                .padding(.horizontal, 11)
+                .frame(height: 28)
+                .background {
+                    ZStack {
+                        shape.fill(fill)
+                        shape.fill(LinearGradient(colors: [.white.opacity(0.22), .clear], startPoint: .top, endPoint: .center))
+                    }
                 }
-            }
-            .overlay(shape.strokeBorder(rim, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-private struct PlayButton: View {
-    let playing: Bool
-    let tint: Color
-
-    var body: some View {
-        Button(intent: LiveActionIntent("toggle")) {
-            Image(systemName: playing ? "pause.fill" : "play.fill")
-                .font(.system(size: 18, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .background(Circle().fill(Color.white.opacity(0.12)))
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.2), lineWidth: 1))
+                .overlay(shape.strokeBorder(rim, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
@@ -157,26 +238,5 @@ private struct Cover: View {
         }
         .frame(width: size, height: size)
         .clipShape(shape)
-    }
-}
-
-private struct LockScreenLive: View {
-    let s: ChadActivityAttributes.ContentState
-
-    var body: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 12) {
-                Cover(data: s.art, size: 52, tint: s.color)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(s.title).font(.system(size: 16, weight: .bold)).lineLimit(1)
-                    Text(s.artist).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                PlayButton(playing: s.playing, tint: s.color)
-            }
-            ModeRow(mode: s.mode, tint: s.color)
-        }
-        .foregroundStyle(.white)
-        .padding(16)
     }
 }

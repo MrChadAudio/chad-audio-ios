@@ -295,6 +295,11 @@ private struct SoundSettings: View {
             Text(L("60 % Mix in einem großen Raum (30 % Hall). Mit mehr Hall bei Slowed + Reverb kommt kein extra Hall dazu."))
         }
         Section {
+            SettingSwitch(L("Ein Player auf dem Sperrbildschirm"), $store.settings.onePlayer)
+        } footer: {
+            Text(L("Nur der Chad-Audio-Player mit Modus, 8D und BP – ohne Apples Player daneben. Dafür steuern AirPods und Kontrollzentrum die Musik nicht mehr, und andere Apps pausieren sie nicht."))
+        }
+        Section {
             SettingSwitch("BP", $store.settings.distortion)
         } footer: {
             Text(L("Harte TikTok-Verzerrung (wie in Speed-up-Edits). Im Player schaltet der Knopf rechts neben 8D sie an und aus."))

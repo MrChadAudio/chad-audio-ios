@@ -17,7 +17,17 @@ final class LiveIsland {
     func connect(_ store: AppStore) {
         LiveModeBridge.handler = { [weak store] a in
             guard let s = store else { return }
-            if a == "toggle" { s.toggle() } else if let m = PlayMode(rawValue: a) { s.setMode(m) }
+            switch a {
+            case "toggle": s.toggle()
+            case "next": Task { await s.next() }
+            case "prev": s.prev()
+            case "8d": s.settings.eightD.toggle()
+            case "bp": s.settings.distortion.toggle()
+            // one small button: normal → slowed → speed → normal
+            case "mode": s.setMode(s.settings.mode == .normal ? .slowed : s.settings.mode == .slowed ? .speed : .normal)
+            default: if let m = PlayMode(rawValue: a) { s.setMode(m) }
+            }
+            s.nowPlaying.update()
         }
     }
 
@@ -40,10 +50,29 @@ final class LiveIsland {
         art = d
     }
 
-    func update(id: String, title: String, artist: String, mode: String, playing: Bool, tint: [Double]) {
+    /** pos / dur in song seconds, rate the playback speed of the mode */
+    func update(id: String, title: String, artist: String, mode: String, playing: Bool, eightD: Bool, bp: Bool,
+                pos: Double, dur: Double, rate: Double, tint: [Double]) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let s = ChadActivityAttributes.ContentState(title: title, artist: artist, mode: mode, playing: playing,
+        let r = rate > 0.05 ? rate : 1
+        let elapsed = pos / r, length = dur / r
+        var s = ChadActivityAttributes.ContentState(title: title, artist: artist, mode: mode, playing: playing,
+                                                     eightD: eightD, bp: bp, elapsed: elapsed, length: length,
                                                      tint: tint, art: artId == id ? art : nil)
+        if playing && length > 0 {
+            let a = Date().addingTimeInterval(-elapsed)
+            s.start = a
+            s.end = a.addingTimeInterval(length)
+        }
+        // the clock runs in the widget by itself: a few hundred ms of drift is no reason to send it again
+        if var l = last, l.playing == s.playing, abs(l.length - s.length) < 0.5 {
+            let drift = abs((l.start?.timeIntervalSince1970 ?? 0) - (s.start?.timeIntervalSince1970 ?? 0))
+            if s.playing ? drift < 1.5 : abs(l.elapsed - s.elapsed) < 1.5 {
+                l.title = s.title; l.artist = s.artist; l.mode = s.mode; l.eightD = s.eightD; l.bp = s.bp
+                l.tint = s.tint; l.art = s.art
+                s = l
+            }
+        }
         // swiped away on the lock screen or ended by the system: start a new one later
         if let a = activity, a.activityState == .ended || a.activityState == .dismissed {
             activity = nil

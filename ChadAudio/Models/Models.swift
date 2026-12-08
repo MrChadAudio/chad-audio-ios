@@ -143,6 +143,8 @@ struct Settings: Codable, Equatable {
     /** Pro: distortion on downloaded songs (tap the button) and how much (long press, 0.05 … 1) */
     var distortion: Bool = false
     var distAmount: Double = 0.4
+    /** one player on the lock screen: the Live Activity (mode, 8D, BP) instead of Apple's player next to it */
+    var onePlayer: Bool = true
     /** Low Performance Mode: background effects at 24 fps instead of 60 (saves battery on older iPhones) */
     var lowPerf: Bool = false
     /** lyrics game: "classic" (tap the words) | "keys" (four keys, the words fall down onto them) */
@@ -194,6 +196,7 @@ struct Settings: Codable, Equatable {
         eightD = (try? c.decodeIfPresent(Bool.self, forKey: .eightD)) ?? d.eightD
         distortion = (try? c.decodeIfPresent(Bool.self, forKey: .distortion)) ?? d.distortion
         distAmount = (try? c.decodeIfPresent(Double.self, forKey: .distAmount)) ?? d.distAmount
+        onePlayer = (try? c.decodeIfPresent(Bool.self, forKey: .onePlayer)) ?? d.onePlayer
         lowPerf = (try? c.decodeIfPresent(Bool.self, forKey: .lowPerf)) ?? d.lowPerf
         gameOffset = (try? c.decodeIfPresent(Int.self, forKey: .gameOffset)) ?? d.gameOffset
         gameMode = (try? c.decodeIfPresent(String.self, forKey: .gameMode)) ?? d.gameMode

@@ -798,6 +798,7 @@ final class AppStore: ObservableObject {
             nowPlaying.update()
         }
         if fxKeys || old.eightD != settings.eightD || old.distortion != settings.distortion { applyLocalFx() }
+        if old.eightD != settings.eightD || old.distortion != settings.distortion || old.onePlayer != settings.onePlayer { nowPlaying.update() }
         if old.hearing != settings.hearing || old.hearingOn != settings.hearingOn || old.hearingStrength != settings.hearingStrength { applyHearing() }
         if old.design != settings.design { updateAccent() }
         if old.accent != settings.accent { updateAccent() }

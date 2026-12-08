@@ -89,6 +89,8 @@ private let EN: [String: String] = [
     "{n} über 10 Min. übersprungen": "{n} over 10 min skipped",
     "Galaxie, Sterne und Leucht-Effekte im Hintergrund laufen mit 24 statt 60 fps – spart Akku auf älteren iPhones.": "Galaxy, stars and glow effects in the background run at 24 instead of 60 fps – saves battery on older iPhones.",
     "Stärke": "Amount",
+    "Ein Player auf dem Sperrbildschirm": "One player on the lock screen",
+    "Nur der Chad-Audio-Player mit Modus, 8D und BP – ohne Apples Player daneben. Dafür steuern AirPods und Kontrollzentrum die Musik nicht mehr, und andere Apps pausieren sie nicht.": "Only the Chad Audio player with mode, 8D and BP – without Apple's player next to it. AirPods and Control Center no longer control the music, and other apps don't pause it.",
     "Aus": "Off",
     "Stärke einstellen": "Set amount",
     "Harte TikTok-Verzerrung (wie in Speed-up-Edits). Im Player schaltet der Knopf rechts neben 8D sie an und aus.": "Hard TikTok distortion (like in sped-up edits). In the player, the button to the right of 8D turns it on and off.",
