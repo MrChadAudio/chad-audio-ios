@@ -134,6 +134,8 @@ private let EN: [String: String] = [
     "{n} Songs werden entfernt, {size} werden frei. Songs aus Playlists und Favoriten bleiben gespeichert.": "{n} songs will be removed, freeing {size}. Songs in playlists and favorites stay saved.",
     "Songs aus Playlists und Favoriten bleiben immer gespeichert.": "Songs in playlists and favourites always stay saved.",
     "KI-Übergang": "AI transition",
+    "Version": "Version",
+    "Transition 3.0 wie am PC: vermisst jeden Song (Takt, Downbeat, Phrasen, Gesang, Tonart) und wählt Phrasen-Blend mit Bass-Tausch, Schnitt auf die Eins mit Riser und Hall-/Delay-Fahne, Echo-Out oder Gesangs-Übergabe.": "Transition 3.0 like on the PC: maps every song (beat, downbeat, phrases, vocals, key) and picks a phrase blend with bass swap, a cut on the one with riser and reverb/delay tail, an echo out or a vocal handover.",
     "Kein Audio gefunden": "No audio found",
     "Link nicht erkannt – bitte einen Spotify- oder YouTube-Playlist-Link einfügen": "Link not recognised – paste a Spotify or YouTube playlist link",
     "Spotify: Playlist nicht gefunden (ist sie öffentlich?)": "Spotify: playlist not found (is it public?)",

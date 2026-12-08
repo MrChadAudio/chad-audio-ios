@@ -264,8 +264,20 @@ private struct SoundSettings: View {
     var body: some View {
         Section {
             SettingSwitch(L("KI-Übergang"), $store.settings.aiTransition)
+            if store.settings.aiTransition {
+                Picker(L("Version"), selection: $store.settings.transitionVersion) {
+                    Text("2.0").tag(2)
+                    Text("3.0").tag(3)
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: store.settings.transitionVersion) { _, _ in Haptics.select() }
+            }
         } footer: {
-            Text(L("Transition 2.0 wie am PC: wählt je nach Tempo, Tonart und Lautstärke Blend, Bridge, Build oder Atmos, gleicht das Tempo in der Mitte an und tauscht den Bass auf dem Drop."))
+            if store.settings.transitionVersion == 3 {
+                Text(L("Transition 3.0 wie am PC: vermisst jeden Song (Takt, Downbeat, Phrasen, Gesang, Tonart) und wählt Phrasen-Blend mit Bass-Tausch, Schnitt auf die Eins mit Riser und Hall-/Delay-Fahne, Echo-Out oder Gesangs-Übergabe."))
+            } else {
+                Text(L("Transition 2.0 wie am PC: wählt je nach Tempo, Tonart und Lautstärke Blend, Bridge, Build oder Atmos, gleicht das Tempo in der Mitte an und tauscht den Bass auf dem Drop."))
+            }
         }
         Section {
             SettingSwitch(L("Riser + Crash im Übergang"), $store.settings.riser)

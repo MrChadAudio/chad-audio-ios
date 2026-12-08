@@ -134,6 +134,8 @@ struct Settings: Codable, Equatable {
     var bgReact: Double = 50
     /** Pro: AI transition between downloaded songs (tempo matched, on the beat – like the desktop) */
     var aiTransition: Bool = true
+    /** Pro: which AI transition runs – 2 (strategy mix) or 3 (song maps: phrase blend, cut, echo, vocal handover) */
+    var transitionVersion: Int = 3
     /** Pro: 8D audio on downloaded songs */
     var eightD: Bool = false
     /** Pro: distortion on downloaded songs (tap the button) and how much (long press, 0.05 … 1) */
@@ -186,6 +188,7 @@ struct Settings: Codable, Equatable {
         lyricsCinema = (try? c.decodeIfPresent(Bool.self, forKey: .lyricsCinema)) ?? d.lyricsCinema
         bgReact = (try? c.decodeIfPresent(Double.self, forKey: .bgReact)) ?? d.bgReact
         aiTransition = (try? c.decodeIfPresent(Bool.self, forKey: .aiTransition)) ?? d.aiTransition
+        transitionVersion = (try? c.decodeIfPresent(Int.self, forKey: .transitionVersion)) ?? d.transitionVersion
         eightD = (try? c.decodeIfPresent(Bool.self, forKey: .eightD)) ?? d.eightD
         distortion = (try? c.decodeIfPresent(Bool.self, forKey: .distortion)) ?? d.distortion
         distAmount = (try? c.decodeIfPresent(Double.self, forKey: .distAmount)) ?? d.distAmount
