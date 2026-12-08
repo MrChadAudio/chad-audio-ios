@@ -55,6 +55,8 @@ struct Lyrics {
     var plain: String?
     var source: String
     var match: String
+    /** length of the audio the synced lyrics were made on (s) */
+    var length: Double? = nil
 }
 
 enum PlayMode: String, Codable, CaseIterable, Identifiable {

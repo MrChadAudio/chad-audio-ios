@@ -661,11 +661,17 @@ struct LyricsPanel: View {
         state = 0
         lines = []
         do {
-            let l = try await LyricsService.fetch(title: t.title, artist: t.artist, duration: store.duration > 0 ? store.duration : t.duration)
+            let played = store.duration > 0 ? store.duration : t.duration
+            let l = try await LyricsService.fetch(title: t.title, artist: t.artist, duration: played)
             if Task.isCancelled { return }
             lyrics = l
-            if let s = l?.synced { lines = LyricsService.parseLrc(s) }
+            if let l { lines = LyricSync.quickLines(l, trackId: t.id, played: played) }
             state = (l == nil || (l?.synced == nil && l?.plain == nil)) ? 2 : 1
+            // a music video longer than the lyrics' audio (intro, a scene without music): the audio says by how much
+            if let l, LyricSync.extra(l, played: played) != nil {
+                let synced = await LyricSync.syncedLines(l, track: t, played: played)
+                if !Task.isCancelled && store.current?.id == t.id { lines = synced }
+            }
         } catch {
             if Task.isCancelled { return }
             self.error = error.localizedDescription
