@@ -1517,7 +1517,7 @@ struct LyricsGameView: View {
                      release: { lane in m.release(lane) })
             TimingMeter(marks: m.marks, window: m.keyWin.ok, glow: store.glowA)
                 // under the keys, above the progress bar
-                .position(x: m.size.width / 2, y: geo.H - KeyGeo.bottom + 8)
+                .position(x: m.size.width / 2, y: geo.H - KeyGeo.bottom + 9)
                 .allowsHitTesting(false)
         }
     }
@@ -1921,7 +1921,7 @@ struct KeyGeo {
     static let gap: CGFloat = 8
     static let keyH: CGFloat = 84
     /** room under the keys for the progress bar */
-    static let bottom: CGFloat = 34
+    static let bottom: CGFloat = 62
     var laneW: CGFloat { max(10, (W - KeyGeo.gap * CGFloat(GAME_LANES - 1)) / CGFloat(GAME_LANES)) }
     func x(_ lane: Int) -> CGFloat { CGFloat(lane) * (laneW + KeyGeo.gap) + laneW / 2 }
     /** a word for two keys lies over both lanes */

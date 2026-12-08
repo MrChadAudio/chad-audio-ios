@@ -24,16 +24,20 @@ final class LiveIsland {
     /** a cover small enough for the 4 KB of a Live Activity */
     func setArt(_ img: UIImage, id: String) {
         artId = id
-        let side: CGFloat = 72
-        let r = UIGraphicsImageRenderer(size: CGSize(width: side, height: side))
-        let small = r.image { _ in img.draw(in: CGRect(x: 0, y: 0, width: side, height: side)) }
-        var q: CGFloat = 0.6
-        var d = small.jpegData(compressionQuality: q)
-        while let x = d, x.count > 2300, q > 0.1 {
-            q -= 0.15
-            d = small.jpegData(compressionQuality: q)
+        // scale 1: the renderer would otherwise draw at screen scale (3×) and the JPEG never fit in 4 KB
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1
+        fmt.opaque = true
+        var d: Data? = nil
+        for side in [CGFloat(84), 64, 48] {
+            let r = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: fmt)
+            let small = r.image { _ in img.draw(in: CGRect(x: 0, y: 0, width: side, height: side)) }
+            for q in [CGFloat(0.7), 0.5, 0.35, 0.2] {
+                if let x = small.jpegData(compressionQuality: q), x.count <= 2200 { d = x; break }
+            }
+            if d != nil { break }
         }
-        art = (d?.count ?? 9999) <= 2300 ? d : nil
+        art = d
     }
 
     func update(id: String, title: String, artist: String, mode: String, playing: Bool, tint: [Double]) {
