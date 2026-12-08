@@ -15,6 +15,12 @@ final class LiveIsland {
     private var art: Data?
 
     func connect(_ store: AppStore) {
+        // the app is closed (swiped away in the app switcher): the island goes with it
+        NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+            LiveIsland.endBlocking()
+        }
+        // iOS ended the app without telling it: whatever island was left over goes at the next start
+        end()
         LiveModeBridge.handler = { [weak store] a in
             guard let s = store else { return }
             switch a {
@@ -93,6 +99,18 @@ final class LiveIsland {
         guard s != last, let a = activity else { return }
         last = s
         Task { await a.update(ActivityContent(state: s, staleDate: nil)) }
+    }
+
+    /** at termination there is no time for a Task to run later: end every activity and wait (at most 2 s) */
+    nonisolated static func endBlocking() {
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            for a in Activity<ChadActivityAttributes>.activities {
+                await a.end(nil, dismissalPolicy: .immediate)
+            }
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + 2)
     }
 
     func end() {
