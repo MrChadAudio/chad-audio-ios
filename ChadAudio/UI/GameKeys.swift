@@ -228,3 +228,66 @@ struct NoteLegend: View {
         .padding(.vertical, 4)
     }
 }
+
+/** the beat made visible: the hit line breathes on every beat of the song, every 4th beat a soft light rises
+    from the keys. Nothing moves without a clear beat. */
+struct BeatPulse: View {
+    let p: Double
+    let bar: Bool
+    let glow: Color
+    let hitY: CGFloat
+    let keyTop: CGFloat
+
+    var body: some View {
+        let k: Double = bar ? p : p * 0.55
+        let lineH: CGFloat = 2 + CGFloat(3 * k)
+        GeometryReader { g in
+            ZStack(alignment: .topLeading) {
+                LinearGradient(colors: [.clear, glow.opacity(0.16 * k)], startPoint: .top, endPoint: .bottom)
+                    .frame(width: g.size.width, height: 220)
+                    .offset(y: keyTop - 220)
+                Capsule()
+                    .fill(Color.white.opacity(0.08 + 0.42 * k))
+                    .frame(width: g.size.width, height: lineH)
+                    .offset(y: hitY - lineH / 2)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/** how far off the beat the last presses were: the middle is right on it, left too early, right too late */
+struct TimingMeter: View {
+    let marks: [TimingMark]
+    /** real s at the edge of the meter */
+    let window: Double
+    let glow: Color
+
+    var body: some View {
+        let w: CGFloat = 140
+        ZStack {
+            Capsule().fill(Color.white.opacity(0.1)).frame(width: w, height: 3)
+            Rectangle().fill(Color.white.opacity(0.7)).frame(width: 2, height: 10)
+            ForEach(Array(marks.enumerated()), id: \.element.id) { i, mk in
+                let age: Double = Double(marks.count - 1 - i)
+                let rel: Double = max(-1.0, min(1.0, -mk.e / max(0.01, window)))
+                let x: CGFloat = CGFloat(rel) * w / 2
+                Capsule()
+                    .fill(color(mk.hit))
+                    .frame(width: 3, height: 8)
+                    .offset(x: x)
+                    .opacity(max(0.15, 1 - age * 0.09))
+            }
+        }
+        .frame(width: w + 8, height: 12)
+        .animation(.easeOut(duration: 0.15), value: marks.last?.id)
+    }
+
+    private func color(_ h: GameHit) -> Color {
+        switch h {
+        case .perfect: return glow
+        case .good: return Color(rgb: [120, 220, 140])
+        default: return Color(rgb: [255, 190, 90])
+        }
+    }
+}

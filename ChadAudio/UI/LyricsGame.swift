@@ -154,6 +154,13 @@ struct GameStats {
     var acc: Double { judged > 0 ? Double(points) / Double(judged * 300) : 1 }
 }
 
+/** keys mode: one press on the timing meter (e real s, + early / - late) */
+struct TimingMark: Identifiable {
+    let id: Int
+    let e: Double
+    let hit: GameHit
+}
+
 struct GamePop: Identifiable {
     let id: Int
     let x: Double
@@ -280,6 +287,35 @@ private func placeTargets(_ groups: [WordGroup], W: Double, H: Double, vis: Doub
 /** keys mode: every word gets a random lane (seeded – the same song always falls the same way). Two words in one
     lane are at least `minGap` real seconds apart, so they never stack on top of each other; the same lane twice
     in a row is rare. */
+/** the beats of a map: every `div`-th step of its grid */
+func beatGrid(_ m: BeatMap) -> [Double] {
+    let div = max(1, m.div)
+    return stride(from: 0, to: m.steps.count, by: div).map { m.steps[$0] }
+}
+
+/** keys mode with a clear beat: every word moves onto the nearest step of the song's grid (the word times inside a
+    line are only estimated). A word never moves more than ~40 % of a step and never onto or before the word before
+    it – then it keeps its own time. */
+private func snapToGrid(_ groups: [WordGroup], _ m: BeatMap) -> [WordGroup] {
+    let ts = m.steps, n = ts.count
+    guard n > 32 else { return groups }
+    var out: [WordGroup] = []
+    var prevT = -100.0
+    for g in groups {
+        var lo = 0, hi = n - 1
+        while lo < hi { let k = (lo + hi) / 2; if ts[k] < g.t { lo = k + 1 } else { hi = k } }
+        let i = lo > 0 && g.t - ts[lo - 1] < ts[lo] - g.t ? lo - 1 : lo
+        let stepLen: Double = i + 1 < n ? ts[i + 1] - ts[i] : (i > 0 ? ts[i] - ts[i - 1] : 0.25)
+        let off: Double = abs(ts[i] - g.t)
+        var w = g
+        if off <= stepLen * 0.4 && ts[i] > prevT + 0.05 { w.t = ts[i] }
+        if w.t <= prevT { w.t = g.t }
+        prevT = w.t
+        out.append(w)
+    }
+    return out
+}
+
 private func placeLanes(_ groups: [WordGroup], songRate: Double, diff: GameDiff, seed: String) -> [GameTarget] {
     var rnd = SeededRandom(seed + ":keys")
     let minGap = 0.28 * songRate
@@ -643,8 +679,24 @@ final class LyricsGameModel: ObservableObject {
     /** real seconds the sound needs to the ear (Bluetooth: a lot) plus what is set by hand */
     private var delay = 0.0
 
+    /** the beat mode was picked (the keys mode loads the beat too, only to put its words on the grid) */
+    var wantsBeat: Bool { store?.settings.gameMode == "beat" }
+    /** song s of every beat (every `div`-th step of the grid); empty without a clear beat */
+    private(set) var grid: [Double] = []
+
+    /** where the song is in its beat: 1 right on a beat, falling to 0 until the next; `bar` on every 4th beat */
+    func pulse(_ pos: Double) -> (p: Double, bar: Bool) {
+        let n = grid.count
+        guard n > 8, pos >= grid[0], pos < grid[n - 1] else { return (0, false) }
+        var lo = 0, hi = n - 1
+        while lo < hi { let m = (lo + hi + 1) / 2; if grid[m] <= pos { lo = m } else { hi = m - 1 } }
+        let len: Double = max(0.05, grid[min(n - 1, lo + 1)] - grid[lo])
+        let ph: Double = (pos - grid[lo]) / len
+        return (exp(-ph * 4.5), lo % 4 == 0)
+    }
+
     private func loadBeat() {
-        guard let s = store, s.settings.gameMode == "beat" else { return }
+        guard let s = store, keys else { return }
         guard s.isLocal, let url = Downloads.shared.localURL(trackId) else { beatState = .stream; return }
         beatState = .loading
         let id = trackId
@@ -653,6 +705,7 @@ final class LyricsGameModel: ObservableObject {
             guard let self else { return }
             let ok = (m?.fit ?? 0) >= 0.08
             self.map = ok ? m : nil
+            self.grid = ok ? beatGrid(m!) : []
             self.beatState = ok ? .ready : .none
             if self.phase != .play { self.relayout() }
         }
@@ -733,7 +786,9 @@ final class LyricsGameModel: ObservableObject {
         if beat, let m = map {
             targets = placeBeat(m, lines: lines, songRate: songRate, diff: diff, seed: trackId + diff.rawValue)
         } else if keys {
-            targets = placeLanes(groups, songRate: songRate, diff: diff, seed: trackId + diff.rawValue)
+            // with a clear beat the words land right on the song's grid
+            let gs = map.map { snapToGrid(groups, $0) } ?? groups
+            targets = placeLanes(gs, songRate: songRate, diff: diff, seed: trackId + diff.rawValue)
         } else {
             // on screen together: the time to tap and the hit fade (in song seconds)
             let vis = (c.late + 0.75) * songRate
@@ -788,7 +843,8 @@ final class LyricsGameModel: ObservableObject {
         guard let s = store else { return }
         if layoutFor != layoutKey || targets.isEmpty { relayout() }
         let av = AVAudioSession.sharedInstance()
-        delay = beat ? av.outputLatency + av.ioBufferDuration + Double(s.settings.gameOffset) / 1000 : 0
+        // the words reach the line when the sound reaches the ear (Bluetooth headphones lag a lot)
+        delay = keys ? av.outputLatency + av.ioBufferDuration + Double(s.settings.gameOffset) / 1000 : 0
         guard !targets.isEmpty else { return }
         s.gameEnded = false
         let c = cfg
@@ -819,8 +875,10 @@ final class LyricsGameModel: ObservableObject {
         flowOn = false; expOn = false
         count = nil
         pops = []
+        marks = []
         // a run-up of ~3.4 real seconds before the first word (for the countdown), whatever the speed
         startAt = max(0, targets[0].t - 4.0 * rate())
+        cues = beatCues()
         basePos = startAt; baseAt = CACurrentMediaTime()
         s.seek(startAt)
         if !s.playing { s.resume() }
@@ -1012,7 +1070,9 @@ final class LyricsGameModel: ObservableObject {
         // countdown: 3, 2, 1 with a soft bell each, the brighter one at 0 when the first word lights up
         if cd > 0 {
             let left = goAt - tnow
-            let n = left > 0 ? Int(ceil(left)) : 0
+            var n = left > 0 ? Int(ceil(left)) : 0
+            // with a beat: 3, 2, 1 come on the song's own beats, the 0 on the first word
+            if cues.count == 4 { n = cues.filter { $0 > pos }.count }
             if n <= 3 && n < cd {
                 cd = n
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { count = n }
@@ -1126,6 +1186,7 @@ final class LyricsGameModel: ObservableObject {
             return
         }
         let e = abs(p.err)
+        mark(p.err, e <= w.perfect ? .perfect : e <= w.good ? .good : .ok)
         switch live[p.idx].target.kind {
         case .hold, .swipe:
             // only the start: the rest is in `release` / `swipe`
@@ -1162,6 +1223,26 @@ final class LyricsGameModel: ObservableObject {
         let part = (songPos() - t.t) / max(0.1, t.hold)
         // let go a little early is fine; before half of it the word is lost
         if part >= 0.8 { finishHold(i, 1) } else if part >= 0.45 { finishHold(i, part) } else if miss(i) { fail() }
+    }
+
+    /** song s of the count-in: three beats before the first word, then the word itself. Beats closer than
+        0.4 real s count every second one. Empty without a beat or when the run-up is too short. */
+    private func beatCues() -> [Double] {
+        guard grid.count > 8, let first = targets.first?.t else { return [] }
+        guard let k = grid.lastIndex(where: { $0 < first - 0.08 }) else { return [] }
+        let ib: Double = (grid[min(grid.count - 1, k + 1)] - grid[max(0, k - 1)]) / 2
+        let m = ib / max(0.1, rate()) < 0.4 ? 2 : 1
+        guard k - 2 * m >= 0, grid[k - 2 * m] > startAt + 0.3 else { return [] }
+        return [grid[k - 2 * m], grid[k - m], grid[k], first]
+    }
+
+    /** keys mode: how far off the last presses were (real s, + early / - late), for the meter over the keys */
+    @Published var marks: [TimingMark] = []
+    private var cues: [Double] = []
+    private var markSeq = 0
+    private func mark(_ e: Double, _ hit: GameHit) {
+        markSeq += 1
+        marks = Array(marks.suffix(11)) + [TimingMark(id: markSeq, e: e, hit: hit)]
     }
 
     private func finishHold(_ i: Int, _ part: Double) { score(i, live[i].err, at: nil, part: part) }
@@ -1210,7 +1291,8 @@ final class LyricsGameModel: ObservableObject {
         if t.drum == 0 {
             GameSfx.shared.hit(kind == .perfect ? 2 : kind == .good ? 1 : 0)
         }
-        if t.drum > 0 { Haptics.drum() } else { Haptics.tick() }
+        // a perfect press clicks crisply, so the right timing can be felt
+        if kind == .perfect && keys { Haptics.like() } else if t.drum > 0 { Haptics.drum() } else { Haptics.tick() }
         // a long clean streak played well brings in a faint reverb (16+ in a row at 60 %+), later a faint
         // "heaven" hall (60+ in a row at 70 %+, not on Easy, not before 40 % of the song part)
         let cmb = stats.combo, a = stats.acc
@@ -1400,7 +1482,9 @@ struct LyricsGameView: View {
                 let pos = m.songPos()
                 let rt = m.rate()
                 let fall = m.fall
+                let beat = m.pulse(pos)
                 ZStack {
+                    BeatPulse(p: beat.p, bar: beat.bar, glow: store.glowA, hitY: geo.hitY, keyTop: geo.keyTop)
                     ForEach(m.live) { w in
                         let dt = (w.target.t - pos) / rt
                         // hit words stay on the line while they flash; missed ones keep falling
@@ -1428,6 +1512,10 @@ struct LyricsGameView: View {
                      press: { lane in m.press(lane, at: CGPoint(x: geo.x(lane), y: geo.hitY)) },
                      swipe: { lane, dir in m.swipe(lane, dir) },
                      release: { lane in m.release(lane) })
+            TimingMeter(marks: m.marks, window: m.keyWin.ok, glow: store.glowA)
+                // under the keys, above the progress bar
+                .position(x: m.size.width / 2, y: geo.H - KeyGeo.bottom + 8)
+                .allowsHitTesting(false)
         }
     }
 
@@ -1570,7 +1658,7 @@ struct LyricsGameView: View {
                 }
             }
             .font(.system(size: 13))
-            if m.beatState == .none || m.beatState == .stream {
+            if m.wantsBeat && (m.beatState == .none || m.beatState == .stream) {
                 Text(m.beatState == .none ? L("Kein klarer Takt gefunden – du spielst den normalen Tasten-Modus.")
                      : L("Den Takt gibt es nur bei gespeicherten Songs – du spielst den normalen Tasten-Modus."))
                     .font(.system(size: 13)).foregroundStyle(DS.C.text2).multilineTextAlignment(.center)
