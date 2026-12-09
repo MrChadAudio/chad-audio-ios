@@ -2106,7 +2106,7 @@ private struct Shake: GeometryEffect {
     }
     func effectValue(size: CGSize) -> ProjectionTransform {
         let f = n - n.rounded(.down)
-        ProjectionTransform(CGAffineTransform(translationX: sin(f * .pi * 6) * 9 * (1 - f), y: 0))
+        return ProjectionTransform(CGAffineTransform(translationX: sin(f * .pi * 6) * 9 * (1 - f), y: 0))
     }
 }
 
