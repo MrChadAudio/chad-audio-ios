@@ -25,16 +25,19 @@ struct FallWord: View {
         let gone = hit == .miss || (t.kind == .trap && hit != nil)
         // a drum hit without a word is a slim bar with a dot instead of an empty box
         let bare = t.text.isEmpty && t.kind != .trap && t.kind != .drop
+        // tiles mode: a tall tile over the whole lane
+        let tile = t.drum == TILE_DRUM
         let shape = RoundedRectangle(cornerRadius: bare ? 12 : 14, style: .continuous)
         content(t, missed: hit == .miss)
             .padding(.horizontal, 6)
             // beat mode: the kick a big tile, the snare a middle one, a hi-hat a small one
-            .frame(width: width - (bare ? (t.drum == 4 ? 30 : 18) : 4), height: bare ? (t.drum == 1 ? 30 : t.drum == 4 ? 20 : 26) : 42)
+            .frame(width: width - (tile ? 4 : bare ? (t.drum == 4 ? 30 : 18) : 4),
+                   height: tile ? 64 : bare ? (t.drum == 1 ? 30 : t.drum == 4 ? 20 : 26) : 42)
             // a clear glass tile: tinted in its colour, lit from above, brighter the nearer it is to the line
             .background {
                 shape.fill(Color.white.opacity(word.held || word.part >= 0 ? 0.3 : 0))
             }
-            .clearGlass(shape, tint: c, strength: (bare ? 0.35 : 0.1) + 0.7 * near)
+            .clearGlass(shape, tint: c, strength: (tile ? 0.55 : bare ? 0.35 : 0.1) + (tile ? 0.45 : 0.7) * near)
             .overlay {
                 if t.kind != .tap { shape.strokeBorder(c.opacity(0.85), lineWidth: 1.5) }
             }
@@ -74,7 +77,7 @@ struct FallWord: View {
                 if t.kind == .swipe && t.dir < 0 { arrow("chevron.left.2") }
                 // a drum hit without a word: a note on it instead of a plain dot
                 Image(systemName: "music.note")
-                    .font(.system(size: t.drum == 1 ? 16 : t.drum == 4 ? 10 : 14, weight: .heavy))
+                    .font(.system(size: t.drum == TILE_DRUM ? 20 : t.drum == 1 ? 16 : t.drum == 4 ? 10 : 14, weight: .heavy))
                     .foregroundStyle(missed ? TRAP : t.kind == .gold ? GOLD : .white)
                 if t.kind == .swipe && t.dir > 0 { arrow("chevron.right.2") }
             }

@@ -66,6 +66,7 @@ enum NoteKind: CaseIterable {
     /** what there is to do in the keys mode / in the beat mode */
     static let keys: [NoteKind] = [.tap, .hold, .swipe, .both, .gold, .trap]
     static let beat: [NoteKind] = [.tap, .hold, .swipe, .both, .gold, .drop]
+    static let tiles: [NoteKind] = [.tap, .hold, .both]
     var icon: String {
         switch self {
         case .tap: return "hand.tap.fill"
@@ -627,10 +628,6 @@ final class LyricsGameModel: ObservableObject {
     @Published var stats = GameStats()
     @Published var pops: [GamePop] = []
     @Published var hurt = 0
-    /** Chad fever: the meter fills with good hits; full = 8 s of double points */
-    @Published var fever = 0.0
-    @Published var feverOn = false
-    private var feverTask: Task<Void, Never>?
     /** perfect hits in a row (for the cheers) */
     private var perfChain = 0
     @Published var streak: (id: Int, acc: Double, heaven: Bool)? = nil
@@ -696,18 +693,21 @@ final class LyricsGameModel: ObservableObject {
     var keys: Bool { store?.settings.gameMode != "classic" }
     /** third mode (test): the keys mode on the song's own drums. Without a clear beat it is the keys mode. */
     var beat: Bool { store?.settings.gameMode == "beat" && map != nil }
+    /** fourth mode: piano tiles on the song's grid. Without a clear beat it is the keys mode. */
+    var tiles: Bool { store?.settings.gameMode == "tiles" && map != nil }
+    private var modeTag: String { tiles ? ":tiles" : beat ? ":beat" : keys ? ":keys" : "" }
     enum BeatState { case off, loading, ready, none, stream }
     @Published private(set) var beatState: BeatState = .off
     private var map: BeatMap?
     private var layoutFor = ""
-    private var layoutKey: String { diff.rawValue + (beat ? ":beat" : keys ? ":keys" : "") }
+    private var layoutKey: String { diff.rawValue + modeTag }
     /** the drop was hit */
     @Published var boom = 0
     /** real seconds the sound needs to the ear (Bluetooth: a lot) plus what is set by hand */
     private var delay = 0.0
 
     /** the beat mode was picked (the keys mode loads the beat too, only to put its words on the grid) */
-    var wantsBeat: Bool { store?.settings.gameMode == "beat" }
+    var wantsBeat: Bool { store?.settings.gameMode == "beat" || store?.settings.gameMode == "tiles" }
     /** song s of every beat (every `div`-th step of the grid); empty without a clear beat */
     private(set) var grid: [Double] = []
 
@@ -754,7 +754,7 @@ final class LyricsGameModel: ObservableObject {
         return (l * 0.08 * k, l * 0.138 * k, l * 0.19 * k)
     }
     /** best runs are kept apart per mode (the keys mode is a different game) */
-    private var bestKey: String { "\(trackId):\(diff.rawValue)" + (beat ? ":beat" : keys ? ":keys" : "") }
+    private var bestKey: String { "\(trackId):\(diff.rawValue)" + modeTag }
     var best: GameBest? { store?.settings.gameBest[bestKey] }
     var noLyrics: Bool { targets.isEmpty && size.width > 50 && beatState != .loading }
     /** the lyrics don't match the song's length – the game is not started on them */
@@ -811,7 +811,9 @@ final class LyricsGameModel: ObservableObject {
         guard size.width > 50 else { return }
         let c = cfg
         groups = groupWords(lines, gap: c.gap)
-        if beat, let m = map {
+        if tiles, let m = map {
+            targets = placeTiles(m, songRate: songRate, diff: diff, seed: trackId + diff.rawValue)
+        } else if beat, let m = map {
             targets = placeBeat(m, lines: lines, songRate: songRate, diff: diff, seed: trackId + diff.rawValue)
         } else if keys {
             // with a clear beat the words land right on the song's grid
@@ -888,7 +890,6 @@ final class LyricsGameModel: ObservableObject {
         armed = false
         stats = GameStats()
         stats.lives = diff.lives
-        endFever()
         perfChain = 0
         prog = 0
         revOn = false; hvOn = false
@@ -960,7 +961,6 @@ final class LyricsGameModel: ObservableObject {
             if let cur = s.current, cur.id == trackId, s.settings.gameTracks[trackId] != cur { s.settings.gameTracks[trackId] = cur }
             if let r = rank?.rank.rawValue, s.settings.gameRank[trackId] != r { s.settings.gameRank[trackId] = r }
         }
-        endFever()
         if how == .done { Haptics.success() }
         withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) { phase = how }
     }
@@ -972,31 +972,6 @@ final class LyricsGameModel: ObservableObject {
     }
 
     func menu() { withAnimation(.easeOut(duration: 0.3)) { phase = .menu } }
-
-    /** the meter is full: 8 s of double points, then it empties (it waits while the game is paused) */
-    private func startFever() {
-        feverTask?.cancel()
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { feverOn = true; fever = 1 }
-        GameSfx.shared.levelUp()
-        Haptics.boom()
-        feverTask = Task { @MainActor [weak self] in
-            var left = 80
-            while left > 0 {
-                try? await Task.sleep(nanoseconds: 100_000_000)
-                guard let self, !Task.isCancelled else { return }
-                if self.paused { continue }
-                left -= 1
-                self.fever = Double(left) / 80
-            }
-            self?.endFever()
-        }
-    }
-
-    private func endFever() {
-        feverTask?.cancel()
-        feverTask = nil
-        withAnimation(.easeOut(duration: 0.4)) { feverOn = false; fever = 0 }
-    }
 
     private func addPop(_ w: LiveWord, _ hit: GameHit, at: CGPoint?, word: String? = nil) {
         popSeq += 1
@@ -1085,7 +1060,6 @@ final class LyricsGameModel: ObservableObject {
         stats.combo = 0
         stats.lives -= 1
         perfChain = 0
-        if !feverOn { withAnimation(.easeOut(duration: 0.3)) { fever = max(0, fever - 0.35) } }
         streakEnd(1.4) // the streak is broken: its reverb lets go
         revOn = false
         clean = 0
@@ -1242,6 +1216,7 @@ final class LyricsGameModel: ObservableObject {
         }
         guard let p = pick else {
             if let x = trap, miss(x) { fail() }
+            else if tiles && wrongLane(lane, pos: pos, at: at) { fail() }
             return
         }
         let e = abs(p.err)
@@ -1265,6 +1240,39 @@ final class LyricsGameModel: ObservableObject {
         default:
             score(p.idx, e, at: at)
         }
+    }
+
+    /** tiles mode: a tap where no tile is near. A tile a little too early or a held one doesn't count as wrong.
+        True when it was the last life. */
+    private func wrongLane(_ lane: Int, pos: Double, at: CGPoint) -> Bool {
+        let rt = rate()
+        if live.contains(where: { $0.target.on(lane) && ($0.held || ($0.hit == nil && abs(($0.target.t - pos) / rt) < 0.45)) }) {
+            return false
+        }
+        stats.judged += 1
+        var g = GameTarget(i: -1, text: "", t: pos, n: 0, x: 0, y: 0, first: false)
+        g.lane = lane
+        let w = LiveWord(target: g)
+        if stats.shield {
+            stats.shield = false
+            addPop(w, .saved, at: at)
+            GameSfx.shared.hit(-1)
+            Haptics.tap()
+            return false
+        }
+        stats.combo = 0
+        stats.lives -= 1
+        perfChain = 0
+        streakEnd(1.4)
+        revOn = false
+        clean = 0
+        flowOn = false; expOn = false
+        flow = false; expert = false
+        hurt += 1
+        addPop(w, .miss, at: at)
+        GameSfx.shared.hit(-1)
+        Haptics.tap()
+        return stats.lives <= 0
     }
 
     /** keys mode: a finger slid sideways on its key */
@@ -1318,7 +1326,7 @@ final class LyricsGameModel: ObservableObject {
         // the streak: every level is worth one multiplier more, from the second one on it also brings a shield
         let n = stats.combo
         let drop = live[idx].target.kind == .drop
-        stats.score += Int(pts.rounded()) * (1 + streakLevel(n)) * (drop ? 5 : gold ? 3 : 1) * (feverOn ? 2 : 1)
+        stats.score += Int(pts.rounded()) * (1 + streakLevel(n)) * (drop ? 5 : gold ? 3 : 1)
         if drop { boom += 1; Haptics.boom() }
         let later = n > 120 && (n - 120) % 40 == 0
         guard STREAKS.contains(n) || later else { return }
@@ -1346,11 +1354,6 @@ final class LyricsGameModel: ObservableObject {
         stats.cleared += 1
         perfChain = kind == .perfect ? perfChain + 1 : 0
         addPop(live[idx], kind, at: at, word: perfChain >= 3 ? cheer(perfChain) : nil)
-        if keys && !feverOn {
-            let add: Double = kind == .perfect ? 0.06 : kind == .good ? 0.03 : 0.01
-            withAnimation(.easeOut(duration: 0.2)) { fever = min(1, fever + add) }
-            if fever >= 1 { startFever() }
-        }
         let t = live[idx].target
         // beat mode: the song's own drums are the sound – no extra drum or click on top, only the haptic
         if t.drum == 0 {
@@ -1466,9 +1469,6 @@ struct LyricsGameView: View {
             .padding(.horizontal, 10)
             // a miss shakes the field for a moment
             .modifier(Shake(n: shake))
-            if m.feverOn && m.phase == .play {
-                FeverGlow().allowsHitTesting(false).transition(.opacity)
-            }
             if m.hurt > 0 && m.phase == .play {
                 HurtFlash().id(m.hurt).allowsHitTesting(false)
             }
@@ -1692,14 +1692,16 @@ struct LyricsGameView: View {
                 .frame(width: 50, height: 50)
                 .background(Circle().fill(store.glowA.opacity(0.3)))
             Text(L("Lyrics Game")).font(.system(size: 24, weight: .heavy))
-            Text(m.beat
+            Text(m.tiles
+                 ? L("Tippe jede Kachel, wenn sie die Linie erreicht – im Takt des Songs. Lange Kacheln halten, doppelte mit zwei Fingern. Tipp nicht daneben!")
+                 : m.beat
                  ? L("Du spielst die Drums: Kick links, Snare rechts. Beim Drop drückst du mit beiden Daumen.")
                  : m.keys
                  ? L("Drück die Taste genau, wenn das Wort die Linie erreicht. Streaks bringen mehr Punkte und einen Schild.")
                  : L("Tippe jedes Wort genau dann, wenn es gesungen wird. Beim dritten Fehler stoppt der Song."))
                 .font(.system(size: 14)).foregroundStyle(DS.C.text2).multilineTextAlignment(.center)
             if m.keys {
-                NoteLegend(glow: store.glowA, kinds: m.beat ? NoteKind.beat : NoteKind.keys)
+                NoteLegend(glow: store.glowA, kinds: m.tiles ? NoteKind.tiles : m.beat ? NoteKind.beat : NoteKind.keys)
             } else {
                 Label(L("Modus: Klassisch"), systemImage: "hand.tap")
                     .font(.system(size: 12, weight: .semibold)).foregroundStyle(DS.C.text3)
@@ -1731,7 +1733,7 @@ struct LyricsGameView: View {
                     .frame(height: 48)
             } else if m.noLyrics {
                 Text(L("Für diesen Song gibt es keine synchronen Lyrics.")).font(.system(size: 13, weight: .semibold)).foregroundStyle(.orange)
-            } else if m.badSync && !m.beat {
+            } else if m.badSync && !m.beat && !m.tiles {
                 Text(L("Keine passenden synchronen Lyrics gefunden – sie passen nicht zur Songlänge."))
                     .font(.system(size: 13, weight: .semibold)).foregroundStyle(.orange).multilineTextAlignment(.center)
             } else {
@@ -1898,10 +1900,7 @@ struct LyricsGameView: View {
                         .transition(.scale(scale: 0.4).combined(with: .opacity))
                         .accessibilityLabel(L("Schild"))
                 }
-                VStack(spacing: 12) {
-                    StreakRing(combo: m.stats.combo, ink: store.accentInk)
-                    FeverMeter(value: m.fever, on: m.feverOn)
-                }
+                StreakRing(combo: m.stats.combo, ink: store.accentInk)
             } else if m.stats.combo > 1 {
                 Text("\(m.stats.combo)×")
                     .font(.system(size: m.stats.combo % 10 == 0 ? 24 : 20, weight: .black).monospacedDigit())
@@ -2107,64 +2106,6 @@ private struct Shake: GeometryEffect {
     func effectValue(size: CGSize) -> ProjectionTransform {
         let f = n - n.rounded(.down)
         return ProjectionTransform(CGAffineTransform(translationX: sin(f * .pi * 6) * 9 * (1 - f), y: 0))
-    }
-}
-
-/** the Chad fever meter under the streak ring: fills with good hits, burns in rainbow colours while it is on */
-private struct FeverMeter: View {
-    let value: Double
-    let on: Bool
-    var body: some View {
-        VStack(spacing: 3) {
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.14))
-                Capsule()
-                    .fill(on ? AnyShapeStyle(LinearGradient(colors: [.red, .orange, .yellow, .green, .cyan, .purple], startPoint: .leading, endPoint: .trailing))
-                             : AnyShapeStyle(LinearGradient(colors: [Color(rgb: [255, 150, 60]), Color(rgb: [255, 206, 92])], startPoint: .leading, endPoint: .trailing)))
-                    .frame(width: max(0, 46 * value))
-            }
-            .frame(width: 46, height: 5)
-            Image(systemName: "flame.fill")
-                .font(.system(size: on ? 14 : 10, weight: .bold))
-                .foregroundStyle(on ? Color(rgb: [255, 206, 92]) : Color.white.opacity(0.35 + 0.65 * value))
-                .overlay(alignment: .trailing) {
-                    if on { Text("×2").font(.system(size: 11, weight: .black)).foregroundStyle(.white).fixedSize().offset(x: 20) }
-                }
-        }
-        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: on)
-        .accessibilityLabel(L("Chad-Fieber"))
-    }
-}
-
-/** Chad fever is on: the screen edges glow in shifting rainbow colours, a banner announces it */
-private struct FeverGlow: View {
-    @State private var spin = false
-    @State private var banner = true
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 44, style: .continuous)
-                .strokeBorder(AngularGradient(colors: [.red, .orange, .yellow, .green, .cyan, .blue, .purple, .red], center: .center), lineWidth: 7)
-                .blur(radius: 6)
-                .opacity(0.85)
-                .hueRotation(.degrees(spin ? 360 : 0))
-                .ignoresSafeArea()
-            if banner {
-                VStack(spacing: 2) {
-                    Text(L("CHAD-FIEBER")).font(.system(size: 30, weight: .black)).italic()
-                    Text(L("Doppelte Punkte")).font(.system(size: 14, weight: .heavy))
-                }
-                .foregroundStyle(.white)
-                .shadow(color: .orange, radius: 12)
-                .transition(.scale(scale: 1.6).combined(with: .opacity))
-            }
-        }
-        .onAppear {
-            withAnimation(.linear(duration: 2).repeatForever(autoreverses: false)) { spin = true }
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 1_400_000_000)
-                withAnimation(.easeOut(duration: 0.35)) { banner = false }
-            }
-        }
     }
 }
 
