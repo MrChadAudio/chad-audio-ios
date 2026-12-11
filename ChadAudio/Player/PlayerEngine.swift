@@ -160,6 +160,8 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
             store?.engineTime(pos, dur)
         case "error":
             store?.engineError((body["code"] as? Int) ?? 0)
+        case "botwall":
+            store?.botWall()
         case "fxhello":
             sendFx()
         case "fxerr":
@@ -354,6 +356,20 @@ final class PlayerEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate
       document.addEventListener('ratechange',function(){ if(video&&!isAd()&&Math.abs(video.playbackRate-cfg.rate)>0.001) setTimeout(apply,0); },true);
       setInterval(apply,400);
       post({t:'fxhello'});
+      // YouTube's "confirm you're not a bot" wall: the connection is flagged, not the song
+      var wallAt = 0;
+      setInterval(function(){
+        try {
+          var m = document.getElementById('movie_player');
+          var r = m && m.getPlayerResponse && m.getPlayerResponse();
+          var p = r && r.playabilityStatus;
+          if (!p || p.status !== 'LOGIN_REQUIRED') return;
+          var why = String(p.reason || '') + JSON.stringify(p.errorScreen || '');
+          if (!/\\bbot\\b/i.test(why) || Date.now() - wallAt < 4000) return;
+          wallAt = Date.now();
+          post({t:'botwall'});
+        } catch (x) {}
+      }, 400);
     })();
     """
 }

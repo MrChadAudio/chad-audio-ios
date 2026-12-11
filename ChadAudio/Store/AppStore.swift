@@ -334,7 +334,8 @@ final class AppStore: ObservableObject {
         guard index >= 0 else { return }
         var n = 0
         var i = index + 1
-        while n < 2 && i < queue.count {
+        if AudioFetcher.shared.botBlocked { return }
+        while n < 1 && i < queue.count {
             if !unplayable.contains(queue[i].id) { Downloads.shared.ensure(queue[i]); n += 1 }
             i += 1
         }
@@ -362,8 +363,26 @@ final class AppStore: ObservableObject {
         }
     }
 
+    /** YouTube flagged this connection: stop, say so once, don't skip or mark songs */
+    private var botWallAt = Date.distantPast
+    private var botToastAt = Date.distantPast
+    func botWall() {
+        botWallAt = Date()
+        AudioFetcher.shared.markBot()
+        guard !isLocal else { return }
+        awaitingDownload = nil
+        buffering = false
+        if playing { pauseIt() }
+        if Date().timeIntervalSince(botToastAt) > 60 {
+            botToastAt = Date()
+            toast(L("YouTube blockiert gerade dieses Netz (Bot-Schutz). Wechsle zu mobilen Daten oder warte etwas."), .error)
+        }
+    }
+    private var walled: Bool { Date().timeIntervalSince(botWallAt) < 10 || AudioFetcher.shared.botBlocked }
+
     private func downloadFailed(_ id: String) {
         guard awaitingDownload == id, current?.id == id else { return }
+        if AudioFetcher.shared.botBlocked { botWall(); return }
         awaitingDownload = nil
         let why = current.map { Downloads.shared.isTooLong($0) } == true ? L("Länger als 10 Minuten – wird nicht gespeichert") : L("Dieses Video darf nicht eingebettet werden")
         toast(why + " – " + L("nächster Song"), .error)
@@ -637,7 +656,21 @@ final class AppStore: ObservableObject {
     }
 
     func engineError(_ code: Int) {
+        // the frame's wall notice can come a moment after the error
+        if [101, 150, 152, 153].contains(code), !walled {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in self?.handleEngineError(code) }
+            return
+        }
+        handleEngineError(code)
+    }
+
+    private func handleEngineError(_ code: Int) {
         guard let cur = current, !isLocal, awaitingDownload == nil else { return }
+        if walled {
+            if let url = Downloads.shared.localURL(cur.id), local.load(cur, url: url, at: 0, autoplay: true) { setLocal(true); return }
+            botWall()
+            return
+        }
         // not allowed embedded: the song can still be saved and played from the file
         if [101, 150, 152, 153].contains(code) {
             if let url = Downloads.shared.localURL(cur.id), local.load(cur, url: url, at: 0, autoplay: true) {

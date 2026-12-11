@@ -16,9 +16,10 @@ struct DownloadedTrack: Codable, Hashable {
 let MAX_DOWNLOAD_SECONDS: Double = 600
 
 enum DLError: LocalizedError {
-    case noAudio(String), http(Int), tooLong
+    case noAudio(String), http(Int), tooLong, bot
     var errorDescription: String? {
         switch self {
+        case .bot: return L("YouTube blockiert gerade dieses Netz")
         case .tooLong: return L("Länger als 10 Minuten – wird nicht gespeichert")
         case .noAudio(let r): return r.isEmpty ? L("Kein Audio gefunden") : r
         case .http(let c): return L("YouTube antwortet mit {s}", ["s": c])
@@ -41,7 +42,7 @@ final class Downloads: ObservableObject {
     private var waiting: [(track: Track, pin: Bool, urgent: Bool)] = []
     private var running = Set<String>()
     private var failed: [String: Date] = [:]
-    private let maxParallel = 2
+    private let maxParallel = 1
     /** ids that turned out to be longer than 10 minutes (the track had no duration) */
     private var tooLong = Set<String>()
     /** unpinned songs kept at most (≈ 4 MB each) */
@@ -236,11 +237,20 @@ final class AudioFetcher {
         c.httpMaximumConnectionsPerHost = 4
         return URLSession(configuration: c)
     }()
-    private var visitor: (id: String, at: Date)?
+    private var visitor: (id: String, at: Date)? = {
+        // the same visitor across launches: a new anonymous visitor for every session looks like a bot to YouTube
+        let d = UserDefaults.standard
+        if let id = d.string(forKey: "yt.visitor"), let at = d.object(forKey: "yt.visitorAt") as? Date { return (id, at) }
+        return nil
+    }()
     private let lock = NSLock()
+    /** YouTube flagged this connection ("confirm you're not a bot"): no more requests for a while */
+    private var botUntil = Date.distantPast
+    var botBlocked: Bool { lock.withLock { Date() < botUntil } }
+    func markBot() { lock.withLock { botUntil = Date().addingTimeInterval(15 * 60) } }
 
     private func visitorData() async throws -> String {
-        if let v = lock.withLock({ visitor }), Date().timeIntervalSince(v.at) < 3 * 3600 { return v.id }
+        if let v = lock.withLock({ visitor }), Date().timeIntervalSince(v.at) < 30 * 24 * 3600 { return v.id }
         var req = URLRequest(url: URL(string: "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")!)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "content-type")
@@ -249,12 +259,16 @@ final class AudioFetcher {
         let (data, _) = try await session.data(for: req)
         let j = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         guard let id = (j?["responseContext"] as? [String: Any])?["visitorData"] as? String else { throw DLError.noAudio("") }
-        lock.withLock { visitor = (id, Date()) }
+        let at = Date()
+        lock.withLock { visitor = (id, at) }
+        UserDefaults.standard.set(id, forKey: "yt.visitor")
+        UserDefaults.standard.set(at, forKey: "yt.visitorAt")
         return id
     }
 
     /** direct link + size of the best AAC stream */
     func audioURL(_ videoId: String, retry: Bool = true) async throws -> (url: URL, size: Int) {
+        if botBlocked { throw DLError.bot }
         let vd = try await visitorData()
         var req = URLRequest(url: URL(string: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false")!)
         req.httpMethod = "POST"
@@ -275,10 +289,11 @@ final class AudioFetcher {
         let ps = j["playabilityStatus"] as? [String: Any]
         let status = (ps?["status"] as? String) ?? ""
         if status != "OK" {
-            // bot check with an old visitor id → once more with a fresh one
-            if retry && status == "LOGIN_REQUIRED" {
-                lock.withLock { visitor = nil }
-                return try await audioURL(videoId, retry: false)
+            // bot check: the connection is flagged – stop asking for a while (more requests only make it worse)
+            let why = ((ps?["reason"] as? String) ?? "") + String(describing: ps?["errorScreen"] ?? "")
+            if status == "LOGIN_REQUIRED", why.range(of: "bot", options: .caseInsensitive) != nil {
+                markBot()
+                throw DLError.bot
             }
             throw DLError.noAudio((ps?["reason"] as? String) ?? status)
         }
