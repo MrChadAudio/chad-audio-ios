@@ -157,6 +157,10 @@ struct Settings: Codable, Equatable {
     var autoCleanSearched: Bool = true
     /** Pro: Intelligent Mixing Engine – adaptive EQ per song */
     var smartEq: Bool = true
+    /** Pro: AI Enhance on downloaded songs (the desktop's engine) – Lite ("realtime") or Ultra, strength 0…100 */
+    var enhance: Bool = false
+    var enhMode: String = "realtime"
+    var enhStrength: Double = 60
     /** Pro: a riser climbs into the AI transition and stops when the new song takes over */
     var riser: Bool = true
     /** hearing profiles, one per pair of headphones (key = the device's id) */
@@ -203,6 +207,9 @@ struct Settings: Codable, Equatable {
         design = (try? c.decodeIfPresent(String.self, forKey: .design)) ?? d.design
         autoCleanSearched = (try? c.decodeIfPresent(Bool.self, forKey: .autoCleanSearched)) ?? d.autoCleanSearched
         smartEq = (try? c.decodeIfPresent(Bool.self, forKey: .smartEq)) ?? d.smartEq
+        enhance = (try? c.decodeIfPresent(Bool.self, forKey: .enhance)) ?? d.enhance
+        enhMode = (try? c.decodeIfPresent(String.self, forKey: .enhMode)) ?? d.enhMode
+        enhStrength = (try? c.decodeIfPresent(Double.self, forKey: .enhStrength)) ?? d.enhStrength
         riser = (try? c.decodeIfPresent(Bool.self, forKey: .riser)) ?? d.riser
         hearing = (try? c.decodeIfPresent([String: HearingProfile].self, forKey: .hearing)) ?? d.hearing
         hearingOn = (try? c.decodeIfPresent(Bool.self, forKey: .hearingOn)) ?? d.hearingOn

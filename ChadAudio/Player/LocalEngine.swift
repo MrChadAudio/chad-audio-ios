@@ -88,6 +88,12 @@ final class Deck {
     let vari = AVAudioUnitVarispeed()
     let tp = AVAudioUnitTimePitch()
     let eq = AVAudioUnitEQ(numberOfBands: 5 + SMART_BANDS.count)
+    /** AI Enhance (see Enhance.swift), right after the EQ like the desktop's chain after its mixing engine */
+    let enh: AVAudioUnitEffect = {
+        EnhUnit.register()
+        return AVAudioUnitEffect(audioComponentDescription: EnhUnit.desc)
+    }()
+    var enhDSP: EnhDSP? { (enh.auAudioUnit as? EnhUnit)?.dsp }
     /** the dry song: stays (almost) at full level, the hall is added on top – a send like on a mixing desk,
         so the song keeps its punch and the room gets big instead of the whole mix turning washed out */
     let dry = AVAudioMixerNode()
@@ -343,6 +349,25 @@ final class LocalEngine {
     private var eightDPhase: Double = 0
     private var lastTick: Double = 0
     private var observers: [NSObjectProtocol] = []
+    private lazy var enhBrain: EnhanceBrain = {
+        let b = EnhanceBrain(decks.compactMap { $0.enhDSP })
+        b.onReport = { [weak self] n, lock in
+            Task { @MainActor in
+                guard let self, n == self.cur else { return }
+                if self.store?.enhLock != lock { self.store?.enhLock = lock }
+            }
+        }
+        return b
+    }()
+    /** the Mixing Engine and AI Enhance never work at once (like the desktop): Enhance wins */
+    private var smartOn: Bool { (store?.settings.smartEq ?? true) && !(store?.settings.enhance ?? false) }
+
+    /** AI Enhance on / off, Lite or Ultra, strength 0…1 */
+    func setEnhance(on: Bool, ultra: Bool, strength: Double) {
+        enhBrain.configure(on: on, ultra: ultra, strength: strength)
+        if !on { store?.enhLock = nil }
+        updateSmart()
+    }
 
     var active: Deck { decks[cur] }
     var loadedId: String { active.file != nil ? active.trackId : "" }
@@ -354,15 +379,16 @@ final class LocalEngine {
         riser3 = Riser3(format: AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!)
         engine.attach(bus)
         for d in decks {
-            for node in [d.player, d.pmix, d.vari, d.tp, d.eq, d.dry, d.send, d.rev, d.wet, d.fader,
+            for node in [d.player, d.pmix, d.vari, d.tp, d.eq, d.enh, d.dry, d.send, d.rev, d.wet, d.fader,
                          d.ecIn, d.ecHP, d.ecDl, d.ecOut, d.rvIn, d.rvHP, d.rvHall, d.rvOut] as [AVAudioNode] { engine.attach(node) }
             engine.connect(d.player, to: d.pmix, format: stdFormat)
             engine.connect(d.pmix, to: d.vari, format: stdFormat)
             engine.connect(d.vari, to: d.tp, format: stdFormat)
             engine.connect(d.tp, to: d.eq, format: stdFormat)
-            // EQ splits: dry path + hall send, both meet again in the fader (the fader sits after the hall,
+            engine.connect(d.eq, to: d.enh, format: stdFormat)
+            // (EQ →) Enhance splits: dry path + hall send, both meet again in the fader (the fader sits after the hall,
             // so muting a deck also mutes its tail)
-            engine.connect(d.eq, to: [AVAudioConnectionPoint(node: d.dry, bus: 0), AVAudioConnectionPoint(node: d.send, bus: 0),
+            engine.connect(d.enh, to: [AVAudioConnectionPoint(node: d.dry, bus: 0), AVAudioConnectionPoint(node: d.send, bus: 0),
                                       AVAudioConnectionPoint(node: d.ecIn, bus: 0), AVAudioConnectionPoint(node: d.rvIn, bus: 0)],
                            fromBus: 0, format: stdFormat)
             engine.connect(d.dry, to: d.fader, fromBus: 0, toBus: 0, format: stdFormat)
@@ -627,7 +653,8 @@ final class LocalEngine {
 
     /** Intelligent Mixing Engine: glide each song's adaptive EQ in once its analysis is there */
     private func updateSmart() {
-        let on = store?.settings.smartEq ?? true
+        for d in decks { enhBrain.track(d.n, id: d.trackId, bpmConf: SongAnalyzer.shared.cached(d.trackId)?.hasBeat == true ? 1 : 0) }
+        let on = smartOn
         for d in decks where d.file != nil {
             if on {
                 guard d.smartFor != d.trackId, let a = SongAnalyzer.shared.cached(d.trackId), let g = a.eq, g.count == SMART_BANDS.count else { continue }
@@ -645,7 +672,7 @@ final class LocalEngine {
 
     /** after ramps were cleared: put the smart EQ where it belongs */
     private func settleSmart() {
-        let on = store?.settings.smartEq ?? true
+        let on = smartOn
         for d in decks { d.set(.smart, on && !d.smartFor.isEmpty ? 1 : 0) }
     }
 
@@ -1060,7 +1087,7 @@ final class LocalEngine {
         syncMode(B)
         // the new song's adaptive EQ is already in place (it is silent now)
         B.resetSmart()
-        if store?.settings.smartEq ?? true, let g = p.anB.eq, g.count == SMART_BANDS.count {
+        if smartOn, let g = p.anB.eq, g.count == SMART_BANDS.count {
             B.smartGains = g; B.smartMakeup = p.anB.eqMakeup ?? 1; B.smartFor = B.trackId
             B.set(.smart, 1)
         }
@@ -1567,7 +1594,7 @@ final class LocalEngine {
         B.trackId = next.id
         syncMode(B)
         B.resetSmart()
-        if store?.settings.smartEq ?? true, let an = SongAnalyzer.shared.cached(next.id), let g = an.eq, g.count == SMART_BANDS.count {
+        if smartOn, let an = SongAnalyzer.shared.cached(next.id), let g = an.eq, g.count == SMART_BANDS.count {
             B.smartGains = g; B.smartMakeup = an.eqMakeup ?? 1; B.smartFor = B.trackId
             B.set(.smart, 1)
         }

@@ -94,6 +94,8 @@ final class AppStore: ObservableObject {
     @Published var mixFx: MixFxState? = nil
     /** the cover's own colour (also when the accent is white / black) - the background glow uses it */
     @Published var coverRGB: [Double]? = nil
+    /** AI Enhance: how sure and steady it is right now (0–100, nil = off / still analysing) */
+    @Published var enhLock: Int? = nil
     /** lyrics game open: no AI transition, and at the song end the next song waits until the game closes */
     var gameHold = false
     /** the song ran out while the game held it */
@@ -203,6 +205,10 @@ final class AppStore: ObservableObject {
     /** reverb of the downloaded-file engine: Slowed + Reverb uses the reverb setting (desktop: 30 %) */
     var localWet: Double { settings.mode == .slowed ? settings.reverb : 0 }
 
+    func applyEnhance() {
+        local.setEnhance(on: settings.enhance, ultra: settings.enhMode != "realtime", strength: settings.enhStrength / 100)
+    }
+
     private func applyLocalFx() {
         local.setMode(rate: fxConfig.rate, reverb: localWet)
         local.set8D(settings.eightD)
@@ -226,6 +232,7 @@ final class AppStore: ObservableObject {
         engine.setFx(fxConfig)
         applyLocalFx()
         applyHearing()
+        applyEnhance()
         FrameRate.shared.low = settings.lowPerf
         Downloads.shared.onFinished = { [weak self] id in self?.downloadFinished(id) }
         Downloads.shared.onFailed = { [weak self] id in self?.downloadFailed(id) }
@@ -833,6 +840,7 @@ final class AppStore: ObservableObject {
         if fxKeys || old.eightD != settings.eightD || old.distortion != settings.distortion { applyLocalFx() }
         if old.eightD != settings.eightD || old.distortion != settings.distortion || old.onePlayer != settings.onePlayer { nowPlaying.update() }
         if old.hearing != settings.hearing || old.hearingOn != settings.hearingOn || old.hearingStrength != settings.hearingStrength { applyHearing() }
+        if old.enhance != settings.enhance || old.enhMode != settings.enhMode || old.enhStrength != settings.enhStrength { applyEnhance() }
         if old.design != settings.design { updateAccent() }
         if old.accent != settings.accent { updateAccent() }
         if old.lowPerf != settings.lowPerf { FrameRate.shared.low = settings.lowPerf }

@@ -261,6 +261,12 @@ private struct PlaybackSettings: View {
 private struct SoundSettings: View {
     @EnvironmentObject var store: AppStore
 
+    /** like the desktop's hero: lock % and a word for it */
+    private var enhLockText: String {
+        guard let l = store.enhLock else { return L("Analysiert") }
+        return "\(l) % · " + (l >= 85 ? L("Stabil") : l >= 50 ? L("Läuft an") : L("Unsicher"))
+    }
+
     var body: some View {
         Section {
             SettingSwitch(L("KI-Übergang"), $store.settings.aiTransition)
@@ -288,6 +294,25 @@ private struct SoundSettings: View {
             SettingSwitch(L("Mixing Engine (adaptiver EQ)"), $store.settings.smartEq)
         } footer: {
             Text(L("Analysiert jeden Song und gleicht seinen Klang sanft aus – Bass, Mitten und Höhen wie gemastert, gleich laut."))
+        }
+        Section {
+            SettingSwitch("AI Enhance", $store.settings.enhance)
+            if store.settings.enhance {
+                Picker(L("Modus"), selection: $store.settings.enhMode) {
+                    Text("Lite").tag("realtime")
+                    Text("Ultra").tag("ultra")
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: store.settings.enhMode) { _, _ in Haptics.select() }
+                SettingSlider(title: L("Stärke"), value: $store.settings.enhStrength, range: 0...100, step: 1, tick: 10) { "\(Int($0.rounded())) %" }
+                HStack {
+                    Text(L("Sicherheit"))
+                    Spacer()
+                    Text(enhLockText).monospacedDigit().foregroundStyle(Color.dim)
+                }
+            }
+        } footer: {
+            Text(L("Die AI Enhancement Engine vom PC: misst jeden geladenen Song live und verbessert EQ, Resonanzen, Bass, Brillanz, Bandbreite und Stereobreite, gleich laut wie das Original. Ultra greift überall deutlich stärker ein. Die Mixing Engine ist dabei aus."))
         }
         Section {
             SettingSwitch("8D Audio", $store.settings.eightD)
