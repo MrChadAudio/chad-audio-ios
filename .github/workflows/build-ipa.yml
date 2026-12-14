@@ -6,14 +6,11 @@ name: Build IPA
 # manual only: automatic builds run on Codemagic (codemagic.yaml), GitHub's Mac minutes are scarce
 on:
   workflow_dispatch:
-    inputs:
-      runner:
-        description: GitHub Mac image (macos-15, macos-14, macos-latest)
-        default: macos-15
 
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'macos-15' }}
+    # Bitrise Build Hub: the job runs on Bitrise's Macs instead of GitHub's
+    runs-on: bitrise-runner-Chadaudio
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
