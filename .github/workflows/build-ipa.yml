@@ -3,10 +3,9 @@
 # which signs it with your own free Apple ID. No Apple credentials are used or stored here.
 name: Build IPA
 
+# manual only: automatic builds run on Codemagic (codemagic.yaml), GitHub's Mac minutes are scarce
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
 
 jobs:
   build:
