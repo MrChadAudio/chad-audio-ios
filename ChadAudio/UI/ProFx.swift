@@ -158,14 +158,66 @@ enum FxMetrics {
 
 struct FxRow: View {
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row(compact: false)
+            row(compact: true)
+        }
+        .frame(height: FxMetrics.height)
+        .frame(maxWidth: .infinity, alignment: .center)
+    }
+}
+
+extension FxRow {
+    private func row(compact: Bool) -> some View {
         HStack(spacing: FxMetrics.gap) {
             ModeButton()
             EightDButton()
             DistortionButton()
-            AiMixButton()
+            EnhanceButton()
+            AiMixButton(compact: compact)
         }
-        .frame(height: FxMetrics.height)
-        .frame(maxWidth: .infinity, alignment: .center)
+        .fixedSize()
+    }
+}
+
+/** AI Enhance on / off with one tap (the desktop engine, see Enhance.swift); same glass circle as 8D */
+struct EnhanceButton: View {
+    @EnvironmentObject var store: AppStore
+
+    var body: some View {
+        let on = store.settings.enhance
+        let ac = store.colorful ? store.accentColor : Color.clear
+        Button {
+            Haptics.select()
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { store.settings.enhance.toggle() }
+        } label: {
+            VStack(spacing: -1) {
+                Text("AI").font(.system(size: 12, weight: .heavy))
+                if on {
+                    Text(store.settings.enhMode == "realtime" ? "LITE" : "ULTRA")
+                        .font(.system(size: 6.5, weight: .black)).tracking(0.3).opacity(0.85)
+                        .transition(.opacity)
+                }
+            }
+            .foregroundStyle(on ? Color.white : DS.C.text2)
+            .frame(width: FxMetrics.height, height: FxMetrics.height)
+            .glassButton(Circle(), tint: on ? ac.opacity(0.55) : nil) {
+                ZStack {
+                    Circle().fill(Color.black.opacity(0.25))
+                    if on {
+                        Circle().fill(LinearGradient(colors: [ac.opacity(0.55), ac.opacity(0.25)], startPoint: .top, endPoint: .bottom))
+                            .shadow(color: ac.opacity(0.55), radius: 10)
+                            .transition(.opacity)
+                    }
+                    Circle().strokeBorder(LinearGradient(colors: [.white.opacity(on ? 0.45 : 0.2), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                }
+            }
+            .burst(on, color: store.accentInk, radius: 18, sparks: false, duration: 0.65)
+            .contentShape(Circle())
+        }
+        .buttonStyle(PressScale())
+        .accessibilityLabel("AI Enhance")
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -532,6 +584,8 @@ struct DistortionButton: View {
 /** desktop .beatmix-btn: AI transition on / off; while a transition runs the sparkles pulse on the beat */
 struct AiMixButton: View {
     @EnvironmentObject var store: AppStore
+    /** narrow phones: only the star */
+    var compact = false
 
     var body: some View {
         let on = store.settings.aiTransition
@@ -543,10 +597,10 @@ struct AiMixButton: View {
         } label: {
             HStack(spacing: 6) {
                 AiMixStar(on: on, mixing: mixing && on, glow: store.accentInk)
-                Text(L("KI-Übergang")).font(.system(size: 12.5, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
+                if !compact { Text(L("KI-Übergang")).font(.system(size: 12.5, weight: .bold)).lineLimit(1) }
             }
             .foregroundStyle(on ? Color.white : DS.C.text2)
-            .padding(.horizontal, 13)
+            .padding(.horizontal, compact ? 11 : 13)
             .frame(height: FxMetrics.height)
             .glassButton(Capsule(), tint: on ? ac.opacity(mixing ? 0.7 : 0.55) : nil) {
                 ZStack {
@@ -564,6 +618,7 @@ struct AiMixButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(PressScale())
+        .accessibilityLabel(L("KI-Übergang"))
         .accessibilityAddTraits(on ? .isSelected : [])
         .animation(.easeInOut(duration: 0.5), value: mixing)
     }
