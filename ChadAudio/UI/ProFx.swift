@@ -180,47 +180,6 @@ extension FxRow {
     }
 }
 
-/** AI Enhance on / off with one tap (the desktop engine, see Enhance.swift); same glass circle as 8D */
-struct EnhanceButton: View {
-    @EnvironmentObject var store: AppStore
-
-    var body: some View {
-        let on = store.settings.enhance
-        let ac = store.colorful ? store.accentColor : Color.clear
-        Button {
-            Haptics.select()
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { store.settings.enhance.toggle() }
-        } label: {
-            VStack(spacing: -1) {
-                Text("AI").font(.system(size: 12, weight: .heavy))
-                if on {
-                    Text(store.settings.enhMode == "realtime" ? "LITE" : "ULTRA")
-                        .font(.system(size: 6.5, weight: .black)).tracking(0.3).opacity(0.85)
-                        .transition(.opacity)
-                }
-            }
-            .foregroundStyle(on ? Color.white : DS.C.text2)
-            .frame(width: FxMetrics.height, height: FxMetrics.height)
-            .glassButton(Circle(), tint: on ? ac.opacity(0.55) : nil) {
-                ZStack {
-                    Circle().fill(Color.black.opacity(0.25))
-                    if on {
-                        Circle().fill(LinearGradient(colors: [ac.opacity(0.55), ac.opacity(0.25)], startPoint: .top, endPoint: .bottom))
-                            .shadow(color: ac.opacity(0.55), radius: 10)
-                            .transition(.opacity)
-                    }
-                    Circle().strokeBorder(LinearGradient(colors: [.white.opacity(on ? 0.45 : 0.2), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
-                }
-            }
-            .burst(on, color: store.accentInk, radius: 18, sparks: false, duration: 0.65)
-            .contentShape(Circle())
-        }
-        .buttonStyle(PressScale())
-        .accessibilityLabel("AI Enhance")
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-}
-
 /** is the current song a saved file (check), still downloading (ring) or streaming? */
 struct SongFileStatus: View {
     @EnvironmentObject var store: AppStore

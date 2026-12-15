@@ -440,7 +440,8 @@ class Decider {
 var D = [new Decider(), new Decider()];
 function upd(n, m, o) {
   var p = D[n].update(JSON.parse(m), JSON.parse(o)), r = D[n].report;
-  return JSON.stringify({ p: p, ready: !!(r && r.ready), c: r ? r.confidence : 0, b: r ? r.backoff : 1 });
+  return JSON.stringify({ p: p, ready: !!(r && r.ready), c: r ? r.confidence : 0, b: r ? r.backoff : 1,
+    s: r ? r.seconds : 0, lo: r ? r.lufsOut : 0, tp: r ? r.tpOut : 0, cut: r ? r.cutoff : 0 });
 }
 function rst() { D[0].reset(); D[1].reset(); }
 

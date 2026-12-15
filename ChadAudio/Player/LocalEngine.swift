@@ -351,12 +351,21 @@ final class LocalEngine {
     private var observers: [NSObjectProtocol] = []
     private lazy var enhBrain: EnhanceBrain = {
         let b = EnhanceBrain(decks.compactMap { $0.enhDSP })
-        b.onReport = { [weak self] n, lock in
+        b.onReport = { [weak self] n, r in
             Task { @MainActor in
                 guard let self, n == self.cur else { return }
+                let lock: Int? = r.ready ? r.lock : nil
                 if self.store?.enhLock != lock { self.store?.enhLock = lock }
+                if EnhanceLive.shared.report != r { EnhanceLive.shared.report = r }
             }
         }
+        b.onSpec = { [weak self] n, pre, post in
+            Task { @MainActor in
+                guard let self, n == self.cur else { return }
+                EnhanceLive.shared.spec = (pre, post)
+            }
+        }
+        EnhanceLive.shared.attach { [weak b] on in b?.setLive(on) }
         return b
     }()
     /** the Mixing Engine and AI Enhance never work at once (like the desktop): Enhance wins */
@@ -365,7 +374,7 @@ final class LocalEngine {
     /** AI Enhance on / off, Lite or Ultra, strength 0…1 */
     func setEnhance(on: Bool, ultra: Bool, strength: Double) {
         enhBrain.configure(on: on, ultra: ultra, strength: strength)
-        if !on { store?.enhLock = nil }
+        if !on { store?.enhLock = nil; EnhanceLive.shared.report = nil; EnhanceLive.shared.spec = nil }
         updateSmart()
     }
 
