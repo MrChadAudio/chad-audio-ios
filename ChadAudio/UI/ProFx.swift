@@ -129,7 +129,7 @@ private struct BurstCanvas: View {
     }
 }
 
-private extension View {
+extension View {
     /** one burst every time `trigger` changes */
     func burst<T: Equatable>(_ trigger: T, color: Color, radius: CGFloat, sparks: Bool = true, duration: Double = 0.75) -> some View {
         overlay {
