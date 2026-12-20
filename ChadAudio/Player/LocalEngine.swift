@@ -94,12 +94,16 @@ final class Deck {
         return AVAudioUnitEffect(audioComponentDescription: EnhUnit.desc)
     }()
     var enhDSP: EnhDSP? { (enh.auAudioUnit as? EnhUnit)?.dsp }
-    /** the dry song: stays (almost) at full level, the hall is added on top – a send like on a mixing desk,
-        so the song keeps its punch and the room gets big instead of the whole mix turning washed out */
+    /** the dry song; dry and hall are mixed equal-power like the reference reverb (see applyWet) */
     let dry = AVAudioMixerNode()
-    /** before the hall: no sub bass (keeps the low end tight) and softer highs (no fizz in the tail) */
+    /** before the hall: transparent (the measured hall has its own sound, no filters on the desktop either) */
     let send = AVAudioUnitEQ(numberOfBands: 2)
-    let rev = AVAudioUnitReverb()
+    /** the measured reference hall, true stereo convolution (ConvReverb.swift) – the desktop's reverb 1:1 */
+    let rev: AVAudioUnitEffect = {
+        RvUnit.register()
+        return AVAudioUnitEffect(audioComponentDescription: RvUnit.desc)
+    }()
+    var rvDSP: RvDSP? { (rev.auAudioUnit as? RvUnit)?.dsp }
     let wet = AVAudioMixerNode()
     let fader = AVAudioMixerNode()
     /** AI Transition 3.0: a beat-synced echo and a big reverb. Both are fed before the fader and come back after
@@ -156,20 +160,9 @@ final class Deck {
         }
         eq.globalGain = 0
         let s = send.bands
-        s[0].filterType = .highPass; s[0].frequency = 240; s[0].bypass = false
-        s[1].filterType = .lowPass; s[1].frequency = 8500; s[1].bypass = false
-        // a big, wide hall: long tail, the first reflections arrive late (pre-delay → the voice stays clear),
-        // the highs die sooner than the lows like in a real large room
-        rev.loadFactoryPreset(.cathedral)
-        rev.wetDryMix = 100
-        let au = rev.audioUnit
-        let g = kAudioUnitScope_Global
-        AudioUnitSetParameter(au, AudioUnitParameterID(kReverb2Param_MinDelayTime), g, 0, 0.032, 0)
-        AudioUnitSetParameter(au, AudioUnitParameterID(kReverb2Param_MaxDelayTime), g, 0, 0.14, 0)
-        AudioUnitSetParameter(au, AudioUnitParameterID(kReverb2Param_DecayTimeAt0Hz), g, 0, 5.2, 0)
-        AudioUnitSetParameter(au, AudioUnitParameterID(kReverb2Param_DecayTimeAtNyquist), g, 0, 2.2, 0)
-        AudioUnitSetParameter(au, AudioUnitParameterID(kReverb2Param_RandomizeReflections), g, 0, 900, 0)
-        AudioUnitSetParameter(au, AudioUnitParameterID(kReverb2Param_Gain), g, 0, 0, 0)
+        s[0].filterType = .highPass; s[0].frequency = 240; s[0].bypass = true
+        s[1].filterType = .lowPass; s[1].frequency = 8500; s[1].bypass = true
+        send.bypass = true
         wet.outputVolume = 0
         dry.outputVolume = 1
         vari.rate = 1
@@ -270,13 +263,14 @@ final class Deck {
         if !rvHall.bypass && v(.trev) < 0.001 && now - rvAt > 8 { rvHall.bypass = true }
     }
 
-    /** hall amount 0…1 → send level of the big hall; the dry song only dips a little, so it stays dynamic */
+    /** hall amount 0…1 = the reference reverb's mix knob: equal-power, dry cos, hall sin (40 % → 0.809 / 0.588) */
     func applyWet() {
         let w = max(0, min(1, max(modeWet, floorWet) + v(.rev)))
-        wet.outputVolume = Float(min(1.15, w * 1.9))
-        dry.outputVolume = Float(1 - 0.28 * w)
-        // nothing to hear → the hall doesn't need to run (an empty tail, so it can't cut anything off)
-        rev.bypass = w <= 0.001 && wet.outputVolume == 0
+        let a = w * Double.pi / 2
+        wet.outputVolume = Float(sin(a))
+        dry.outputVolume = Float(cos(a))
+        // nothing to hear → the hall doesn't need to run (it starts clean the next time)
+        rvDSP?.on.pointee = w > 0.001 ? 1 : 0
     }
 
     func applyVari() {
