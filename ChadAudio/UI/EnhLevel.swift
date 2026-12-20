@@ -100,6 +100,7 @@ struct MaxSparks: View {
             let scale: Double = still ? 1 : grow
             let fadeIn: Double = still ? 1 : min(1, u / 0.35)
             Canvas { ctx, size in
+                _ = t // the canvas must read the timeline's date, or SwiftUI never redraws it
                 sim.frame(&ctx, size, now: CACurrentMediaTime(), still: still, accent: color)
             }
             .background(

@@ -166,8 +166,6 @@ struct EnhancePanel: View {
                     .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.03)))
                     .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(ultra ? store.accentInk.opacity(0.55) : Color.white.opacity(0.08), lineWidth: 1))
                     .shadow(color: ultra ? store.accentInk.opacity(0.45) : .clear, radius: 12)
-                EnhStabGauge(v: ready ? (r?.stab ?? 0) : 0, color: store.accentInk)
-                analysis(r)
             } else {
                 Text(L("Aus. Schalte AI Enhance oben ein, dann siehst du hier live, was die Engine macht."))
                     .font(.system(size: 12)).foregroundStyle(DS.C.text3)
@@ -181,50 +179,6 @@ struct EnhancePanel: View {
         .onChange(of: store.settings.enhance) { _, v in live.wantLive(v) }
     }
 
-    @ViewBuilder private func analysis(_ r: EnhanceBrain.Report?) -> some View {
-        if let r, r.ready {
-            HStack(spacing: 8) {
-                stat(L("Lautheit"), "\(fmt(r.lufsOut)) LUFS")
-                stat("True Peak", "\(fmt(r.tpOut)) dBTP")
-                stat(L("Bandbreite"), r.cutoff > 0 && r.cutoff < 19000 ? "\(fmt(r.cutoff / 1000)) kHz" : L("voll"))
-            }
-            // what the correction EQ does right now: up = boost, down = cut
-            GeometryReader { geo in
-                let h = geo.size.height / 2
-                HStack(alignment: .center, spacing: 5) {
-                    ForEach(0..<10, id: \.self) { i in
-                        let g = i < r.eq.count ? r.eq[i] : 0
-                        let len = max(2, min(h, abs(g) / 4 * h))
-                        ZStack {
-                            Capsule().fill(g >= 0 ? store.accentInk : Color.white.opacity(0.45))
-                                .frame(height: len)
-                                .offset(y: g >= 0 ? -len / 2 : len / 2)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
-                .animation(.easeOut(duration: 0.5), value: r.eq)
-            }
-            .frame(height: 40)
-        } else {
-            Text(!store.isLocal ? L("Wirkt auf gespeicherte Songs: startet, sobald der Song geladen ist …")
-                 : r != nil ? L("Analysiert den Song … {s} s", ["s": Int((r?.seconds ?? 0).rounded())]) : L("Startet, sobald ein Song läuft …"))
-                .font(.system(size: 12)).foregroundStyle(DS.C.text3)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func fmt(_ v: Double) -> String { v.isFinite ? String(format: "%.1f", v) : "–" }
-
-    private func stat(_ k: String, _ v: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(k).font(.system(size: 10.5)).foregroundStyle(DS.C.text3)
-            Text(v).font(.system(size: 13, weight: .bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(8)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.04)))
-    }
 }
 
 // MARK: - dot equalizer
@@ -421,64 +375,3 @@ struct EnhDotEq: View {
     }
 }
 
-// MARK: - stability gauge
-
-/** stability of the engine on this song as a mechanical needle gauge: three zones in the accent colour
- *  (weak / normal / strong), the needle swings with a little overshoot (desktop StabGauge) */
-struct EnhStabGauge: View {
-    var v: Int
-    var color: Color
-
-    private static func pt(_ p: Double, _ r: Double) -> CGPoint {
-        let a = Double.pi * (1 - p / 100) // 0 % left, 100 % right
-        return CGPoint(x: 60 + r * cos(a), y: 58 - r * sin(a))
-    }
-
-    private static func arc(_ p0: Double, _ p1: Double) -> Path {
-        Path { p in
-            p.move(to: pt(p0, 46))
-            for i in 1...40 { p.addLine(to: pt(p0 + (p1 - p0) * Double(i) / 40, 46)) }
-        }
-    }
-
-    var body: some View {
-        HStack(spacing: 14) {
-            ZStack(alignment: .topLeading) {
-                EnhStabGauge.arc(0, 49).stroke(color.opacity(0.28), style: StrokeStyle(lineWidth: 7, lineCap: .butt))
-                EnhStabGauge.arc(51, 79).stroke(color.opacity(0.6), style: StrokeStyle(lineWidth: 7, lineCap: .butt))
-                EnhStabGauge.arc(81, 100).stroke(color, style: StrokeStyle(lineWidth: 7, lineCap: .butt))
-                    .shadow(color: color.opacity(0.7), radius: 4)
-                Path { p in
-                    for i in 0...10 {
-                        p.move(to: EnhStabGauge.pt(Double(i) * 10, 36))
-                        p.addLine(to: EnhStabGauge.pt(Double(i) * 10, i % 5 == 0 ? 41 : 39))
-                    }
-                }
-                .stroke(Color.white.opacity(0.45), lineWidth: 1)
-                Path { p in
-                    p.move(to: CGPoint(x: 58.6, y: 58)); p.addLine(to: CGPoint(x: 60, y: 16)); p.addLine(to: CGPoint(x: 61.4, y: 58)); p.closeSubpath()
-                }
-                .fill(Color.white)
-                .shadow(color: .black.opacity(0.5), radius: 1, y: 1)
-                .rotationEffect(.degrees(Double(v) / 100 * 180 - 90), anchor: UnitPoint(x: 60.0 / 120, y: 58.0 / 66))
-                .animation(.spring(response: 1.1, dampingFraction: 0.55), value: v)
-                Circle().fill(color).overlay(Circle().stroke(Color.white.opacity(0.85), lineWidth: 1.5))
-                    .frame(width: 10, height: 10).position(x: 60, y: 58)
-            }
-            .frame(width: 120, height: 66)
-            VStack(alignment: .leading, spacing: 2) {
-                (Text("\(v)").font(.system(size: 24, weight: .heavy)) + Text("%").font(.system(size: 12, weight: .bold)).foregroundColor(.white.opacity(0.7)))
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
-                    .animation(.easeOut(duration: 0.4), value: v)
-                Text(L("Stabilität").uppercased()).font(.system(size: 10)).tracking(0.8).opacity(0.6)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 14).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.03)))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
-        .accessibilityElement()
-        .accessibilityLabel(L("Stabilität") + " \(v) %")
-    }
-}
