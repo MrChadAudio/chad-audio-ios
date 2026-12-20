@@ -3,7 +3,7 @@ import UIKit
 import QuartzCore
 
 // AI Enhance panel – port of the desktop's src/components/Enhance.tsx + EnhanceEq.tsx:
-// long press on the AI button opens it: switch, Lite / Ultra, strength, the dot equalizer of the live sound,
+// long press on the AI button opens it: switch, the Lite / Ultra / Max slider, the dot equalizer of the live sound,
 // the stability needle and what the analysis found.
 
 /** what the engine reports for the deck you hear; written by LocalEngine on the main thread */
@@ -144,7 +144,6 @@ struct EnhBars: View {
 struct EnhancePanel: View {
     @EnvironmentObject var store: AppStore
     @ObservedObject private var live = EnhanceLive.shared
-    @State private var maxMenu = false
 
     var body: some View {
         let on = store.settings.enhance
@@ -157,25 +156,7 @@ struct EnhancePanel: View {
                 Toggle("", isOn: $store.settings.enhance).labelsHidden().tint(store.accentInk)
                     .onChange(of: store.settings.enhance) { _, _ in Haptics.select() }
             }
-            HStack(spacing: 10) {
-                Text(L("Modus")).font(.system(size: 13)).foregroundStyle(DS.C.text2)
-                modes(ultra)
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if maxMenu {
-                    maxCard.offset(y: 50).transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .topTrailing)))
-                }
-            }
-            .zIndex(2)
-            HStack(spacing: 10) {
-                Text(L("Stärke")).font(.system(size: 13)).foregroundStyle(DS.C.text2)
-                Slider(value: $store.settings.enhStrength, in: 0...100, step: 1)
-                    .tint(store.accentInk)
-                Text("\(Int(store.settings.enhStrength.rounded())) %")
-                    .font(.system(size: 13, weight: .semibold)).monospacedDigit()
-                    .frame(width: 44, alignment: .trailing)
-                    .onTapGesture(count: 2) { store.settings.enhStrength = 60 }
-            }
+            EnhLevel()
             if on {
                 let r = live.report
                 let ready = r?.ready ?? false
@@ -231,85 +212,6 @@ struct EnhancePanel: View {
                 .font(.system(size: 12)).foregroundStyle(DS.C.text3)
                 .fixedSize(horizontal: false, vertical: true)
         }
-    }
-
-    /** Lite / Ultra (desktop Seg); Ultra carries the MAX badge and the chevron that opens the Max menu (long press too) */
-    private func modes(_ ultra: Bool) -> some View {
-        HStack(spacing: 2) {
-            seg(!ultra, tap: { store.settings.enhMode = "realtime" }) {
-                Text("Lite").font(.system(size: 13, weight: .semibold))
-            }
-            seg(ultra, tap: { store.settings.enhMode = "ultra" }) {
-                HStack(spacing: 5) {
-                    Text("Ultra").font(.system(size: 13, weight: .semibold))
-                    if store.settings.ultraMax { maxBadge }
-                    chevron
-                }
-            }
-            .onLongPressGesture(minimumDuration: 0.4) { openMenu(true) }
-        }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.08)))
-        .frame(maxWidth: .infinity)
-    }
-
-    private var maxBadge: some View {
-        Text("MAX").font(.system(size: 9.5, weight: .heavy)).tracking(0.5)
-            .padding(.horizontal, 5).padding(.vertical, 1)
-            .background(RoundedRectangle(cornerRadius: 6).fill(store.accentInk.opacity(0.85)))
-            .foregroundStyle(Color.white)
-            .shadow(color: store.accentInk.opacity(0.7), radius: 5)
-    }
-
-    private var chevron: some View {
-        Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
-            .rotationEffect(.degrees(maxMenu ? 180 : 0))
-            .frame(width: 18, height: 18)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(maxMenu ? 0.2 : 0.1)))
-            .opacity(maxMenu ? 1 : 0.75)
-            .contentShape(Rectangle())
-            .onTapGesture { openMenu(!maxMenu) }
-            .accessibilityLabel(L("Ultra-Optionen"))
-            .accessibilityAddTraits(.isButton)
-    }
-
-    private func openMenu(_ v: Bool) {
-        Haptics.select()
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { maxMenu = v }
-    }
-
-    private func seg<C: View>(_ sel: Bool, tap: @escaping () -> Void, @ViewBuilder _ label: () -> C) -> some View {
-        label()
-            .frame(maxWidth: .infinity, minHeight: 30)
-            .background(RoundedRectangle(cornerRadius: 7).fill(sel ? Color.white.opacity(0.22) : Color.clear))
-            .foregroundStyle(sel ? Color.white : DS.C.text2)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if sel { return }
-                Haptics.select()
-                withAnimation(.easeOut(duration: 0.2)) { tap() }
-            }
-            .accessibilityAddTraits(sel ? [.isButton, .isSelected] : .isButton)
-    }
-
-    /** desktop .enh-ultra__menu: just "Max" and a switch; switching on also selects Ultra and turns Enhance on */
-    private var maxCard: some View {
-        HStack(spacing: 12) {
-            Text("Max").font(.system(size: 13, weight: .bold))
-            Spacer(minLength: 0)
-            Toggle("", isOn: Binding(get: { store.settings.ultraMax }, set: { v in
-                Haptics.select()
-                store.settings.ultraMax = v
-                if v { store.settings.enhMode = "ultra"; store.settings.enhance = true }
-            }))
-            .labelsHidden().tint(store.accentInk)
-            .accessibilityLabel("Ultra Max")
-        }
-        .padding(.horizontal, 12).padding(.vertical, 10)
-        .frame(width: 150)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color(red: 20 / 255, green: 20 / 255, blue: 26 / 255).opacity(0.92)))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
-        .shadow(color: .black.opacity(0.45), radius: 15, y: 12)
     }
 
     private func fmt(_ v: Double) -> String { v.isFinite ? String(format: "%.1f", v) : "–" }

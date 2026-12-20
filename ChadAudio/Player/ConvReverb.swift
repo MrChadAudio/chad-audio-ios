@@ -182,11 +182,27 @@ final class RvDSP {
         ready = head != nil && tail != nil
     }
 
-    private func reset() {
+    var isReady: Bool { ready }
+
+    func reset() {
         inL.update(repeating: 0, count: RvDSP.IN); inR.update(repeating: 0, count: RvDSP.IN)
         outL.update(repeating: 0, count: RvDSP.OUT); outR.update(repeating: 0, count: RvDSP.OUT)
         head?.clear(); tail?.clear()
         t = 0
+    }
+
+    /** one sample through the hall (AI Enhance's Max concert hall); reset() first after a pause */
+    @inline(__always) func step(_ xl: Float, _ xr: Float) -> (Float, Float) {
+        guard let hs = head, let ts = tail else { return (0, 0) }
+        let im = RvDSP.IN - 1, om = RvDSP.OUT - 1
+        if t > 0 && t % RvDSP.B1 == 0 { hs.run(t: t, inL: inL, inR: inR, imask: im, outL: outL, outR: outR, omask: om) }
+        if t > 0 && t % RvDSP.B2 == 0 { ts.run(t: t, inL: inL, inR: inR, imask: im, outL: outL, outR: outR, omask: om) }
+        let k = t & om
+        let yl = outL[k], yr = outR[k]
+        outL[k] = 0; outR[k] = 0
+        inL[t & im] = xl; inR[t & im] = xr
+        t += 1
+        return (yl, yr)
     }
 
     func process(_ abl: UnsafeMutablePointer<AudioBufferList>, frames: Int) {

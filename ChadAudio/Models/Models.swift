@@ -161,7 +161,7 @@ struct Settings: Codable, Equatable {
     var enhance: Bool = false
     var enhMode: String = "realtime"
     var enhStrength: Double = 60
-    /** Ultra Max: drop boost + density (desktop ultraMax) */
+    /** Ultra Max: drop boost, punch, de-esser, saturation, concert hall (desktop ultraMax) */
     var ultraMax: Bool = false
     /** Pro: a riser climbs into the AI transition and stops when the new song takes over */
     var riser: Bool = true
