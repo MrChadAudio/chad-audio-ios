@@ -206,7 +206,7 @@ final class AppStore: ObservableObject {
     var localWet: Double { settings.mode == .slowed ? settings.reverb : 0 }
 
     func applyEnhance() {
-        local.setEnhance(on: settings.enhance, ultra: settings.enhMode != "realtime", strength: settings.enhStrength / 100)
+        local.setEnhance(on: settings.enhance, ultra: settings.enhMode != "realtime", max: settings.ultraMax, strength: settings.enhStrength / 100)
     }
 
     private func applyLocalFx() {
@@ -840,7 +840,7 @@ final class AppStore: ObservableObject {
         if fxKeys || old.eightD != settings.eightD || old.distortion != settings.distortion { applyLocalFx() }
         if old.eightD != settings.eightD || old.distortion != settings.distortion || old.onePlayer != settings.onePlayer { nowPlaying.update() }
         if old.hearing != settings.hearing || old.hearingOn != settings.hearingOn || old.hearingStrength != settings.hearingStrength { applyHearing() }
-        if old.enhance != settings.enhance || old.enhMode != settings.enhMode || old.enhStrength != settings.enhStrength { applyEnhance() }
+        if old.enhance != settings.enhance || old.enhMode != settings.enhMode || old.enhStrength != settings.enhStrength || old.ultraMax != settings.ultraMax { applyEnhance() }
         if old.design != settings.design { updateAccent() }
         if old.accent != settings.accent { updateAccent() }
         if old.lowPerf != settings.lowPerf { FrameRate.shared.low = settings.lowPerf }

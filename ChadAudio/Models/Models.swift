@@ -161,6 +161,8 @@ struct Settings: Codable, Equatable {
     var enhance: Bool = false
     var enhMode: String = "realtime"
     var enhStrength: Double = 60
+    /** Ultra Max: drop boost + density (desktop ultraMax) */
+    var ultraMax: Bool = false
     /** Pro: a riser climbs into the AI transition and stops when the new song takes over */
     var riser: Bool = true
     /** hearing profiles, one per pair of headphones (key = the device's id) */
@@ -210,6 +212,7 @@ struct Settings: Codable, Equatable {
         enhance = (try? c.decodeIfPresent(Bool.self, forKey: .enhance)) ?? d.enhance
         enhMode = (try? c.decodeIfPresent(String.self, forKey: .enhMode)) ?? d.enhMode
         enhStrength = (try? c.decodeIfPresent(Double.self, forKey: .enhStrength)) ?? d.enhStrength
+        ultraMax = (try? c.decodeIfPresent(Bool.self, forKey: .ultraMax)) ?? d.ultraMax
         riser = (try? c.decodeIfPresent(Bool.self, forKey: .riser)) ?? d.riser
         hearing = (try? c.decodeIfPresent([String: HearingProfile].self, forKey: .hearing)) ?? d.hearing
         hearingOn = (try? c.decodeIfPresent(Bool.self, forKey: .hearingOn)) ?? d.hearingOn

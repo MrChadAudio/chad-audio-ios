@@ -3,14 +3,15 @@ import AVFoundation
 import AudioToolbox
 import Accelerate
 import JavaScriptCore
+import QuartzCore
 
 // AI Enhance – port of the desktop's Chad Enhance (electron/preload.cjs "buildEnhance" + src/lib/enhance/core.ts).
 // Per deck, right after the EQ:
-//   in ─┬→ dry delay (6 ms) ───────────────────────────────────────────────────────────────┬→ out (crossfade 80 ms)
-//       └→ EQ 10 bands → 3 notches = core ─→ M/S (side: HP + high shelf "width") ─┐        │
-//                                     core → bass harmonics (|x| of 30–120 Hz)  ───┼→ Σ → loudness match → limiter → wet
-//                                     core → exciter (|x| above 3.2 kHz)        ───┤
-//                                     core → bandwidth extension (|x| of fc/2–fc) ─┘
+//   in ─┬→ dry delay (6 ms) ──────────────────────────────────────────────────────────────────────┬→ out (crossfade)
+//       └→ EQ 10 bands → 5 notches = core ─→ M/S focus + width (+ Max drop) ─┐                   │
+//                                     core → bass / exciter / bandwidth harmonics ─┼→ Σ → punch → loudness match → limiter → wet
+//                                     core → Max density (saturated bass + mids) ──┘
+// Every 50 ms the notches follow the ringing of their resonance and the Max drop detector runs (like the desktop frame).
 // Every 0.5 s the sound before and after the chain is measured (same maths as the desktop frame) and fed to the
 // desktop's decision engine itself (core.ts, run in JavaScriptCore, see EnhanceCore.swift); its answer sets the chain.
 // Filters use WebAudio's biquad formulas, so every band sits exactly where it sits on the desktop.
@@ -19,7 +20,7 @@ private func enhCC(_ s: String) -> FourCharCode { s.utf8.reduce(0) { ($0 << 8) |
 
 /** WebAudio BiquadFilterNode coefficients (Audio EQ Cookbook as the Web Audio spec writes it) */
 enum WABiquad {
-    enum Kind { case peaking, highshelf, lowpass, highpass }
+    enum Kind { case peaking, highshelf, lowshelf, lowpass, highpass }
     /** → b0, b1, b2, a1, a2 (normalised); q: linear for peaking, dB for low/high-pass, unused for the shelf (S = 1) */
     static func coefs(_ k: Kind, f: Double, q: Double, gain: Double, sr: Double) -> (Double, Double, Double, Double, Double) {
         let w0 = Double.pi * max(1e-6, min(f, sr / 2 * 0.9999)) / (sr / 2)
@@ -37,35 +38,70 @@ enum WABiquad {
             let sa = 2 * A.squareRoot() * (s / 2 * 2.0.squareRoot())
             b0 = A * ((A + 1) + (A - 1) * c + sa); b1 = -2 * A * ((A - 1) + (A + 1) * c); b2 = A * ((A + 1) + (A - 1) * c - sa)
             a0 = (A + 1) - (A - 1) * c + sa; a1 = 2 * ((A - 1) - (A + 1) * c); a2 = (A + 1) - (A - 1) * c - sa
+        case .lowshelf:
+            let sa = 2 * A.squareRoot() * (s / 2 * 2.0.squareRoot())
+            b0 = A * ((A + 1) - (A - 1) * c + sa); b1 = 2 * A * ((A - 1) - (A + 1) * c); b2 = A * ((A + 1) - (A - 1) * c - sa)
+            a0 = (A + 1) + (A - 1) * c + sa; a1 = -2 * ((A - 1) + (A + 1) * c); a2 = (A + 1) + (A - 1) * c - sa
         }
         return (b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0)
     }
 }
 
-/** the realtime chain of one deck; raw pointers only, nothing is allocated on the audio thread */
+/** the realtime chain of one deck; raw pointers only, nothing is allocated on the audio thread.
+ *  Same order as the desktop's buildEnhance (electron/preload.cjs):
+ *    core = EQ 10 bands → 5 resonance notches
+ *    core → M/S: mid (mud · presence · de-ess) │ side (low shelf · width shelf · presence · Max drop width) → Max drop sub shelf ─┐
+ *    core → bass / exciter / bandwidth harmonics, Max density (saturated bass + mids)                                       ─┼→ Σ
+ *    Σ → punch (transient gain from |core|: fast − slow envelope) → loudness match → limiter
+ *  Parameters glide like WebAudio's setTargetAtTime and are updated every 128 samples (WebAudio's render quantum). */
 final class EnhDSP {
     static let ringN = 32768
     static let layN = 2048
+    static let dropN = 2048
     static let eqBands: [(Double, Double, WABiquad.Kind)] = [(40, 0.9, .peaking), (85, 1.0, .peaking), (160, 1.0, .peaking), (300, 1.0, .peaking),
         (600, 0.9, .peaking), (1200, 0.9, .peaking), (2400, 0.9, .peaking), (4500, 0.9, .peaking), (8000, 0.9, .peaking), (13000, 0.7, .highshelf)]
     static let BW = -3.0103
-    // filters: 0–9 EQ, 10–12 notches, 13 side HP, 14 side shelf, 15–18 bass (LP 120, HP 30, HP 90, LP 320),
-    // 19–21 exciter (HP exHp, HP 5k, HP 5k), 22–25 bandwidth extension (HP fc/2, LP fc, HP fc, HP fc)
-    static let nF = 26
-    // parameters (want = target from the decision engine, cur = where the chain is): 0–9 EQ dB, 10–18 notch f/q/g ×3,
-    // 19 bass, 20 ex, 21 bwe, 22 exHp, 23 bweFc, 24 width, 25 side HP Hz, 26 loudness match
-    static let nP = 27
-    private static let tau: [Double] = Array(repeating: 1.0, count: 10) + [0.3, 0.3, 1.0, 0.3, 0.3, 1.0, 0.3, 0.3, 1.0] + [0.5, 0.5, 0.5, 0.3, 0.3, 1.0, 1.0, 0.3]
+    // filters: 0–9 EQ, 10–14 notches, 15 mid mud, 16 mid presence, 17 mid de-ess, 18 side low shelf, 19 side width shelf,
+    // 20 side presence, 21 drop sub shelf, 22–25 bass (LP 120, HP 30, HP 90, LP 320), 26–28 exciter (HP exHp, HP 5k, HP 5k),
+    // 29–32 bandwidth extension (HP fc/2, LP fc, HP fc, HP fc), 33–35 density bass (LP 160, HP 140, LP 900),
+    // 36–38 density mids (HP 250, LP 4k, HP 200), 39 drop detector LP 150, 40 punch envelope fast LP 22, 41 slow LP 4
+    static let nF = 42
+    // parameters (want = target, cur = where the chain is)
+    static let NOTCH = 10 // + 3·j: f, q, gain dB
+    static let MUD = 25, MID = 26, ESS = 27, SPRES = 28, SLOW = 29, WIDTH = 30, DROPLO = 31, SDROP = 32
+    static let BASS = 33, EX = 34, BWE = 35, EXHP = 36, BWEFC = 37, DENSB = 38, DENSM = 39, PUNCH = 40, MK = 41
+    static let nP = 42
+    /** the desktop's setTargetAtTime time constants per parameter */
+    static let tau0: [Double] = {
+        var t = [Double](repeating: 1.0, count: EnhDSP.nP)
+        for j in 0..<5 { t[EnhDSP.NOTCH + j * 3] = 0.3; t[EnhDSP.NOTCH + 1 + j * 3] = 0.3; t[EnhDSP.NOTCH + 2 + j * 3] = 1.0 }
+        for i in [EnhDSP.MUD, EnhDSP.MID, EnhDSP.ESS, EnhDSP.SPRES] { t[i] = 0.06 }
+        t[EnhDSP.DROPLO] = 0.05; t[EnhDSP.SDROP] = 0.05
+        t[EnhDSP.BASS] = 0.5; t[EnhDSP.EX] = 0.5; t[EnhDSP.BWE] = 0.5; t[EnhDSP.EXHP] = 0.3; t[EnhDSP.BWEFC] = 0.3
+        t[EnhDSP.DENSB] = 0.5; t[EnhDSP.DENSM] = 0.5; t[EnhDSP.PUNCH] = 0.3; t[EnhDSP.MK] = 0.3
+        return t
+    }()
 
     /** written by the decision queue / main thread, read by the render thread (whole Doubles) */
     let want = UnsafeMutablePointer<Double>.allocate(capacity: nP)
-    /** 1 = enhanced, 0 = the untouched song (after an 80 ms crossfade) */
+    /** time constant of each parameter's glide (the queue changes some, like the desktop's per-call taus) */
+    let tau = UnsafeMutablePointer<Double>.allocate(capacity: nP)
+    /** where each parameter is right now (the resonance tick reads the notch frequencies) */
+    let cur = UnsafeMutablePointer<Double>.allocate(capacity: nP)
+    /** 1 = Enhance on (the chain runs and measures) */
     let on = UnsafeMutablePointer<Double>.allocate(capacity: 1)
-    private let cur = UnsafeMutablePointer<Double>.allocate(capacity: nP)
+    /** 1 = bypass: the engine found nothing to do (or is still analysing) – the untouched song plays, the chain still measures */
+    let byp = UnsafeMutablePointer<Double>.allocate(capacity: 1)
+    /** length of the next dry/wet crossfade (s): on/off 0.08, bypass 0.12, new song 0.06 like the desktop */
+    let fade = UnsafeMutablePointer<Double>.allocate(capacity: 1)
+    /** playback rate when the pitch moves with it (Slowed / Nightcore): the focus filters move with the pitch */
+    let fr = UnsafeMutablePointer<Double>.allocate(capacity: 1)
     private let co = UnsafeMutablePointer<Double>.allocate(capacity: nF * 5)
     private let z = UnsafeMutablePointer<Double>.allocate(capacity: nF * 4) // two TDF-II states × two channels
     /** the rectifiers' oversampling (WebAudio WaveShaper.oversample): stage 1 = 2×, stage 2 = the extra 2× of Ultra's 4× */
     private let hb1 = (0..<6).map { _ in EnhHB() }, hb2 = (0..<6).map { _ in EnhHB() }
+    /** the density saturators (always 2×): bass L, R, mids L, R */
+    private let hbS = (0..<4).map { _ in EnhHB() }
     /** 2 or 4, from the decision engine's `os` (Lite 2×, Ultra 4×, as on the desktop) */
     let os = UnsafeMutablePointer<Int>.allocate(capacity: 1)
     private var os4 = false
@@ -73,51 +109,62 @@ final class EnhDSP {
     private let dly = UnsafeMutablePointer<Double>.allocate(capacity: 2 * EnhDSP.lat) // dry delay L, R
     private let ldl = UnsafeMutablePointer<Double>.allocate(capacity: 2 * EnhDSP.lat) // limiter look-ahead L, R
     private var dp = 0
-    // measurement rings (read by the decision queue): before, after (limiter out), layers (mono)
+    // measurement rings (read by the decision queue): before, after (limiter out), layers (mono), drop detector (mono)
     let preL = UnsafeMutablePointer<Float>.allocate(capacity: ringN), preR = UnsafeMutablePointer<Float>.allocate(capacity: ringN)
     let postL = UnsafeMutablePointer<Float>.allocate(capacity: ringN), postR = UnsafeMutablePointer<Float>.allocate(capacity: ringN)
     let lay = UnsafeMutablePointer<Float>.allocate(capacity: 3 * layN)
+    let drop = UnsafeMutablePointer<Float>.allocate(capacity: dropN)
     /** samples written so far (the reader takes the newest ones) */
     let wpos = UnsafeMutablePointer<Int>.allocate(capacity: 1)
     /** limiter gain reduction right now (dB, ≤ 0) */
     let red = UnsafeMutablePointer<Double>.allocate(capacity: 1)
     private var wet = 0.0
     private var env = 0.0
+    private var running = false
     private var sr = 44100.0
 
     init() {
         want.initialize(repeating: 0, count: EnhDSP.nP); cur.initialize(repeating: 0, count: EnhDSP.nP)
-        on.pointee = 0; red.pointee = 0; wpos.pointee = 0
+        tau.initialize(repeating: 1, count: EnhDSP.nP)
+        for i in 0..<EnhDSP.nP { tau[i] = EnhDSP.tau0[i] }
+        on.pointee = 0; byp.pointee = 1; fade.pointee = 0.08; fr.pointee = 1; red.pointee = 0; wpos.pointee = 0
         co.initialize(repeating: 0, count: EnhDSP.nF * 5); z.initialize(repeating: 0, count: EnhDSP.nF * 4)
         os.pointee = 2
         dly.initialize(repeating: 0, count: 2 * EnhDSP.lat)
         ldl.initialize(repeating: 0, count: 2 * EnhDSP.lat)
         for p in [preL, preR, postL, postR] { p.initialize(repeating: 0, count: EnhDSP.ringN) }
         lay.initialize(repeating: 0, count: 3 * EnhDSP.layN)
+        drop.initialize(repeating: 0, count: EnhDSP.dropN)
         neutral()
         prepare(sampleRate: 44100)
     }
 
     deinit {
-        for p in [want, on, cur, co, z, dly, ldl, red] { p.deallocate() }
+        for p in [want, tau, cur, on, byp, fade, fr, co, z, dly, ldl, red] { p.deallocate() }
         os.deallocate()
-        for p in [preL, preR, postL, postR, lay] { p.deallocate() }
+        for p in [preL, preR, postL, postR, lay, drop] { p.deallocate() }
         wpos.deallocate()
     }
 
-    /** the parameters of core.ts's NEUTRAL (+ loudness match 1) */
+    /** the parameters of core.ts's NEUTRAL (+ loudness match 1, no Max) */
     func neutral() {
         for i in 0..<10 { want[i] = 0 }
-        for j in 0..<3 { want[10 + j * 3] = 1000; want[11 + j * 3] = 6; want[12 + j * 3] = 0 }
-        want[19] = 0; want[20] = 0; want[21] = 0; want[22] = 3200; want[23] = 16000; want[24] = 0; want[25] = 10; want[26] = 1
+        for j in 0..<5 { want[EnhDSP.NOTCH + j * 3] = 1000; want[EnhDSP.NOTCH + 1 + j * 3] = 6; want[EnhDSP.NOTCH + 2 + j * 3] = 0 }
+        for i in [EnhDSP.MUD, EnhDSP.MID, EnhDSP.ESS, EnhDSP.SPRES, EnhDSP.SLOW, EnhDSP.WIDTH, EnhDSP.DROPLO] { want[i] = 0 }
+        want[EnhDSP.SDROP] = 1
+        want[EnhDSP.BASS] = 0; want[EnhDSP.EX] = 0; want[EnhDSP.BWE] = 0; want[EnhDSP.EXHP] = 3200; want[EnhDSP.BWEFC] = 16000
+        want[EnhDSP.DENSB] = 0; want[EnhDSP.DENSM] = 0; want[EnhDSP.PUNCH] = 0; want[EnhDSP.MK] = 1
     }
 
     func prepare(sampleRate: Double) {
         sr = sampleRate
         for i in 0..<EnhDSP.nP { cur[i] = want[i] }
-        setF(15, .lowpass, 120, EnhDSP.BW, 0); setF(16, .highpass, 30, EnhDSP.BW, 0)
-        setF(17, .highpass, 90, EnhDSP.BW, 0); setF(18, .lowpass, 320, EnhDSP.BW, 0)
-        setF(20, .highpass, 5000, EnhDSP.BW, 0); setF(21, .highpass, 5000, EnhDSP.BW, 0)
+        let B = EnhDSP.BW
+        setF(22, .lowpass, 120, B, 0); setF(23, .highpass, 30, B, 0); setF(24, .highpass, 90, B, 0); setF(25, .lowpass, 320, B, 0)
+        setF(27, .highpass, 5000, B, 0); setF(28, .highpass, 5000, B, 0)
+        setF(33, .lowpass, 160, B, 0); setF(34, .highpass, 140, B, 0); setF(35, .lowpass, 900, B, 0)
+        setF(36, .highpass, 250, B, 0); setF(37, .lowpass, 4000, B, 0); setF(38, .highpass, 200, B, 0)
+        setF(39, .lowpass, 150, B, 0); setF(40, .lowpass, 22, B, 0); setF(41, .lowpass, 4, B, 0)
         coefs()
     }
 
@@ -126,16 +173,22 @@ final class EnhDSP {
         co[i * 5] = c.0; co[i * 5 + 1] = c.1; co[i * 5 + 2] = c.2; co[i * 5 + 3] = c.3; co[i * 5 + 4] = c.4
     }
 
-    /** the filters that follow the parameters (once per render block) */
+    /** the filters that follow the parameters (once per 128 samples) */
     private func coefs() {
         for (i, b) in EnhDSP.eqBands.enumerated() { setF(i, b.2, b.0, b.1, cur[i]) }
-        for j in 0..<3 { setF(10 + j, .peaking, cur[10 + j * 3], cur[11 + j * 3], cur[12 + j * 3]) }
-        setF(13, .highpass, cur[25], EnhDSP.BW, 0)
-        setF(14, .highshelf, 2000, 0.7, cur[24])
-        setF(19, .highpass, cur[22], EnhDSP.BW, 0)
-        let fc = cur[23]
-        setF(22, .highpass, fc / 2, EnhDSP.BW, 0); setF(23, .lowpass, fc, EnhDSP.BW, 0)
-        setF(24, .highpass, fc, EnhDSP.BW, 0); setF(25, .highpass, fc, EnhDSP.BW, 0)
+        for j in 0..<5 { setF(10 + j, .peaking, cur[EnhDSP.NOTCH + j * 3], cur[EnhDSP.NOTCH + 1 + j * 3], cur[EnhDSP.NOTCH + 2 + j * 3]) }
+        let k = max(0.04, min(4, fr.pointee))
+        setF(15, .peaking, 320 * k, 1.0, cur[EnhDSP.MUD])
+        setF(16, .peaking, 3000 * k, 0.9, cur[EnhDSP.MID])
+        setF(17, .peaking, 7000 * k, 1.6, cur[EnhDSP.ESS])
+        setF(18, .lowshelf, 110, 0.7071, cur[EnhDSP.SLOW])
+        setF(19, .highshelf, 2000, 0.7, cur[EnhDSP.WIDTH])
+        setF(20, .peaking, 2500 * k, 0.8, cur[EnhDSP.SPRES])
+        setF(21, .lowshelf, 90, 0.7071, cur[EnhDSP.DROPLO])
+        setF(26, .highpass, cur[EnhDSP.EXHP], EnhDSP.BW, 0)
+        let fc = cur[EnhDSP.BWEFC]
+        setF(29, .highpass, fc / 2, EnhDSP.BW, 0); setF(30, .lowpass, fc, EnhDSP.BW, 0)
+        setF(31, .highpass, fc, EnhDSP.BW, 0); setF(32, .highpass, fc, EnhDSP.BW, 0)
     }
 
     @inline(__always) private func bq(_ f: Int, _ ch: Int, _ x: Double) -> Double {
@@ -158,15 +211,26 @@ final class EnhDSP {
         return hb1[r].down(A, B)
     }
 
+    /** the desktop's Max saturation curve tanh(a·x)/a − x + e·x² (only the added harmonics), 2× oversampled */
+    @inline(__always) private func sat(_ r: Int, _ x: Double, _ a: Double, _ e: Double) -> Double {
+        func f(_ v: Double) -> Double {
+            let u = max(-1, min(1, v))
+            return tanh(a * u) / a - u + e * u * u
+        }
+        let (p, q) = hbS[r].up(x)
+        return hbS[r].down(f(p), f(q))
+    }
+
     /** in place on the (non-interleaved float) buffers */
     func process(_ abl: UnsafeMutablePointer<AudioBufferList>, frames: Int) {
         let list = UnsafeMutableAudioBufferListPointer(abl)
         guard list.count > 0, let pl = list[0].mData?.assumingMemoryBound(to: Float.self) else { return }
         let pr = list.count > 1 ? (list[1].mData?.assumingMemoryBound(to: Float.self) ?? pl) : pl
-        let tgt = on.pointee > 0.5 ? 1.0 : 0.0
+        let enabled = on.pointee > 0.5
         let L = EnhDSP.lat
-        if tgt == 0 && wet == 0 {
+        if !enabled && wet == 0 {
             // off: only the dry delay runs (the latency never changes, switching on never jumps)
+            running = false
             for i in 0..<frames {
                 let a = dly[dp], b = dly[L + dp]
                 dly[dp] = Double(pl[i]); dly[L + dp] = Double(pr[i])
@@ -176,77 +240,103 @@ final class EnhDSP {
             red.pointee = 0
             return
         }
-        if wet == 0 {
+        if !running {
             // switching on: no stale filter state from the last time
+            running = true
             z.update(repeating: 0, count: EnhDSP.nF * 4)
             for h in hb1 { h.reset() }
             for h in hb2 { h.reset() }
+            for h in hbS { h.reset() }
             ldl.update(repeating: 0, count: 2 * L); env = 0
             for i in 0..<EnhDSP.nP { cur[i] = want[i] }
-        } else {
-            let dt = Double(frames) / sr
-            for i in 0..<EnhDSP.nP { cur[i] += (want[i] - cur[i]) * (1 - exp(-dt / EnhDSP.tau[i])) }
         }
-        coefs()
+        let tgt = enabled && byp.pointee < 0.5 ? 1.0 : 0.0
+        let wStep = 1 / (max(0.01, fade.pointee) * sr)
         let want4 = os.pointee == 4
         if want4 != os4 { os4 = want4; for h in hb2 { h.reset() } }
-        let bassG = cur[19], exG = cur[20], bweG = cur[21], mk = cur[26]
-        let wStep = 1 / (0.08 * sr)
         // limiter: WebAudio DynamicsCompressor as the desktop sets it (−2 dB, ratio 20, knee 0, 1 ms / 100 ms) + its make-up
         let thr = -2.0, slope = 1 - 1.0 / 20, makeup = pow(10, 1.14 / 20)
         let kA = 1 - exp(-1 / (0.001 * sr)), kR = 1 - exp(-1 / (0.1 * sr))
         var w = wpos.pointee
         var gMin = 0.0
-        let N = EnhDSP.ringN, LN = EnhDSP.layN
-        for i in 0..<frames {
-            let xl = Double(pl[i]), xr = Double(pr[i])
-            let dl = dly[dp], dr = dly[L + dp]
-            dly[dp] = xl; dly[L + dp] = xr
-            var l = xl, r = xr
-            for f in 0..<13 { l = bq(f, 0, l); r = bq(f, 1, r) }
-            // M/S: only the side is touched (width shelf + its low cut)
-            let m = (l + r) * 0.5
-            let s = bq(14, 0, bq(13, 0, (l - r) * 0.5))
-            var oL = m + s, oR = m - s
-            // harmonic layers from the core
-            // a silent layer costs nothing (its gain ramps up from 0, so the skipped state never clicks)
-            var bL = 0.0, bR = 0.0, eL = 0.0, eR = 0.0, wL = 0.0, wR = 0.0
-            if bassG > 1e-5 {
-                bL = bq(18, 0, bq(17, 0, rectify(0, bq(16, 0, bq(15, 0, l))))) * bassG
-                bR = bq(18, 1, bq(17, 1, rectify(1, bq(16, 1, bq(15, 1, r))))) * bassG
+        let N = EnhDSP.ringN, LN = EnhDSP.layN, DN = EnhDSP.dropN
+        var start = 0
+        while start < frames {
+            let n = min(128, frames - start)
+            let dt = Double(n) / sr
+            for i in 0..<EnhDSP.nP { cur[i] += (want[i] - cur[i]) * (1 - exp(-dt / max(1e-4, tau[i]))) }
+            coefs()
+            let bassG = cur[EnhDSP.BASS], exG = cur[EnhDSP.EX], bweG = cur[EnhDSP.BWE]
+            let densB = cur[EnhDSP.DENSB], densM = cur[EnhDSP.DENSM], sDrop = cur[EnhDSP.SDROP]
+            let punch = cur[EnhDSP.PUNCH], mk = cur[EnhDSP.MK]
+            for i in start..<(start + n) {
+                let xl = Double(pl[i]), xr = Double(pr[i])
+                let dl = dly[dp], dr = dly[L + dp]
+                dly[dp] = xl; dly[L + dp] = xr
+                var l = xl, r = xr
+                for f in 0..<15 { l = bq(f, 0, l); r = bq(f, 1, r) }
+                // M/S: M = (L+R)/2, S = (L−R)/2 → back: L = M+S, R = M−S; then the Max drop sub shelf on both channels
+                let mid = bq(17, 0, bq(16, 0, bq(15, 0, (l + r) * 0.5)))
+                let side = bq(20, 0, bq(19, 0, bq(18, 0, (l - r) * 0.5))) * sDrop
+                var oL = bq(21, 0, mid + side), oR = bq(21, 1, mid - side)
+                // harmonic layers from the core
+                // a silent layer costs nothing (its gain ramps up from 0, so the skipped state never clicks)
+                var bL = 0.0, bR = 0.0, eL = 0.0, eR = 0.0, wL = 0.0, wR = 0.0
+                if bassG > 1e-5 {
+                    bL = bq(25, 0, bq(24, 0, rectify(0, bq(23, 0, bq(22, 0, l))))) * bassG
+                    bR = bq(25, 1, bq(24, 1, rectify(1, bq(23, 1, bq(22, 1, r))))) * bassG
+                }
+                if exG > 1e-5 {
+                    eL = bq(28, 0, bq(27, 0, rectify(2, bq(26, 0, l)))) * exG
+                    eR = bq(28, 1, bq(27, 1, rectify(3, bq(26, 1, r)))) * exG
+                }
+                if bweG > 1e-5 {
+                    wL = bq(32, 0, bq(31, 0, rectify(4, bq(30, 0, bq(29, 0, l))))) * bweG
+                    wR = bq(32, 1, bq(31, 1, rectify(5, bq(30, 1, bq(29, 1, r))))) * bweG
+                }
+                // Ultra Max · density: saturated bass (its own fundamental cut, only harmonics) and mids
+                if densB > 1e-5 {
+                    oL += bq(35, 0, bq(34, 0, sat(0, bq(33, 0, l) * 2.5, 2.2, 0.35))) * densB
+                    oR += bq(35, 1, bq(34, 1, sat(1, bq(33, 1, r) * 2.5, 2.2, 0.35))) * densB
+                }
+                if densM > 1e-5 {
+                    oL += bq(38, 0, sat(2, bq(37, 0, bq(36, 0, l)) * 1.8, 1.8, 0.2)) * densM
+                    oR += bq(38, 1, sat(3, bq(37, 1, bq(36, 1, r)) * 1.8, 1.8, 0.2)) * densM
+                }
+                // Ultra Max · drop detector: bass of the core (before any boost), mono like the analyser
+                let dv = (bq(39, 0, l) + bq(39, 1, r)) * 0.5
+                // punch: |core| → fast (22 Hz) − slow (4 Hz) envelope × amount → curve clamp(2x, 0, 0.16), averaged over L/R
+                let al = min(abs(l), 1), ar = min(abs(r), 1)
+                let kl = max(0, min(0.16, (bq(40, 0, al) - bq(41, 0, al)) * punch * 2))
+                let kr = max(0, min(0.16, (bq(40, 1, ar) - bq(41, 1, ar)) * punch * 2))
+                let pg = (1 + (kl + kr) * 0.5) * mk
+                oL = (oL + bL + eL + wL) * pg
+                oR = (oR + bR + eR + wR) * pg
+                // look-ahead peak limiter
+                let pk = max(abs(oL), abs(oR))
+                env += (pk - env) * (pk > env ? kA : kR)
+                var g = 1.0
+                if env > 0.7943 { // −2 dBFS
+                    let over = 20 * log10(env) - thr
+                    let gdb = -over * slope
+                    if gdb < gMin { gMin = gdb }
+                    g = pow(10, gdb / 20)
+                }
+                let yl = ldl[dp] * g * makeup, yr = ldl[L + dp] * g * makeup
+                ldl[dp] = oL; ldl[L + dp] = oR
+                dp += 1; if dp == L { dp = 0 }
+                // measurement rings
+                let k = w & (N - 1)
+                preL[k] = Float(xl); preR[k] = Float(xr); postL[k] = Float(yl); postR[k] = Float(yr)
+                let kl2 = w & (LN - 1)
+                lay[kl2] = Float((bL + bR) * 0.5); lay[LN + kl2] = Float((eL + eR) * 0.5); lay[2 * LN + kl2] = Float((wL + wR) * 0.5)
+                drop[w & (DN - 1)] = Float(dv)
+                w &+= 1
+                wet = tgt > wet ? min(tgt, wet + wStep) : max(tgt, wet - wStep)
+                pl[i] = Float(dl * (1 - wet) + yl * wet)
+                pr[i] = Float(dr * (1 - wet) + yr * wet)
             }
-            if exG > 1e-5 {
-                eL = bq(21, 0, bq(20, 0, rectify(2, bq(19, 0, l)))) * exG
-                eR = bq(21, 1, bq(20, 1, rectify(3, bq(19, 1, r)))) * exG
-            }
-            if bweG > 1e-5 {
-                wL = bq(25, 0, bq(24, 0, rectify(4, bq(23, 0, bq(22, 0, l))))) * bweG
-                wR = bq(25, 1, bq(24, 1, rectify(5, bq(23, 1, bq(22, 1, r))))) * bweG
-            }
-            oL = (oL + bL + eL + wL) * mk
-            oR = (oR + bR + eR + wR) * mk
-            // look-ahead peak limiter
-            let pk = max(abs(oL), abs(oR))
-            env += (pk - env) * (pk > env ? kA : kR)
-            var g = 1.0
-            if env > 0.7943 { // −2 dBFS
-                let over = 20 * log10(env) - thr
-                let gdb = -over * slope
-                if gdb < gMin { gMin = gdb }
-                g = pow(10, gdb / 20)
-            }
-            let yl = ldl[dp] * g * makeup, yr = ldl[L + dp] * g * makeup
-            ldl[dp] = oL; ldl[L + dp] = oR
-            dp += 1; if dp == L { dp = 0 }
-            // measurement rings
-            let k = w & (N - 1)
-            preL[k] = Float(xl); preR[k] = Float(xr); postL[k] = Float(yl); postR[k] = Float(yr)
-            let kl = w & (LN - 1)
-            lay[kl] = Float((bL + bR) * 0.5); lay[LN + kl] = Float((eL + eR) * 0.5); lay[2 * LN + kl] = Float((wL + wR) * 0.5)
-            w &+= 1
-            wet = tgt > wet ? min(tgt, wet + wStep) : max(tgt, wet - wStep)
-            pl[i] = Float(dl * (1 - wet) + yl * wet)
-            pr[i] = Float(dr * (1 - wet) + yr * wet)
+            start += n
         }
         wpos.pointee = w
         red.pointee = gMin
@@ -324,10 +414,23 @@ final class EnhanceBrain {
     private var mk = [1.0, 1.0], mkEst = [0.0, 0.0], mkN = [0, 0], tickN = [0, 0]
     private var lt: [[Double]?] = [nil, nil]
     private var lastW = [0, 0]
+    /** Ultra Max (drop boost + density) */
+    private var maxOn = false
+    // per deck: what enhApply keeps for the 50 ms ticks
+    private var bypass = [true, true]
+    private var notchMax = [[Double]](repeating: [Double](repeating: 0, count: 5), count: 2)
+    private var notchEx = [[Double]](repeating: [Double](repeating: 8, count: 5), count: 2)
+    private var punchBase = [0.0, 0.0], dropAmt = [0.0, 0.0]
+    private var dropS = [-100.0, -100.0], dropL = [-100.0, -100.0], dropNow = [0.0, 0.0]
+    private var fastW = [0, 0]
+    private var fastTimer: DispatchSourceTimer?
     // scratch
     private var bufL = [Float](repeating: 0, count: EnhDSP.ringN), bufR = [Float](repeating: 0, count: EnhDSP.ringN)
     private let win: [Float]
     private let fft: FFTSetup?
+    /** the resonance analyser (desktop rz: fftSize 4096 on the source, Blackman, no smoothing) */
+    private let winRz: [Float]
+    private let fftRz: FFTSetup?
     /** what the panel shows of one deck (desktop EnhReport + stability), every 0.5 s */
     struct Report: Equatable {
         var ready = false
@@ -357,14 +460,33 @@ final class EnhanceBrain {
             return Float(0.42 - 0.5 * cos(x) + 0.08 * cos(2 * x))
         }
         fft = vDSP_create_fftsetup(14, FFTRadix(kFFTRadix2))
+        winRz = (0..<4096).map { n in
+            let x = 2 * Double.pi * Double(n) / 4096
+            return Float(0.42 - 0.5 * cos(x) + 0.08 * cos(2 * x))
+        }
+        fftRz = vDSP_create_fftsetup(12, FFTRadix(kFFTRadix2))
     }
 
-    func configure(on: Bool, ultra u: Bool, strength s: Double) {
+    func configure(on: Bool, ultra u: Bool, max mx: Bool, strength s: Double) {
         q.async { [self] in
             let reset = on != enabled || u != ultra
-            enabled = on; ultra = u; strength = max(0, min(1, s))
+            let wasOn = enabled
+            enabled = on; ultra = u; maxOn = u && mx; strength = max(0, min(1, s))
             if reset { _ = js?.evaluateScript("rst()") }
-            for d in dsps { d.on.pointee = on ? 1 : 0 }
+            for (n, d) in dsps.enumerated() {
+                d.fade.pointee = 0.08
+                if on && !wasOn { newSong(n) } // the engine starts over: the untouched song until it has decided
+                d.on.pointee = on ? 1 : 0
+            }
+            if on && fastTimer == nil {
+                let t = DispatchSource.makeTimerSource(queue: q)
+                t.schedule(deadline: .now() + 0.05, repeating: 0.05)
+                t.setEventHandler { [weak self] in self?.fastTick() }
+                t.resume()
+                fastTimer = t
+            } else if !on, let t = fastTimer {
+                t.cancel(); fastTimer = nil
+            }
             if on && timer == nil {
                 if js == nil {
                     let c = JSContext()
@@ -435,8 +557,20 @@ final class EnhanceBrain {
         q.async { [self] in
             bpmConf[n] = c
             if id == ids[n] { return }
-            ids[n] = id; song[n] += 1; mkEst[n] = 0; mkN[n] = 0; tickN[n] = 0; lt[n] = nil; stabW[n] = 0
+            ids[n] = id; stabW[n] = 0
+            newSong(n)
         }
+    }
+
+    /** the desktop's enhNewSong: the untouched song (fade 60 ms) until the engine has decided, loudness match back to 1 */
+    private func newSong(_ n: Int) {
+        song[n] += 1; mkEst[n] = 0; mkN[n] = 0; tickN[n] = 0; lt[n] = nil; mk[n] = 1; dropL[n] = -100; dropNow[n] = 0
+        bypass[n] = true
+        guard n < dsps.count else { return }
+        let d = dsps[n]
+        d.fade.pointee = 0.06; d.byp.pointee = 1
+        for i in [EnhDSP.MUD, EnhDSP.MID, EnhDSP.ESS, EnhDSP.SPRES] { d.want[i] = 0 }
+        d.tau[EnhDSP.MK] = 0.08; d.want[EnhDSP.MK] = 1
     }
 
     private func copyRing(_ src: UnsafeMutablePointer<Float>, _ dst: inout [Float], end: Int) {
@@ -452,7 +586,8 @@ final class EnhanceBrain {
         copyRing(l, &bufL, end: end); copyRing(r, &bufR, end: end)
         let N = EnhDSP.ringN, sr = 44100.0
         let nWin = min(N, Int((sr * 0.5).rounded())), nK = min(N, Int((sr * 0.4).rounded())), from = N - nWin
-        var pk = 0.0, sL = 0.0, sR = 0.0, sLR = 0.0, mm = 0.0, ss = 0.0, lL = 0.0, lR = 0.0, l2L = 0.0, l2R = 0.0, cL = 0.0, cR = 0.0, cLR = 0.0
+        var pk = 0.0, sL = 0.0, sR = 0.0, sLR = 0.0, mm = 0.0, ss = 0.0
+        var lL = 0.0, lR = 0.0, l2L = 0.0, l2R = 0.0, cL = 0.0, cR = 0.0, cLR = 0.0
         let a = exp(-2 * Double.pi * 150 / sr)
         for i in from..<N {
             let l = Double(bufL[i]), r = Double(bufR[i])
@@ -485,7 +620,7 @@ final class EnhanceBrain {
         let pow = spectrum()
         let bark = EnhanceBrain.bands(pow, hz: sr / Double(EnhanceBrain.fftN))
         let sm = ((10 * log10((ss + 1e-12) / (mm + 1e-12))) * 10).rounded() / 10
-        return Side(bark: bark, ms: ms, raw: mm / Double(nWin), pk: pk, tp: tp, corr: corr, corrLo: corrLo, sm: sm, clip: clip, pow: pow)
+        return Side(bark: bark, ms: ms, raw: (mm + ss) / Double(nWin), pk: pk, tp: tp, corr: corr, corrLo: corrLo, sm: sm, clip: clip, pow: pow)
     }
 
     /** WebAudio AnalyserNode (fftSize 16384, no smoothing) of the newest samples in bufL/bufR, as power (|X| / N)² */
@@ -539,11 +674,15 @@ final class EnhanceBrain {
         }
         // loudness match on the same 400 ms block before and after (only blocks above −50 LUFS count)
         if pre.ms > 1e-5 && post.ms > 1e-9 {
-            let want = mk[n] * (pre.ms / post.ms).squareRoot()
+            // no make-up gain against the limiter while it works; a measured inter-sample overshoot wins over extra gain
+            let ratio = (pre.ms / post.ms).squareRoot()
+            let hi = d.red.pointee < -0.5 ? 1.0 : 1.25
+            let want = mk[n] * max(0.8, min(hi, ratio))
             mkN[n] += 1
             mkEst[n] = mkEst[n] != 0 ? mkEst[n] + (want - mkEst[n]) * (mkN[n] < 6 ? 0.5 : 0.15) : want
-            let m = max(0.25, min(2, mkEst[n]))
-            if abs(m - mk[n]) > 0.002 { mk[n] = m; d.want[26] = m }
+            if post.tp > 1 { mkEst[n] = min(mkEst[n], mk[n] * max(0.85, 0.985 / post.tp)) }
+            let m = max(0.5, min(1.4, mkEst[n]))
+            if abs(m - mk[n]) > 0.002 { mk[n] = m; d.tau[EnhDSP.MK] = 0.3; d.want[EnhDSP.MK] = m }
         }
         func sd(_ s: Side) -> [String: Any] {
             ["bark": s.bark, "ms": s.ms, "raw": s.raw, "pk": s.pk, "tp": s.tp, "corr": s.corr, "corrLo": s.corrLo, "sm": s.sm, "clip": s.clip]
@@ -553,15 +692,16 @@ final class EnhanceBrain {
                                 "mk": mk[n], "red": (d.red.pointee * 10).rounded() / 10]
         if tickN[n] % 4 == 0, let l = lt[n] {
             let hz = 44100.0 / Double(EnhanceBrain.fftN)
-            m["fine"] = ["cutoff": EnhanceBrain.cutoff(l, hz: hz), "res": EnhanceBrain.res(l, hz: hz).map { ["f": $0.f, "ex": $0.ex] }] as [String: Any]
+            m["fine"] = ["cutoff": EnhanceBrain.cutoff(l, hz: hz), "res": res(l, hz: hz)] as [String: Any]
         }
-        let opt: [String: Any] = ["mode": ultra ? "ultra" : "realtime", "strength": strength, "bpmConf": bpmConf[n], "stem": NSNull()]
+        let opt: [String: Any] = ["mode": ultra ? "ultra" : "realtime", "strength": strength, "bpmConf": bpmConf[n],
+                                  "maxMode": false, "boost": maxOn, "stem": NSNull()]
         guard let mj = try? JSONSerialization.data(withJSONObject: m), let oj = try? JSONSerialization.data(withJSONObject: opt),
               let ms = String(data: mj, encoding: .utf8), let os = String(data: oj, encoding: .utf8),
-              let res = js?.objectForKeyedSubscript("upd")?.call(withArguments: [n, ms, os])?.toString(),
-              let obj = (try? JSONSerialization.jsonObject(with: Data(res.utf8))) as? [String: Any],
+              let out = js?.objectForKeyedSubscript("upd")?.call(withArguments: [n, ms, os])?.toString(),
+              let obj = (try? JSONSerialization.jsonObject(with: Data(out.utf8))) as? [String: Any],
               let p = obj["p"] as? [String: Any] else { return }
-        apply(p, to: d)
+        apply(p, to: d, n)
         func dbl(_ k: String) -> Double { (obj[k] as? NSNumber)?.doubleValue ?? 0 }
         let ready = obj["ready"] as? Bool ?? false
         let c = dbl("c"), b = (obj["b"] as? NSNumber)?.doubleValue ?? 1
@@ -577,27 +717,147 @@ final class EnhanceBrain {
         onReport?(n, r)
     }
 
-    /** the desktop frame's enhApply: the same limits */
-    private func apply(_ p: [String: Any], to d: EnhDSP) {
+    /** the desktop frame's enhApply: the same limits and glide times */
+    private func apply(_ p: [String: Any], to d: EnhDSP, _ n: Int) {
         func num(_ x: Any?, _ a: Double, _ b: Double, _ def: Double) -> Double {
             guard let v = (x as? NSNumber)?.doubleValue, v.isFinite else { return def }
             return max(a, min(b, v))
         }
-        if let eq = p["eq"] as? [Any] { for i in 0..<10 { d.want[i] = num(i < eq.count ? eq[i] : nil, -12, 12, 0) } }
+        func set(_ i: Int, _ v: Double, _ t: Double) { d.tau[i] = t; d.want[i] = v }
+        let byp = (p["bypass"] as? Bool) ?? false
+        if byp != bypass[n] {
+            bypass[n] = byp
+            d.fade.pointee = 0.12; d.byp.pointee = byp ? 1 : 0
+        }
+        if let eq = p["eq"] as? [Any] { for i in 0..<10 { set(i, num(i < eq.count ? eq[i] : nil, -12, 12, 0), 1.0) } }
         if let no = p["notch"] as? [Any] {
-            for j in 0..<3 {
+            for j in 0..<5 {
+                let k = EnhDSP.NOTCH + j * 3
                 if j < no.count, let o = no[j] as? [String: Any] {
-                    d.want[10 + j * 3] = num(o["f"], 100, 10000, 1000); d.want[11 + j * 3] = num(o["q"], 1, 12, 6); d.want[12 + j * 3] = num(o["g"], -8, 0, 0)
-                } else { d.want[12 + j * 3] = 0 }
+                    set(k, num(o["f"], 100, 10000, 1000), 0.3); set(k + 1, num(o["q"], 1, 16, 6), 0.3)
+                    notchMax[n][j] = num(o["g"], -8, 0, 0); notchEx[n][j] = num(o["ex"], 2, 30, 8)
+                } else {
+                    notchMax[n][j] = 0; set(k + 2, 0, 1.0)
+                }
             }
         }
-        d.want[19] = num(p["bass"], 0, 2, 0); d.want[20] = num(p["ex"], 0, 2, 0); d.want[21] = num(p["bwe"], 0, 2, 0)
-        d.want[22] = num(p["exHp"], 1000, 8000, 3200)
-        d.want[23] = num(p["bweFc"], 6000, 20000, 16000)
-        d.want[24] = num(p["width"], -6, 6, 0)
-        let mono = num(p["monoHz"], 0, 200, 0)
-        d.want[25] = mono > 0 ? mono : 10
+        set(EnhDSP.BASS, num(p["bass"], 0, 2, 0), 0.5)
+        set(EnhDSP.EX, num(p["ex"], 0, 2, 0), 0.5)
+        set(EnhDSP.BWE, num(p["bwe"], 0, 2, 0), 0.5)
+        set(EnhDSP.EXHP, num(p["exHp"], 1000, 8000, 3200), 0.3)
+        set(EnhDSP.BWEFC, num(p["bweFc"], 6000, 20000, 16000), 0.3)
+        set(EnhDSP.WIDTH, num(p["width"], -6, 6, 0), 1.0)
+        set(EnhDSP.SLOW, num(p["sideLowDb"], -4, 0, 0), 1.0)
         d.os.pointee = (p["os"] as? String) == "4x" ? 4 : 2
+        punchBase[n] = num(p["punch"], 0, 0.8, 0)
+        set(EnhDSP.PUNCH, punchBase[n], 0.3)
+        // Ultra Max: drop boost + density, both scaled by the strength dial (desktop index.ts)
+        let s = maxOn && !byp ? strength : 0
+        set(EnhDSP.DENSB, 0.35 * s, 0.5); set(EnhDSP.DENSM, 0.22 * s, 0.5)
+        dropAmt[n] = s
+        let f = p["focus"] as? [String: Any] ?? [:]
+        set(EnhDSP.MID, num(f["mid"], 0, 3, 0), 0.06); set(EnhDSP.SPRES, num(f["side"], -1, 0, 0), 0.06)
+        set(EnhDSP.MUD, num(f["mud"], -3.2, 0, 0), 0.06); set(EnhDSP.ESS, num(f["ess"], -1.8, 0, 0), 0.06)
+    }
+
+    /** the desktop's resonance detection itself (preload.cjs enhRes, run in JavaScriptCore) */
+    private func res(_ pow: [Double], hz: Double) -> Any {
+        guard let pj = try? JSONSerialization.data(withJSONObject: pow), let ps = String(data: pj, encoding: .utf8),
+              let out = js?.objectForKeyedSubscript("res")?.call(withArguments: [ps, hz])?.toString(),
+              let r = try? JSONSerialization.jsonObject(with: Data(out.utf8)) else { return [Any]() }
+        return r
+    }
+
+    // ── every 50 ms (desktop enhDropTick + enhRingTick) ──
+    private var fastMove = [0.0, 0.0]
+
+    private func fastTick() {
+        guard enabled else { return }
+        let now = CACurrentMediaTime()
+        for n in 0..<dsps.count {
+            let d = dsps[n], end = d.wpos.pointee
+            let moved = end != fastW[n] && end >= EnhDSP.ringN
+            fastW[n] = end
+            if moved { fastMove[n] = now }
+            // paused / stopped (nothing rendered for a while): the drop boost lets go, like the desktop's paused video
+            let playing = now - fastMove[n] < 0.25
+            if !moved {
+                if !playing && dropNow[n] != 0 { dropNow[n] = 0; dropSet(n) }
+                continue
+            }
+            dropTick(n)
+            ringTick(n)
+        }
+    }
+
+    /** Ultra Max · drop boost: bass level over ~0.3 s against the last ~12 s */
+    private func dropTick(_ n: Int) {
+        if bypass[n] || !(dropAmt[n] > 0) {
+            if dropNow[n] != 0 { dropNow[n] = 0; dropSet(n) }
+            return
+        }
+        let d = dsps[n], N = EnhDSP.dropN
+        var e = 0.0
+        for i in 0..<N { let v = Double(d.drop[i]); e += v * v }
+        let db = 10 * log10(e / Double(N) + 1e-12)
+        if dropL[n] < -90 { dropL[n] = db; dropS[n] = db }
+        dropS[n] += (db - dropS[n]) * 0.16
+        dropL[n] += (db - dropL[n]) * 0.004
+        let want = max(0, min(1, (dropS[n] - dropL[n] - 1.5) / 4))
+        dropNow[n] += (want - dropNow[n]) * (want > dropNow[n] ? 0.35 : 0.03)
+        dropSet(n)
+    }
+
+    private func dropSet(_ n: Int) {
+        let d = dsps[n], x = dropNow[n] * dropAmt[n]
+        d.tau[EnhDSP.DROPLO] = 0.05; d.want[EnhDSP.DROPLO] = 2.5 * x
+        d.tau[EnhDSP.SDROP] = 0.05; d.want[EnhDSP.SDROP] = 1 + 0.3 * x
+        let pa = min(0.8, punchBase[n] * (1 + 0.6 * x) + 0.12 * x)
+        d.tau[EnhDSP.PUNCH] = 0.05; d.want[EnhDSP.PUNCH] = pa
+    }
+
+    /** resonances are cut while they ring: the short spectrum (4096) at each notch against its surroundings */
+    private func ringTick(_ n: Int) {
+        guard !bypass[n], notchMax[n].contains(where: { $0 < 0 }), let fftRz else { return }
+        let d = dsps[n], end = d.wpos.pointee, M = 4096, H = M / 2, R = EnhDSP.ringN
+        var x = [Float](repeating: 0, count: M)
+        for i in 0..<M {
+            let k = (end - M + i) & (R - 1)
+            x[i] = (d.preL[k] + d.preR[k]) * 0.5 * winRz[i]
+        }
+        var re = [Float](repeating: 0, count: H), im = [Float](repeating: 0, count: H)
+        re.withUnsafeMutableBufferPointer { rp in
+            im.withUnsafeMutableBufferPointer { ip in
+                var sc = DSPSplitComplex(realp: rp.baseAddress!, imagp: ip.baseAddress!)
+                x.withUnsafeBufferPointer { xp in
+                    xp.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: H) { vDSP_ctoz($0, 2, &sc, 1, vDSP_Length(H)) }
+                }
+                vDSP_fft_zrip(fftRz, &sc, 1, 12, FFTDirection(FFT_FORWARD))
+            }
+        }
+        // only ratios are used, so the scale does not matter
+        var pw = [Double](repeating: 0, count: H)
+        for k in 1..<H { pw[k] = Double(re[k]) * Double(re[k]) + Double(im[k]) * Double(im[k]) }
+        let hz = 44100.0 / Double(M)
+        for j in 0..<5 where notchMax[n][j] < 0 {
+            let kf = EnhDSP.NOTCH + j * 3
+            let fc = d.cur[kf], q = max(1e-4, d.cur[kf + 1])
+            let w = max(hz, fc / (2 * q))
+            let a = max(1, Int(floor(fc * 0.63 / hz))), b = min(H - 1, Int(ceil(fc * 1.59 / hz)))
+            if a > b { continue }
+            var nar = 0.0, nn = 0, bro = 0.0, bn = 0
+            for i in a...b {
+                let dist = abs(Double(i) * hz - fc)
+                if dist <= w { nar += pw[i]; nn += 1 } else if dist > 2 * w { bro += pw[i]; bn += 1 }
+            }
+            if nn == 0 || bn == 0 { continue }
+            let exS = 10 * log10((nar / Double(nn) + 1e-30) / (bro / Double(bn) + 1e-30))
+            let span = max(1.5, 0.8 * notchEx[n][j] - 1)
+            let amt = max(0, min(1, (exS - 1) / span))
+            let g = notchMax[n][j] * (0.3 + 0.7 * amt)
+            d.tau[kf + 2] = g < d.cur[kf + 2] ? 0.015 : 0.12
+            d.want[kf + 2] = g
+        }
     }
 
     // ── the frame's pure helpers (electron/preload.cjs, <enh-core>) ──
@@ -670,26 +930,6 @@ final class EnhanceBrain {
         }
         if best > 18 && lv(at + 300, min(top + 600, at + 3000)) < ref - 40 { return at }
         return 0
-    }
-
-    static func res(_ pow: [Double], hz: Double) -> [(f: Double, ex: Double)] {
-        let n = pow.count
-        var cum = [Double](repeating: 0, count: n + 1)
-        for i in 0..<n { cum[i + 1] = cum[i] + pow[i] }
-        func avg(_ f: Double, _ oct: Double) -> Double {
-            let a = max(1, Int(floor(f * Foundation.pow(2, -oct / 2) / hz))), b = min(n - 1, Int(ceil(f * Foundation.pow(2, oct / 2) / hz)))
-            return (cum[b + 1] - cum[a]) / Double(b - a + 1)
-        }
-        var out: [(f: Double, ex: Double)] = []
-        var prev = -1e9, prevF = 0.0, rising = false
-        var f = 200.0
-        while f <= 6000 {
-            let ex = 10 * log10((avg(f, 1.0 / 12) + 1e-30) / (avg(f, 0.5) + 1e-30))
-            if ex < prev && rising && prev > 6 { out.append((f: prevF.rounded(), ex: (prev * 10).rounded() / 10)) }
-            rising = ex > prev; prev = ex; prevF = f
-            f *= Foundation.pow(2, 1.0 / 48)
-        }
-        return Array(out.sorted { $0.ex > $1.ex }.prefix(3))
     }
 }
 

@@ -281,6 +281,8 @@ final class Deck {
 
     func applyVari() {
         vari.rate = Float(max(0.04, min(4, modeRate * v(.bridge) * v(.nudge) * v(.game))))
+        // the varispeed moves the pitch: Enhance's focus filters move with it (desktop: preservesPitch off)
+        enhDSP?.fr.pointee = Double(vari.rate)
     }
 
     func applySmart() {
@@ -372,8 +374,8 @@ final class LocalEngine {
     private var smartOn: Bool { (store?.settings.smartEq ?? true) && !(store?.settings.enhance ?? false) }
 
     /** AI Enhance on / off, Lite or Ultra, strength 0…1 */
-    func setEnhance(on: Bool, ultra: Bool, strength: Double) {
-        enhBrain.configure(on: on, ultra: ultra, strength: strength)
+    func setEnhance(on: Bool, ultra: Bool, max: Bool, strength: Double) {
+        enhBrain.configure(on: on, ultra: ultra, max: max, strength: strength)
         if !on { store?.enhLock = nil; EnhanceLive.shared.report = nil; EnhanceLive.shared.spec = nil }
         updateSmart()
     }

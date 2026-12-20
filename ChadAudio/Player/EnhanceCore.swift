@@ -137,7 +137,7 @@ function loudnessRange(blocks          , perShort = 6)         {
              
               
                                                                                                               
-                                                              
+                                        
   
                                             // realtime = "Lite" in the UI; Ultra = the same DSP, much stronger
 /** from the AI stem separation (vocals / drums / bass / rest) of this song */
@@ -154,7 +154,9 @@ function loudnessRange(blocks          , perShort = 6)         {
                                                                           
                      
   
-                                                        
+                                                                     
+/** a peak in the long-term spectrum: dB over its surroundings, measured Q, 0…1 how sure it is a musical note */
+                                                                      
                       
                        
                
@@ -165,15 +167,20 @@ function loudnessRange(blocks          , perShort = 6)         {
                
               
                 
-                                                                                            
+                                                                   
                 
-                 
+                    
                                                 
                   
                                                                                       
                  
+                                                                                                          
+                 
+                                                              
+                                                                  
+                   
   
-const NEUTRAL         = { eq: EQ.map(() => 0), notch: [], bass: 0, ex: 0, exHp: 3000, bwe: 0, bweFc: 16000, width: 0, monoHz: 0, os: '2x', demask: 0 };
+const NEUTRAL         = { eq: EQ.map(() => 0), notch: [], bass: 0, ex: 0, exHp: 3000, bwe: 0, bweFc: 16000, width: 0, sideLowDb: 0, os: '2x', demask: 0, punch: 0, bypass: true };
 
                                                                                            
                                                                 
@@ -235,7 +242,7 @@ class Decider {
           crestOut = 0;
           clips = 0;
           cutoff = 0;
-          res                              = [];
+          res        = [];
           devHist             = [];
           back = { eq: 1, layers: 1, width: 1 };
           p         = { ...NEUTRAL, eq: NEUTRAL.eq.slice() };
@@ -246,12 +253,12 @@ class Decider {
     this.tpMax = 0; this.tpOutMax = 0; this.corr = 1; this.corrLo = 1; this.corrOut = 1; this.sm = -30;
     this.crest = 0; this.crestOut = 0; this.clips = 0; this.cutoff = 0; this.res = []; this.devHist = [];
     this.back = { eq: 1, layers: 1, width: 1 };
-    // layer gains restart small (the closed loop finds the level again); the EQ glides over from where it is
-    this.p = { ...this.p, bass: 0, ex: 0, bwe: 0 };
+    this.p = { ...NEUTRAL, eq: NEUTRAL.eq.slice() };
+    this.last = null;
   }
   get report() { return this.last; }
 
-  update(m      , opt                                                                                 )         {
+  update(m      , opt                                                                                                                     )         {
     if (m.song !== this.song) { this.song = m.song; this.reset(); }
     const quiet = m.pre.ms < 1e-7;
     if (!quiet) {
@@ -277,12 +284,12 @@ class Decider {
     if (m.fine) { this.cutoff = m.fine.cutoff; this.res = m.fine.res; }
     const sec = this.n * 0.5;
     const ultra = opt.mode === 'ultra';
-    // Ultra goes much further: everything 2.64×, tighter tolerances, higher caps (QC below still backs off whatever makes it worse)
-    const st = Math.max(0, Math.min(1, opt.strength)) * (ultra ? 2.64 : 1);
-    const p         = { ...this.p, eq: this.p.eq.slice(), os: opt.mode === 'realtime' ? '2x' : '4x' };
+    const st = clamp(opt.strength, 0, 1) * (ultra ? 1.1 : 1) * (ultra && opt.boost ? 1.1 : 1); // Ultra: 10 % stronger, Ultra Max another 10 %
+    const p         = { ...NEUTRAL, bypass: false, eq: NEUTRAL.eq.slice(), os: ultra ? '4x' : '2x' };
 
     if (!this.lt || sec < 3) {
-      this.last = this.makeReport(false, p, [], [], 'analysing', { dev: [], has: [] }, { dev: [], has: [] });
+      this.p = { ...NEUTRAL, os: p.os };
+      this.last = this.makeReport(false, this.p, [], [], 'analysing', { dev: [], has: [] }, { dev: [], has: [] });
       return this.p;
     }
     const pre = deviation(this.lt), post = deviation(this.ltPost );
@@ -308,46 +315,82 @@ class Decider {
     const bassMusic = rhythmic && !dynamic && dev[0] > 1 && dev[1] > -1;
     const style = bassMusic ? 'bass' : dynamic ? 'dynamic' : rhythmic ? 'rhythmic' : 'calm';
     const gentle = dynamic || !rhythmic;
-    const kEq = (dynamic ? 0.25 : !rhythmic ? 0.3 : 0.45) * (st / 0.6) * conf * this.back.eq;
-    const capMul = Math.min(ultra ? 3 : 1.5, st / 0.6);
+    // Protect deliberate tonal tilt. Cut local build-up more than broad genre differences.
+    const drive = st * conf * this.back.eq;
+    const kEq = (dynamic ? .42 : !rhythmic ? .54 : .72) * (ultra ? 1.25 : .82) * drive;
+    const capMul = st * (ultra ? 1.16 : .9);
+    const pressure = clamp((10 - plr) / 4, 0, 1);
+    const clipped = this.clips > 3;
+    const space = (1 - .6 * pressure) * (clipped ? .5 : 1);
+    const bright = dev[8] > 2 || dev[9] > 3;
+    const round = (x        ) => Math.round(x * 10) / 10;
 
     // ── adaptive EQ ──
     p.eq = EQ.map((b, i) => {
-      let tolUp = b.tol * (ultra ? 0.6 : 1), tolDn = tolUp;
+      let tolUp = b.tol * (ultra ? .78 : 1), tolDn = tolUp;
       const low = i <= 2;
       if (low && (bassMusic || dynamic)) tolUp += 4; // big low end is intended there
       if (low && gentle) tolDn += 4; // acoustic / classical is naturally lighter down there
       if (i >= 8 && this.cutoff > 0 && this.cutoff < EQ[i].hi) tolDn += 30; // band above a codec low-pass: never boost hiss
+      const top = i >= 7; // bright tops are a style (pop, hyperpop, trap), not a fault: barely touch them downwards
+      if (top) tolUp += 3;
       let g = 0;
       if (dev[i] > tolUp) g = -(dev[i] - tolUp) * kEq;
       else if (dev[i] < -tolDn) g = (-dev[i] - tolDn) * kEq;
       if (!has[i]) g = 0;
-      const up = (gentle ? Math.min(b.up, 1.5) : b.up) * capMul, dn = b.dn * capMul;
-      return Math.round(clamp(g, dn, up) * 10) / 10;
+      const up = (gentle ? Math.min(b.up, 1.5) : b.up) * capMul * (1 - .3 * pressure);
+      const dn = (top ? -1.5 : b.dn) * capMul;
+      // The fundamental itself provides sub weight, avoiding the phase shift of a delayed parallel compressor.
+      if (ultra && i === 0 && has[0] && has[1] && dev[0] < -2 && !gentle && !bassMusic && dev[1] < 2)
+        g = Math.max(g, clamp((-dev[0] - 2) * .5, 0, 2.2) * drive * space);
+      return round(clamp(g, dn, up));
     });
     // ── resonance suppression: narrow, persistent peaks (from the frame's fine long-term spectrum) ──
+    // The frame cuts each one only while it rings (preload enhRingTick); this is the deepest cut. A peak that is a
+    // musical note (on the song's tuning grid, same note in other octaves) keeps a quarter of the cut at most.
     p.notch = this.res
-      .filter((r) => r.f >= (bassMusic ? 150 : 120) && r.f <= 8000 && r.ex > 6)
-      .slice(0, 3)
-      .map((r) => ({ f: r.f, q: clamp(r.f / Math.max(20, r.f * 0.12), 4, 9), g: Math.round(-Math.min(4, (r.ex - 5) * 0.6) * (st / 0.6) * conf * this.back.eq * 10) / 10 }));
+      .filter((r) => r.f >= (bassMusic ? 150 : 120) && r.f <= 9000 && r.ex > 4)
+      .slice(0, 5)
+      .map((r) => ({ f: r.f, q: clamp(r.q ?? 8.3, 2, 12), ex: r.ex,
+        g: Math.round(-Math.min(ultra ? 6 : 4, (r.ex - 2) * (ultra ? .85 : .55)) * (1 - .75 * clamp(r.mus ?? 0, 0, 1)) * drive * 10) / 10 }))
+      .filter((r) => r.g <= -.3);
 
     const total = m.post.raw; // per channel, like the layers (mono analysers)
-    const L = this.back.layers * conf;
+    const L = this.back.layers * conf * space * (ultra ? 1.2 : .68);
+    // F is the mono sum. Use the existing M/S filters for persistent centre masking.
+    // Share the correction budget with the global EQ so the two stages never double it.
+    const focus = drive * (ultra ? 1 : .45);
+    const mud = has[3] && has[5] ? clamp((dev[3] - dev[5] - 3) * .32, 0, 1.6) * focus : 0;
+    const mid = has[6] && has[7] && !bright && !clipped
+      ? clamp((-dev[6] - 2) * .36, 0, 1.5) * focus * (mud > .15 ? 1 : .65) : 0;
+    const ess = has[8] && has[7] && dev[7] > 0
+      ? clamp((dev[8] - 4) * .38, 0, 1.8) * focus : 0;
+    p.focus = { mud: round(-mud), mid: round(mid), side: round(this.sm > -16 ? -.45 * mid : 0), ess: round(-ess) };
+    p.eq[3] = round(p.eq[3] + Math.min(mud * .7, Math.max(0, -p.eq[3])));
+    p.eq[6] = round(p.eq[6] - Math.min(mid * .7, Math.max(0, p.eq[6])));
+    p.eq[8] = round(p.eq[8] + Math.min(ess * .7, Math.max(0, -p.eq[8])));
+    // Neighbouring bell filters overlap. Limit the combined correction in
+    // a three-band region, including the centre presence boost.
+    const summed = p.eq.map((g, i) => g + (i === 6 ? mid : i === 3 ? -mud : i === 8 ? -ess : 0));
+    p.eq = p.eq.map((g, i) => {
+      const nearby = [i - 1, i + 1].reduce((a, j) => a + Math.max(0, (summed[j] ?? 0) * Math.sign(g)), 0);
+      const budget = (ultra ? 3.6 : 2.6) * (this.tpMax > 1 ? .82 : 1);
+      return round(g * Math.min(1, budget / Math.max(.1, Math.abs(summed[i]) + nearby * .55)));
+    });
     // ── psychoacoustic bass: harmonics of the low bass (missing fundamental) when the low end is thin ──
     const thin = Math.max(-dev[0], -dev[1]) - (gentle ? 6 : 3);
     let bassT = 0;
-    if (has[1] && thin > 0 && !bassMusic) bassT = Math.pow(10, (-24 + Math.min(8, thin * 1.5)) / 10);
-    if (ultra && has[1] && !bassMusic) bassT = Math.max(bassT, Math.pow(10, -19.2 / 10)); // Ultra: clearly more weight in the low end
+    if (has[0] && has[1] && thin > 0 && !bassMusic && dev[1] < 2 && !clipped) bassT = Math.pow(10, (-29 + Math.min(6, thin)) / 10);
     if (opt.stem?.bassSub != null && opt.stem.bassSub > 0 && !bassMusic) bassT = Math.max(bassT, Math.pow(10, -24 / 10)); // the bass line lives in the sub: make it audible on small speakers
-    p.bass = layerGain(this.p.bass, m.layers.bass, total, bassT * st * L, ultra ? 2 : 1.2);
+    if (bright) bassT *= 0.3;
+    p.bass = layerGain(this.p.bass, m.layers.bass, total, bassT * st * L, (ultra ? .68 : .4) * st);
     // ── harmonic exciter: only for dull material, never on clipped / already bright / band-limited sound ──
     const dull = -dev[8] - EQ[8].tol;
-    const clipped = this.clips > 3;
     let exT = 0;
-    if (has[8] && dull > 0 && dev[6] < 1.5 && !clipped && !(this.cutoff > 0 && this.cutoff < 12000)) exT = Math.pow(10, (-34 + Math.min(6, dull * 1.5)) / 10);
-    if (ultra && has[8] && !clipped && dev[6] < 3) exT = Math.max(exT, Math.pow(10, -29.2 / 10)); // Ultra: clearly audible air / sparkle
+    if (has[8] && dull > 0 && !bright && dev[6] < 1.5 && !clipped && !(this.cutoff > 0 && this.cutoff < 12000))
+      exT = Math.pow(10, (-36 + Math.min(5, dull)) / 10);
     if (opt.stem?.drumsHigh != null && opt.stem.drumsHigh > 0.6) exT *= 0.5; // the highs are mostly cymbals: keep them calm
-    p.ex = layerGain(this.p.ex, m.layers.ex, total, exT * st * L, ultra ? 1.45 : 0.8);
+    p.ex = layerGain(this.p.ex, m.layers.ex, total, exT * st * L, (ultra ? .62 : .34) * st);
     p.exHp = 3200;
     // ── bandwidth extension: a lossy-codec low-pass (e.g. 16 kHz) is continued with harmonics of the octave below ──
     let bweT = 0;
@@ -357,33 +400,82 @@ class Decider {
       for (let i = Math.max(0, i0); i < Math.max(i0 + 1, i1); i++) below += this.ltPost [i] ?? 0;
       let all = 0;
       for (let i = 0; i < NB; i++) all += this.ltPost [i];
-      // the continued octave sits ~9 dB under the octave below it (natural spectral slope of music)
-      if (all > 0) bweT = (below / all) * Math.pow(10, -9 / 10);
+      // Keep synthesized air well below the source octave, with a second full-mix limit.
+      if (all > 0 && !bright) bweT = Math.min(.00035, (below / all) * .045);
       p.bweFc = Math.round(this.cutoff);
     }
-    p.bwe = layerGain(this.p.bwe, m.layers.bwe, total, bweT * st * L, ultra ? 2 : 1.5);
+    p.bwe = layerGain(this.p.bwe, m.layers.bwe, total, bweT * st * L, (ultra ? .8 : .45) * st);
     // ── stereo: widen only narrow mixes that have side content, narrow only over-wide / phasey ones ──
     let width = 0;
-    if (this.corr > 0.92 && this.sm > -24 && this.sm < -8) width = 1.5;
-    else if (this.corr < 0.2 || this.sm > -2) width = -1.5;
-    else if (ultra && this.corr > 0.5 && this.sm < -4) width = 3; // Ultra: clearly wider
-    p.width = Math.round(clamp(width * (st / 0.6) * conf * this.back.width, -6, 6) * 10) / 10;
-    // low end out of phase between the channels: sum it to mono (vinyl-style elliptic EQ)
-    p.monoHz = this.corrLo < 0.6 ? 110 : 0;
-    p.demask = ultra && opt.stem ? Math.min(1, st) : 0;
+    if (this.corr < .2 || this.sm > -2) width = -clamp((.3 - this.corr) * 5, .6, 2.6);
+    else if (this.corr > .86 && this.sm > -26 && this.sm < -8)
+      width = clamp((this.corr - .86) * 22, 0, ultra ? 2.8 : 1.4) * (bright ? .5 : 1);
+    // A negative correction must stay engaged while the input is phasey.
+    p.width = round(width * st * conf * (width > 0 ? this.back.width : 1));
+    // A full high-pass rotated the phase even above the bass range. A shelf
+    // attenuates only the amount needed and is transparent at 0 dB.
+    p.sideLowDb = round(-clamp((.62 - this.corrLo) * 5, 0, ultra ? 4 : 2.5) * st * conf);
+    p.demask = ultra && opt.stem ? st : 0;
+    p.punch = round((ultra ? .5 : .22) * clamp(1.6 - this.tpMax, .2, 1) * st * conf * space * this.back.layers * clamp((plr - 7) / 5, 0, 1));
+
+    // ── high-quality source: nothing to do, everything stays neutral ──
+    const pristine = !Object.values(p.focus).some(v => Math.abs(v) >= .3) && !p.eq.some((g) => Math.abs(g) >= 0.3) && !p.notch.length && bassT === 0 && exT === 0 && bweT === 0 && !p.width && !p.sideLowDb && !(p.demask > 0) && !clipped;
+
+    // Ultra's upper range adds a listening contour after corrective EQ. Detect
+    // pristine inputs first, so the contour cannot trigger its own activation.
+    if (ultra && !opt.maxMode && !pristine && st > 0) {
+      // Preserve the lower half of the dial. At full strength double the
+      // contour in dB, with independent headroom and correlation limits.
+      const extra = clamp(2 * st - 1, 0, 1);
+      const boost = 1 + extra * extra * (3 - 2 * extra);
+      const amount = st * (.55 + .45 * st) * conf * boost;
+      const room = amount * this.back.eq * (clipped ? .45 : 1 - .22 * pressure);
+      // Retain the corrective EQ ceiling for phase-sensitive material.
+      const ceiling = this.corr < .2 || this.sm > -2 ? 3.6 : 5.3;
+      const lift = (i        , db        , cap        ) => {
+        if (has[i] && p.eq[i] >= 0)
+          p.eq[i] = round(Math.min(ceiling, cap * Math.min(boost, 1.55), p.eq[i] + db * room * clamp((3 - dev[i]) / 3, 0, 1)));
+      };
+      // Put weight on the kick when the sub is already strong. Keep the two
+      // overlapping bells within a shared budget on small and full-range mixes.
+      if (has[0] && has[1] && !clipped) {
+        lift(0, bassMusic ? .5 : 2.4, 3.2);
+        lift(1, bassMusic ? 1.65 : 2.1, 3.2);
+        // On bass-heavy drops leave the sub alone and bring out the body
+        // of a thin kick instead. Do not stack another bell on a boosted bass.
+        if (p.eq[1] < .6 && dev[2] < -1 && dev[3] < 2) lift(2, 1.8, 2.4);
+        const low = Math.max(0, p.eq[0]) + Math.max(0, p.eq[1]);
+        const limit = 3.8 + (boost - 1) * (3.8 - 1.8 * pressure) * this.back.layers;
+        if (low > limit) for (const i of [0, 1]) p.eq[i] = round(p.eq[i] * limit / low);
+      }
+      // Carve low-mid build-up and bring the centre forward without adding
+      // more edge to bright vocals or boosting frequencies above the codec cutoff.
+      if (has[3] && dev[3] > -2 && p.eq[3] <= 0)
+        p.focus.mud = round(Math.max(-1.6 * boost, p.focus.mud - room * clamp((dev[3] + 2) * .55, 0, 1.3)));
+      if (!bright && !clipped) {
+        if (has[6] && dev[7] < 2 && p.eq[6] < 1)
+          p.focus.mid = round(Math.min(1.5 * boost, p.focus.mid + room * clamp(1.35 - dev[6] * .6, 0, 1.35)));
+        if (!this.cutoff || this.cutoff >= 16500) lift(9, 2.6, 3.4);
+        if (dev[8] < -2 && dev[7] < 1 && p.eq[9] < 2 && (!this.cutoff || this.cutoff >= 12000))
+          lift(8, 1.6, 2.5);
+      }
+      if (p.width >= 0 && this.sm > -25 && this.sm < -4 && this.corr > .35) {
+        const stereo = clamp((this.corr - .35) / .32, 0, 1) * clamp((-this.sm - 4) / 4, 0, 1);
+        p.width = round(Math.min(3.6 + 2.4 * (boost - 1), p.width + stereo * amount * this.back.width * (bright ? 1.3 : 2.8)));
+      }
+      if (!clipped && plr > 7)
+        p.punch = round(Math.min(.5 + .3 * (boost - 1), p.punch + .28 * amount * space * this.back.layers * clamp((plr - 7) / 4, 0, 1)));
+    }
 
     // ── quality control: the measured OUTPUT is compared with the input; anything that made it worse backs off ──
     const errPre = balanceError(pre.dev, pre.has), errPost = balanceError(post.dev, post.has);
     const eqActive = p.eq.some((g) => Math.abs(g) > 0.5);
     if (sec > 12 && eqActive && errPost > errPre + 0.15) this.back.eq = Math.max(0.3, this.back.eq * 0.9);
     else this.back.eq = Math.min(1, this.back.eq + 0.01);
-    if (sec > 8 && this.crestOut < this.crest - 1.2) this.back.layers = Math.max(0.2, this.back.layers * 0.85);
+    if (sec > 8 && (this.crestOut < this.crest - 1.2 || m.red < -2 || m.post.tp > Math.max(1, m.pre.tp * 1.04))) this.back.layers = Math.max(0.2, this.back.layers * 0.85);
     else this.back.layers = Math.min(1, this.back.layers + 0.01);
-    if (sec > 8 && (this.corrOut < 0.15 || this.corrOut < this.corr - 0.15)) this.back.width = Math.max(0, this.back.width * 0.8);
+    if (sec > 8 && p.width > 0 && (this.corrOut < 0.15 || this.corrOut < this.corr - 0.12)) this.back.width = Math.max(0, this.back.width * 0.8);
     else this.back.width = Math.min(1, this.back.width + 0.01);
-
-    // ── high-quality source: nothing to do, everything stays neutral ──
-    const pristine = !p.eq.some((g) => Math.abs(g) >= 0.3) && !p.notch.length && bassT === 0 && exT === 0 && bweT === 0 && width === 0 && !p.monoHz && !(p.demask > 0) && !clipped;
 
     const problems            = [];
     if (this.cutoff > 0 && this.cutoff < 18500) problems.push({ id: 'cutoff', text: 'Bandbreite endet bei {f} kHz (verlustbehaftete Kompression)', vars: { f: (this.cutoff / 1000).toFixed(1) } });
@@ -402,6 +494,8 @@ class Decider {
     if (opt.stem && opt.stem.masked > 0.15) problems.push({ id: 'mask', text: 'Gesang wird in {v} % der Stellen überdeckt (KI-Analyse)', vars: { v: Math.round(opt.stem.masked * 100) } });
 
     const techs         = [];
+    if (!pristine && st > 0 && Object.values(p.focus).some(v => Math.abs(v) >= .3))
+      techs.push({ id: 'focus', name: 'M/S-Fokus', amount: Math.max(...Object.values(p.focus).map(Math.abs)).toFixed(1) + ' dB' });
     const eqMax = p.eq.reduce((a, g) => Math.max(a, Math.abs(g)), 0);
     if (eqMax >= 0.3) techs.push({ id: 'eq', name: 'Adaptiver EQ', amount: `±${eqMax.toFixed(1)} dB` });
     if (p.notch.length) techs.push({ id: 'res', name: 'Resonanz-Unterdrückung', amount: p.notch.map((n) => `${Math.round(n.f)} Hz ${n.g} dB`).join(' · ') });
@@ -409,11 +503,12 @@ class Decider {
     if (exT > 0) techs.push({ id: 'ex', name: 'Harmonic Exciter', amount: `${lg(m.layers.ex / Math.max(1e-12, total)).toFixed(0)} dB` });
     if (bweT > 0) techs.push({ id: 'bwe', name: 'Bandbreiten-Erweiterung (DSP)', amount: `ab ${(p.bweFc / 1000).toFixed(1)} kHz` });
     if (p.width) techs.push({ id: 'width', name: 'Stereo-Breite (M/S)', amount: `${p.width > 0 ? '+' : ''}${p.width} dB Side` });
-    if (p.monoHz) techs.push({ id: 'mono', name: 'Mono-Bass (Phasenschutz)', amount: `< ${p.monoHz} Hz` });
+    if (p.sideLowDb) techs.push({ id: 'mono', name: 'Bass-Phasenschutz', amount: `${p.sideLowDb} dB Side` });
     if (p.demask > 0) techs.push({ id: 'demask', name: 'KI-De-Masking + De-Essing', amount: opt.stem .model });
     techs.push({ id: 'loud', name: 'Lautheitsabgleich + Peak-Schutz', amount: `${lg(m.mk * m.mk).toFixed(1)} dB · ${m.red.toFixed(1)} dB` });
 
-    this.p = pristine ? { ...NEUTRAL, os: p.os, eq: NEUTRAL.eq.slice(), exHp: p.exHp, bweFc: p.bweFc } : p;
+    if (pristine || st === 0) techs.length = 0;
+    this.p = pristine || st === 0 ? { ...NEUTRAL, os: p.os, eq: NEUTRAL.eq.slice(), exHp: p.exHp, bweFc: p.bweFc } : p;
     this.last = this.makeReport(true, this.p, problems, techs, style, pre, post, conf, pristine, lI, lra, plr, errPre, errPost, m);
     return this.p;
   }
@@ -437,6 +532,160 @@ class Decider {
   }
 }
 
+// <enh-core> pure helpers (no closure state) – extracted and unit-tested by src/lib/enhance/enhance.test.mjs
+  /** windowed-sinc FIR for 4× upsampling (12 taps per phase, Kaiser-ish window) – true peak per ITU-R BS.1770-4 annex 2 */
+  const ENH_TP = (() => {
+    const taps = 12, ph = 4, h = [];
+    for (let p = 0; p < ph; p++) {
+      const row = [];
+      for (let k = 0; k < taps; k++) {
+        const x = k - taps / 2 + 1 - p / ph;
+        const s = x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x);
+        const w = 0.5 + 0.5 * Math.cos((Math.PI * x) / (taps / 2 + 1));
+        row.push(s * w);
+      }
+      const sum = row.reduce((a, b) => a + b, 0);
+      h.push(row.map((v) => v / sum));
+    }
+    return h;
+  })();
+  /** highest absolute value of the 4× oversampled signal x[from … to) */
+  function enhTruePeak(x, from, to) {
+    let pk = 0;
+    const taps = ENH_TP[0].length, half = taps / 2 - 1;
+    for (let i = Math.max(from, half); i < Math.min(to, x.length - taps / 2); i++) {
+      const a0 = x[i]; const a = a0 < 0 ? -a0 : a0; if (a > pk) pk = a;
+      for (let p = 1; p < 4; p++) {
+        const h = ENH_TP[p];
+        let s = 0;
+        for (let k = 0; k < taps; k++) s += h[k] * x[i - half + k];
+        const b = s < 0 ? -s : s;
+        if (b > pk) pk = b;
+      }
+    }
+    return pk;
+  }
+  /** runs of ≥ 3 samples stuck at (almost) the same value near full scale */
+  function enhClipRuns(x, from, to) {
+    let runs = 0, n = 0;
+    for (let i = from + 1; i < to; i++) {
+      const a = x[i] < 0 ? -x[i] : x[i];
+      if (a > 0.89 && Math.abs(x[i] - x[i - 1]) < 1e-4) { if (++n === 2) runs++; } else n = 0;
+    }
+    return runs;
+  }
+  /** power per analysis band from an analyser's dB spectrum */
+  function enhBands(db, hz, edges) {
+    const out = new Array(edges.length - 1).fill(0);
+    let b = 0;
+    for (let i = 1; i < db.length; i++) {
+      const f = i * hz;
+      if (f < edges[0]) continue;
+      while (b < out.length && f >= edges[b + 1]) b++;
+      if (b >= out.length) break;
+      out[b] += Math.pow(10, db[i] / 10);
+    }
+    return out;
+  }
+  /** lossy-codec low-pass: a sharp drop (> 18 dB within ~1.2 kHz) above 9 kHz with almost nothing behind it → Hz, else 0 */
+  function enhCutoff(pow, hz) {
+    const n = pow.length;
+    const lv = (f0, f1) => { const a = Math.max(1, Math.round(f0 / hz)), b = Math.min(n - 1, Math.round(f1 / hz)); let s = 0; for (let i = a; i <= b; i++) s += pow[i]; return 10 * Math.log10(s / Math.max(1, b - a + 1) + 1e-30); };
+    const ref = lv(2000, 8000), top = Math.min(20500, (n - 1) * hz - 700);
+    let best = 0, at = 0;
+    for (let f = 9000; f <= top; f += 100) {
+      const d = lv(f - 600, f) - lv(f, f + 600);
+      if (d > best) { best = d; at = f; }
+    }
+    if (best > 18 && lv(at + 300, Math.min(top + 600, at + 3000)) < ref - 40) return at;
+    return 0;
+  }
+  /** resonances 150 Hz – 9 kHz in the long-term spectrum: narrow peaks (1/48 oct) over their surroundings (2/3 oct), dB.
+   *  q from the measured −3 dB width. mus 0…1 = how sure the peak is a musical note and not a resonance: a note sits on
+   *  the song's own tuning grid AND its pitch class shows up in other octaves too (harmonics 2f, 4f …, bass and melody);
+   *  a body / room / mic resonance is one isolated frequency, anywhere between the notes. Very strong peaks count as
+   *  resonances either way. Ported 1:1 to src/lib/enhance/neural.ts (findResonances) – a test keeps both equal. */
+  function enhRes(pow, hz) {
+    const n = pow.length, cum = new Float64Array(n + 1);
+    for (let i = 0; i < n; i++) cum[i + 1] = cum[i] + pow[i];
+    const avg = (f, oct) => {
+      const lo = Math.min(f * Math.pow(2, -oct / 2), f - 1.5 * hz), hi = Math.max(f * Math.pow(2, oct / 2), f + 1.5 * hz);
+      const a = Math.max(1, Math.floor(lo / hz)), b = Math.min(n - 1, Math.ceil(hi / hz));
+      return (cum[b + 1] - cum[a]) / (b - a + 1);
+    };
+    const STEP = Math.pow(2, 1 / 96), top = Math.min(9000, ((n - 2) * hz) / 1.3), fs = [], ex = [];
+    for (let f = 100; f <= top; f *= STEP) { fs.push(f); ex.push(10 * Math.log10((avg(f, 1 / 48) + 1e-30) / (avg(f, 2 / 3) + 1e-30))); }
+    const peaks = [];
+    for (let i = 1; i < ex.length - 1; i++) if (ex[i] > 2 && ex[i] >= ex[i - 1] && ex[i] > ex[i + 1]) {
+      const d = ex[i - 1] - 2 * ex[i] + ex[i + 1], o = d < 0 ? Math.max(-0.5, Math.min(0.5, (0.5 * (ex[i - 1] - ex[i + 1])) / d)) : 0;
+      // the 1/48-oct view is wider than a sharp peak: take the exact frequency from the strongest bin (parabolic)
+      const fg = fs[i] * Math.pow(STEP, o), lo = Math.max(1, Math.floor(fg / Math.pow(2, 1 / 24) / hz)), hi = Math.min(n - 2, Math.ceil((fg * Math.pow(2, 1 / 24)) / hz));
+      let m = lo;
+      for (let j = lo + 1; j <= hi; j++) if (pow[j] > pow[m]) m = j;
+      const y0 = Math.log(pow[m - 1] + 1e-30), y1 = Math.log(pow[m] + 1e-30), y2 = Math.log(pow[m + 1] + 1e-30), dd = y0 - 2 * y1 + y2;
+      const f = (m + (dd < 0 ? Math.max(-0.5, Math.min(0.5, (0.5 * (y0 - y2)) / dd)) : 0)) * hz;
+      const twin = peaks.findIndex((q) => Math.abs(Math.log2(q.f / f)) < 1 / 24); // one peak seen twice
+      if (twin < 0) peaks.push({ i, f, ex: ex[i] }); else if (ex[i] > peaks[twin].ex) peaks[twin] = { i, f, ex: ex[i] };
+    }
+    // the song's tuning (cents off A = 440): circular mean of all tonal peaks – 432 Hz songs keep their notes
+    const cents = (f) => 1200 * Math.log2(f / 440);
+    let sx = 0, sy = 0;
+    for (const q of peaks) { const w = Math.min(q.ex, 12), a = (2 * Math.PI * cents(q.f)) / 100; sx += w * Math.cos(a); sy += w * Math.sin(a); }
+    const tune = sx || sy ? (Math.atan2(sy, sx) / (2 * Math.PI)) * 100 : 0;
+    const semi = (f) => (cents(f) - tune) / 100, off = (f) => Math.abs(semi(f) - Math.round(semi(f))) * 100;
+    const pc = (f) => ((Math.round(semi(f)) % 12) + 12) % 12;
+    const out = [];
+    for (const r of peaks) {
+      if (r.ex <= 6 || r.f < 150) continue;
+      let a = r.i, b = r.i;
+      while (a > 0 && ex[a - 1] > r.ex - 3) a--;
+      while (b < ex.length - 1 && ex[b + 1] > r.ex - 3) b++;
+      const bw = fs[b] * Math.sqrt(STEP) - fs[a] / Math.sqrt(STEP);
+      let other = 0; // the same pitch class, on the grid, at least half an octave away
+      for (const q of peaks) if (off(q.f) < 30 && pc(q.f) === pc(r.f) && Math.abs(cents(q.f) - cents(r.f)) > 600) other += Math.min(q.ex, 12);
+      const grid = Math.max(0, Math.min(1, (35 - off(r.f)) / 20));
+      const mus = grid * Math.max(0, Math.min(1, other / 14)) * Math.max(0, Math.min(1, (16 - r.ex) / 4));
+      out.push({ f: Math.round(r.f), ex: Math.round(r.ex * 10) / 10, q: Math.round(Math.max(3, Math.min(12, r.f / Math.max(bw, 1e-9))) * 10) / 10, mus: Math.round(mus * 100) / 100 });
+    }
+    // ── resonance bumps: body, box, nasal, harsh – Q 2…10, wider than a note. Floor = the deepest bin within
+    //    ±1/24 oct (the valley between the notes) over the median floor within ±1 oct: a note never lifts the
+    //    valleys, a resonance lifts them too. ──
+    const G = Math.pow(2, 1 / 48), gf = [];
+    for (let f = 60; f <= Math.min(13500, ((n - 2) * hz) / 1.03); f *= G) gf.push(f);
+    const m = gf.length, F = new Float64Array(m), E = new Float64Array(m), win = [];
+    for (let k = 0; k < m; k++) {
+      const c = gf[k] / hz, a = Math.max(1, Math.floor(Math.min(c * 0.9715, c - 2))), b = Math.min(n - 1, Math.ceil(Math.max(c * 1.0293, c + 2)));
+      let lo = Infinity;
+      for (let i = a; i <= b; i++) if (pow[i] < lo) lo = pow[i];
+      F[k] = 10 * Math.log10(lo + 1e-30);
+    }
+    for (let k = 0; k < m; k++) {
+      win.length = 0;
+      for (let j = Math.max(0, k - 48); j <= Math.min(m - 1, k + 48); j++) win.push(F[j]);
+      win.sort((a, b) => a - b);
+      E[k] = F[k] - win[win.length >> 1];
+    }
+    for (let k = 1; k < m - 1; k++) {
+      const e = E[k], f = gf[k];
+      if (e <= 4.5 || f < Math.max(300, 110 * hz) || f > 9000 || e < E[k - 1] || e <= E[k + 1]) continue;
+      let a = k, b = k;
+      while (a > 0 && E[a - 1] > e / 2) a--;
+      while (b < m - 1 && E[b + 1] > e / 2) b++;
+      // below ~110 bins the window holds too few bins to find a valley between notes
+      const bwOct = ((b - a + 1) / 48), q = 1 / (Math.pow(2, bwOct / 2) - Math.pow(2, -bwOct / 2));
+      // notes on the grid (with their octaves) inside the bump make it partly musical
+      let tonal = 0;
+      for (const p of peaks) if (p.f >= gf[a] && p.f <= gf[b] && off(p.f) < 30 && peaks.some((o) => pc(o.f) === pc(p.f) && off(o.f) < 30 && Math.abs(cents(o.f) - cents(p.f)) > 600)) tonal += Math.min(p.ex, 12);
+      const mus = 0.3 * Math.max(0, Math.min(1, tonal / 30));
+      const near = out.findIndex((o) => Math.abs(Math.log2(o.f / f)) < 1 / 24);
+      if (near >= 0 && out[near].mus < 0.3 && out[near].ex >= e) continue;
+      if (near >= 0) out.splice(near, 1);
+      out.push({ f: Math.round(f), ex: Math.round(e * 10) / 10, q: Math.round(Math.max(2, Math.min(10, q)) * 10) / 10, mus: Math.round(mus * 100) / 100 });
+    }
+    return out.sort((x, y) => y.ex * (1 - 0.6 * y.mus) - x.ex * (1 - 0.6 * x.mus)).slice(0, 5);
+  }
+  
+function res(a, hz) { return JSON.stringify(enhRes(JSON.parse(a), hz)); }
 var D = [new Decider(), new Decider()];
 function upd(n, m, o) {
   var p = D[n].update(JSON.parse(m), JSON.parse(o)), r = D[n].report;

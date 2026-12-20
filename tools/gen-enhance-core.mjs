@@ -10,7 +10,14 @@ const src = fs.readFileSync(path.join(root, 'src/lib/enhance/core.ts'), 'utf8');
 // Node's own type stripping; the exports become plain top-level declarations
 const js = stripTypeScriptTypes(src, { mode: 'strip' }).replace(/^export (?=const|function|class|let)/gm, '').replace(/^export type .*$/gm, '');
 if (/^\s*(export|import)\b/m.test(js)) throw new Error('module syntax left in core.ts');
+// the frame's pure helpers too (resonance detection etc.), so iOS finds exactly the same resonances
+const pre = fs.readFileSync(path.join(root, 'electron/preload.cjs'), 'utf8');
+const a = pre.indexOf('// <enh-core>'), b = pre.indexOf('// </enh-core>');
+if (a < 0 || b < a) throw new Error('enh-core markers not found in preload.cjs');
+const frame = pre.slice(a, b);
 const glue = `
+${frame}
+function res(a, hz) { return JSON.stringify(enhRes(JSON.parse(a), hz)); }
 var D = [new Decider(), new Decider()];
 function upd(n, m, o) {
   var p = D[n].update(JSON.parse(m), JSON.parse(o)), r = D[n].report;

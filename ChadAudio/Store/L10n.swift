@@ -24,6 +24,7 @@ func L(_ de: String, _ vars: [String: Any] = [:]) -> String {
 
 private let EN: [String: String] = [
     "Game-Statistik": "Game stats",
+    "Ultra-Optionen": "Ultra options",
     "Jeden Tag neu aus Songs, die zu dir passen": "New every day, from songs that fit you",
     "Neu mixen": "Mix again",
     "Mixt …": "Mixing …",
