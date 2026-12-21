@@ -9,7 +9,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.0.0"
+    MARKETING_VERSION: "2.0.1"
     CURRENT_PROJECT_VERSION: "2"
 targets:
   ChadAudio:
@@ -17,6 +17,10 @@ targets:
     platform: iOS
     sources:
       - path: ChadAudio
+      - path: Shared
+    dependencies:
+      # the Live Activity (Dynamic Island with the mode buttons), embedded in the app
+      - target: ChadAudioLive
     settings:
       base:
         PRODUCT_NAME: ChadAudio
@@ -32,3 +36,26 @@ targets:
         CODE_SIGN_IDENTITY: ""
         DEVELOPMENT_TEAM: ""
     scheme: {}
+  ChadAudioLive:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: LiveWidget
+      - path: Shared
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: ActivityKit.framework
+    settings:
+      base:
+        PRODUCT_NAME: ChadAudioLive
+        PRODUCT_BUNDLE_IDENTIFIER: com.chadaudio.ios.live
+        INFOPLIST_FILE: Support/LiveInfo.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
+        ENABLE_PREVIEWS: NO
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
+        DEVELOPMENT_TEAM: ""

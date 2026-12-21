@@ -55,6 +55,8 @@ struct Lyrics {
     var plain: String?
     var source: String
     var match: String
+    /** length of the audio the synced lyrics were made on (s) */
+    var length: Double? = nil
 }
 
 enum PlayMode: String, Codable, CaseIterable, Identifiable {
@@ -134,11 +136,15 @@ struct Settings: Codable, Equatable {
     var bgReact: Double = 50
     /** Pro: AI transition between downloaded songs (tempo matched, on the beat – like the desktop) */
     var aiTransition: Bool = true
+    /** Pro: which AI transition runs – 2 (strategy mix) or 3 (song maps: phrase blend, cut, echo, vocal handover) */
+    var transitionVersion: Int = 3
     /** Pro: 8D audio on downloaded songs */
     var eightD: Bool = false
     /** Pro: distortion on downloaded songs (tap the button) and how much (long press, 0.05 … 1) */
     var distortion: Bool = false
     var distAmount: Double = 0.4
+    /** one player on the lock screen: the Live Activity (mode, 8D, BP) instead of Apple's player next to it */
+    var onePlayer: Bool = true
     /** Low Performance Mode: background effects at 24 fps instead of 60 (saves battery on older iPhones) */
     var lowPerf: Bool = false
     /** lyrics game: "classic" (tap the words) | "keys" (four keys, the words fall down onto them) */
@@ -151,6 +157,12 @@ struct Settings: Codable, Equatable {
     var autoCleanSearched: Bool = true
     /** Pro: Intelligent Mixing Engine – adaptive EQ per song */
     var smartEq: Bool = true
+    /** Pro: AI Enhance on downloaded songs (the desktop's engine) – Lite ("realtime") or Ultra, strength 0…100 */
+    var enhance: Bool = false
+    var enhMode: String = "realtime"
+    var enhStrength: Double = 60
+    /** Ultra Max: drop boost, punch, de-esser, saturation, concert hall (desktop ultraMax) */
+    var ultraMax: Bool = false
     /** Pro: a riser climbs into the AI transition and stops when the new song takes over */
     var riser: Bool = true
     /** hearing profiles, one per pair of headphones (key = the device's id) */
@@ -186,15 +198,21 @@ struct Settings: Codable, Equatable {
         lyricsCinema = (try? c.decodeIfPresent(Bool.self, forKey: .lyricsCinema)) ?? d.lyricsCinema
         bgReact = (try? c.decodeIfPresent(Double.self, forKey: .bgReact)) ?? d.bgReact
         aiTransition = (try? c.decodeIfPresent(Bool.self, forKey: .aiTransition)) ?? d.aiTransition
+        transitionVersion = (try? c.decodeIfPresent(Int.self, forKey: .transitionVersion)) ?? d.transitionVersion
         eightD = (try? c.decodeIfPresent(Bool.self, forKey: .eightD)) ?? d.eightD
         distortion = (try? c.decodeIfPresent(Bool.self, forKey: .distortion)) ?? d.distortion
         distAmount = (try? c.decodeIfPresent(Double.self, forKey: .distAmount)) ?? d.distAmount
+        onePlayer = (try? c.decodeIfPresent(Bool.self, forKey: .onePlayer)) ?? d.onePlayer
         lowPerf = (try? c.decodeIfPresent(Bool.self, forKey: .lowPerf)) ?? d.lowPerf
         gameOffset = (try? c.decodeIfPresent(Int.self, forKey: .gameOffset)) ?? d.gameOffset
         gameMode = (try? c.decodeIfPresent(String.self, forKey: .gameMode)) ?? d.gameMode
         design = (try? c.decodeIfPresent(String.self, forKey: .design)) ?? d.design
         autoCleanSearched = (try? c.decodeIfPresent(Bool.self, forKey: .autoCleanSearched)) ?? d.autoCleanSearched
         smartEq = (try? c.decodeIfPresent(Bool.self, forKey: .smartEq)) ?? d.smartEq
+        enhance = (try? c.decodeIfPresent(Bool.self, forKey: .enhance)) ?? d.enhance
+        enhMode = (try? c.decodeIfPresent(String.self, forKey: .enhMode)) ?? d.enhMode
+        enhStrength = (try? c.decodeIfPresent(Double.self, forKey: .enhStrength)) ?? d.enhStrength
+        ultraMax = (try? c.decodeIfPresent(Bool.self, forKey: .ultraMax)) ?? d.ultraMax
         riser = (try? c.decodeIfPresent(Bool.self, forKey: .riser)) ?? d.riser
         hearing = (try? c.decodeIfPresent([String: HearingProfile].self, forKey: .hearing)) ?? d.hearing
         hearingOn = (try? c.decodeIfPresent(Bool.self, forKey: .hearingOn)) ?? d.hearingOn

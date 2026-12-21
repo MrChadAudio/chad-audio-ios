@@ -129,7 +129,7 @@ private struct BurstCanvas: View {
     }
 }
 
-private extension View {
+extension View {
     /** one burst every time `trigger` changes */
     func burst<T: Equatable>(_ trigger: T, color: Color, radius: CGFloat, sparks: Bool = true, duration: Double = 0.75) -> some View {
         overlay {
@@ -158,14 +158,25 @@ enum FxMetrics {
 
 struct FxRow: View {
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row(compact: false)
+            row(compact: true)
+        }
+        .frame(height: FxMetrics.height)
+        .frame(maxWidth: .infinity, alignment: .center)
+    }
+}
+
+extension FxRow {
+    private func row(compact: Bool) -> some View {
         HStack(spacing: FxMetrics.gap) {
             ModeButton()
             EightDButton()
             DistortionButton()
-            AiMixButton()
+            EnhanceButton()
+            AiMixButton(compact: compact)
         }
-        .frame(height: FxMetrics.height)
-        .frame(maxWidth: .infinity, alignment: .center)
+        .fixedSize()
     }
 }
 
@@ -532,6 +543,8 @@ struct DistortionButton: View {
 /** desktop .beatmix-btn: AI transition on / off; while a transition runs the sparkles pulse on the beat */
 struct AiMixButton: View {
     @EnvironmentObject var store: AppStore
+    /** narrow phones: only the star */
+    var compact = false
 
     var body: some View {
         let on = store.settings.aiTransition
@@ -542,15 +555,11 @@ struct AiMixButton: View {
             withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { store.settings.aiTransition.toggle() }
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 13, weight: .bold))
-                    .rotationEffect(.degrees(on ? 18 : 0))
-                    .scaleEffect(on ? 1.1 : 1)
-                    .symbolEffect(.pulse, options: .repeating, isActive: mixing)
-                Text(L("KI-Übergang")).font(.system(size: 12.5, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
+                AiMixStar(on: on, mixing: mixing && on, glow: store.accentInk)
+                if !compact { Text(L("KI-Übergang")).font(.system(size: 12.5, weight: .bold)).lineLimit(1) }
             }
             .foregroundStyle(on ? Color.white : DS.C.text2)
-            .padding(.horizontal, 13)
+            .padding(.horizontal, compact ? 11 : 13)
             .frame(height: FxMetrics.height)
             .glassButton(Capsule(), tint: on ? ac.opacity(mixing ? 0.7 : 0.55) : nil) {
                 ZStack {
@@ -568,9 +577,29 @@ struct AiMixButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(PressScale())
+        .accessibilityLabel(L("KI-Übergang"))
         .accessibilityAddTraits(on ? .isSelected : [])
         .animation(.easeInOut(duration: 0.5), value: mixing)
     }
+}
+
+/** the button's star: still while nothing happens; while a transition is mixing it spins and twinkles */
+private struct AiMixStar: View {
+    let on: Bool, mixing: Bool, glow: Color
+    var body: some View {
+        if mixing {
+            TimelineView(.animation(minimumInterval: FrameRate.shared.bg)) { tl in
+                let t = tl.date.timeIntervalSinceReferenceDate
+                let tw = 0.5 + 0.5 * sin(t * 2 * .pi / 0.65)
+                star.rotationEffect(.degrees((t / 1.3).truncatingRemainder(dividingBy: 1) * 360))
+                    .scaleEffect(1.05 + 0.12 * tw)
+                    .shadow(color: glow.opacity(0.5 + 0.45 * tw), radius: 2 + 5 * tw)
+            }
+        } else {
+            star.rotationEffect(.degrees(on ? 18 : 0)).scaleEffect(on ? 1.1 : 1)
+        }
+    }
+    private var star: some View { Image(systemName: "sparkles").font(.system(size: 13, weight: .bold)) }
 }
 
 // MARK: - AI transition animation (desktop MixFx): a light rim racing around the edge, a frosted wave

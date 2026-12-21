@@ -60,9 +60,9 @@ enum DS {
 
     // MARK: type
     enum F {
-        static let display = Font.system(size: 34, weight: .bold)
-        static let title = Font.system(size: 22, weight: .bold)
-        static let section = Font.system(size: 22, weight: .bold)
+        static let display = Font.stage(34)
+        static let title = Font.stage(22)
+        static let section = Font.stage(21)
         static let body = Font.system(size: 15, weight: .semibold)
         static let sub = Font.system(size: 13)
         static let caption = Font.system(size: 12, weight: .medium)

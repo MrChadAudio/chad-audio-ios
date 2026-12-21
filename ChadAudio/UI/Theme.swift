@@ -305,21 +305,21 @@ struct AmbientBackground: View {
                 RadialGradient(colors: [store.accentColor.opacity(store.colorful ? 0.2 : 0.1), .clear], center: UnitPoint(x: 0.85, y: 0.12), startRadius: 0, endRadius: 380)
             }
             // the colour of the cover lies at the top and calms down towards the bottom
-            LinearGradient(stops: [.init(color: .black.opacity(d == nil ? 0.05 : 0), location: 0),
-                                   .init(color: .black.opacity(d == nil ? 0.5 : 0.15), location: 0.45),
-                                   .init(color: .black.opacity(d == nil ? 0.82 : 0.45), location: 1)],
+            LinearGradient(stops: [.init(color: .black.opacity(d == nil ? 0.2 : 0), location: 0),
+                                   .init(color: .black.opacity(d == nil ? 0.68 : 0.15), location: 0.45),
+                                   .init(color: .black.opacity(d == nil ? 0.92 : 0.45), location: 1)],
                            startPoint: .top, endPoint: .bottom)
             if !stars {
                 // two strong lights in the song's colours, on top of the darkening so they keep their full colour
-                let w: Double = store.colorful ? 1 : 0
+                let w: Double = store.colorful ? 0.5 : 0
                 RadialGradient(colors: [store.glowA.opacity(0.85 * w), store.glowA.opacity(0.3 * w), .clear], center: UnitPoint(x: 0.95, y: 0.02), startRadius: 0, endRadius: 430)
                 RadialGradient(colors: [store.glowB.opacity(0.68 * w), store.glowB.opacity(0.22 * w), .clear], center: UnitPoint(x: 0.0, y: 0.78), startRadius: 0, endRadius: 400)
                 if store.multiColor {
                     // Auto accent: more spots of contrasting colour (desktop data-multi): a third colour bottom right,
                     // the second one again top left and the third once more in the middle
-                    RadialGradient(colors: [store.glowC.opacity(0.62), store.glowC.opacity(0.2), .clear], center: UnitPoint(x: 1.0, y: 0.96), startRadius: 0, endRadius: 380)
-                    RadialGradient(colors: [store.glowB.opacity(0.42), store.glowB.opacity(0.12), .clear], center: UnitPoint(x: 0.02, y: 0.12), startRadius: 0, endRadius: 300)
-                    RadialGradient(colors: [store.glowC.opacity(0.26), .clear], center: UnitPoint(x: 0.6, y: 0.45), startRadius: 0, endRadius: 260)
+                    RadialGradient(colors: [store.glowC.opacity(0.26), store.glowC.opacity(0.08), .clear], center: UnitPoint(x: 1.0, y: 0.96), startRadius: 0, endRadius: 380)
+                    RadialGradient(colors: [store.glowB.opacity(0.24), store.glowB.opacity(0.07), .clear], center: UnitPoint(x: 0.02, y: 0.12), startRadius: 0, endRadius: 300)
+                    RadialGradient(colors: [store.glowC.opacity(0.12), .clear], center: UnitPoint(x: 0.6, y: 0.45), startRadius: 0, endRadius: 260)
                 }
                 if !store.colorful {
                     RadialGradient(colors: [.white.opacity(0.2), .clear], center: UnitPoint(x: 0.95, y: 0.02), startRadius: 0, endRadius: 420)

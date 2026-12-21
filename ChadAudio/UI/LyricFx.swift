@@ -3,7 +3,7 @@ import UIKit
 
 // Key words in the lyrics get their own look (port of the desktop's LyricFx): "fire" burns in flame
 // colours with a flame, "freeze" frosts over, "silence" gets a mute sign, "Hennessy" a bottle, "God" a
-// holy glow with a cross … English and German words, whole words only.
+// holy glow with a cross, "Kush" / "Ott" / "Gras" a green cannabis leaf … English and German words, whole words only.
 
 enum LyricFx {
     struct Style {
@@ -16,7 +16,7 @@ enum LyricFx {
         /** drawn icons where SF Symbols has none */
         var custom: Custom? = nil
     }
-    enum Custom { case bottle, cross }
+    enum Custom { case bottle, cross, leaf }
 
     private static let words: [(String, String)] = [
         ("holy", "god gods jesus christ lord pray prayer prayers praying prayed bless blessed blessing blessings holy amen church faith gospel hallelujah heilig gott christus herr beten bete betet gebet gebete gesegnet segen kirche glaube halleluja"),
@@ -53,6 +53,7 @@ enum LyricFx {
         ("booze", "hennessy henny whiskey whisky tequila vodka rum liquor cognac bourbon patron patrón alcohol alkohol drunk bottle bottles flasche flaschen schnaps jäger jägermeister wodka besoffen betrunken"),
         ("beer", "beer beers bier"),
         ("bubbly", "champagne moet moët rosé wine wein sekt champagner"),
+        ("weed", "weed weeds kush ganja marijuana marihuana cannabis joint joints blunt blunts spliff spliffs reefer doobie doobies zaza sativa indica stoned stoner stoners thc cbd bong bongs grass gras graß ott tüte tüten dübel haze haschisch hasch kiffen kiff kifft kiffe kiffer gekifft bubatz"),
         ("smoke", "smoke smokin smoking smoked rauch rauchen qualm kippe"),
         ("crown", "king kings queen queens crown throne könig könige königin krone thron"),
         ("slow", "slow slowly slower langsam"),
@@ -104,6 +105,7 @@ enum LyricFx {
         "beer": st(["#fffbe8", "#ffc93d", "#e09a12"], down, "#ffc93d", "mug.fill"),
         "bubbly": st(["#f7d48a", "#fff6dc", "#f2c46a"], across, "#ffe6b0", "wineglass.fill"),
         "smoke": st(["#f0f0f5", "#969aaa"], down, "#c8ccd4", nil),
+        "weed": st(["#d8ffc9", "#7be35f", "#2f9e3a"], down, "#5fd34c", nil, .leaf),
         "slow": st(["#c9ced8", "#8f97a8"], down, "#9aa3b5", nil),
         "fast": st(["#7fe6ff", "#ffffff"], across, "#7fe6ff", nil),
         "holy": st(["#ffffff", "#fff6d6", "#ffd56a"], down, "#ffe9a8", nil, .cross),
@@ -169,7 +171,7 @@ enum LyricFx {
         return nil
     }
 
-    /** bottle and cross, drawn once as template images (SF Symbols has neither) */
+    /** bottle, cross and the cannabis leaf, drawn once as template images (SF Symbols has none of them) */
     // drawn at the text's size (an image in a Text is not scaled by the font)
     private static var cache: [String: UIImage] = [:]
     private static func drawn(_ c: Custom, size: CGFloat) -> UIImage {
@@ -186,6 +188,22 @@ enum LyricFx {
                 p.append(UIBezierPath(rect: CGRect(x: 10.6 * k, y: 1.5 * k, width: 2.8 * k, height: 21 * k)))
                 p.append(UIBezierPath(rect: CGRect(x: 5 * k, y: 7.5 * k, width: 14 * k, height: 2.8 * k)))
                 p.fill()
+            case .leaf:
+                // seven fingers from the leaf's base at (12, 15), longest in the middle, and a short stem
+                let base = CGPoint(x: 12 * k, y: 15 * k)
+                let fingers: [(CGFloat, CGFloat, CGFloat)] = [(0, 12.5, 1.55), (-30, 10.5, 1.45), (30, 10.5, 1.45), (-62, 8, 1.25), (62, 8, 1.25), (-98, 5, 0.95), (98, 5, 0.95)]
+                for (deg, len, wid) in fingers {
+                    let L = len * k, w = wid * k
+                    let b = UIBezierPath()
+                    b.move(to: .zero)
+                    b.addCurve(to: CGPoint(x: 0, y: -L), controlPoint1: CGPoint(x: -w, y: -L * 0.22), controlPoint2: CGPoint(x: -w * 0.9, y: -L * 0.68))
+                    b.addCurve(to: .zero, controlPoint1: CGPoint(x: w * 0.9, y: -L * 0.68), controlPoint2: CGPoint(x: w, y: -L * 0.22))
+                    b.close()
+                    b.apply(CGAffineTransform(rotationAngle: deg * .pi / 180))
+                    b.apply(CGAffineTransform(translationX: base.x, y: base.y))
+                    b.fill()
+                }
+                UIBezierPath(roundedRect: CGRect(x: 11.3 * k, y: 14.5 * k, width: 1.4 * k, height: 7.5 * k), cornerRadius: 0.7 * k).fill()
             case .bottle:
                 let p = UIBezierPath()
                 p.move(to: CGPoint(x: 10 * k, y: 2 * k))

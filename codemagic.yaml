@@ -1,0 +1,59 @@
+# Codemagic (free: 500 Mac minutes a month on a personal account): builds an UNSIGNED ChadAudio.ipa on every push
+# to main and puts it on a GitHub release of this repo (tag ios-<build number>), so it can be fetched with gh and
+# installed with Sideloadly. Needs the variable group "github" in Codemagic with GH_TOKEN (fine-grained token,
+# this repo only, Contents: read and write). No Apple credentials are used.
+workflows:
+  ios-unsigned:
+    name: Build IPA (unsigned)
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+    environment:
+      xcode: latest
+      groups:
+        - github
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+      cancel_previous_builds: true
+    scripts:
+      - name: Xcode version
+        script: xcodebuild -version
+      - name: Generate Xcode project
+        script: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build (unsigned)
+        script: |
+          set -o pipefail
+          xcodebuild \
+            -project ChadAudio.xcodeproj \
+            -scheme ChadAudio \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee xcodebuild.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          if ! grep -q "BUILD SUCCEEDED" xcodebuild.log; then
+            grep -E -B2 -A6 "error:" xcodebuild.log | head -400 || tail -200 xcodebuild.log
+            exit 1
+          fi
+      - name: Package IPA
+        script: |
+          APP="build/Build/Products/Release-iphoneos/ChadAudio.app"
+          test -d "$APP"
+          rm -rf Payload && mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry ChadAudio.ipa Payload
+          ls -lh ChadAudio.ipa
+      - name: Upload to GitHub release
+        script: |
+          TAG="ios-$BUILD_NUMBER"
+          gh release create "$TAG" ChadAudio.ipa --repo MrChadAudio/chad-audio-ios \
+            --title "iOS build $BUILD_NUMBER" --notes "Commit $CM_COMMIT" --prerelease
+    artifacts:
+      - ChadAudio.ipa
+      - xcodebuild.log

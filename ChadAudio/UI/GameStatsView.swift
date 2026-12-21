@@ -21,10 +21,19 @@ struct GSLaunch: Identifiable {
 
     /** loads the synced lyrics of the playing song; says why if the game can't open */
     @MainActor static func load(_ t: Track, _ store: AppStore) async -> GSLaunch? {
-        let l = try? await LyricsService.fetch(title: t.title, artist: t.artist, duration: store.current?.id == t.id && store.duration > 0 ? store.duration : t.duration)
-        let lines = l?.synced.map { LyricsService.parseLrc($0) } ?? []
+        let played = store.current?.id == t.id && store.duration > 0 ? store.duration : t.duration
+        let l = try? await LyricsService.fetch(title: t.title, artist: t.artist, duration: played)
+        // on a music video with an intro the lines are moved onto the video (found once, then kept)
+        var lines: [LyricLine] = []
+        if let l {
+            if LyricSync.extra(l, played: played) != nil {
+                lines = await LyricSync.syncedLines(l, track: t, played: played)
+            } else {
+                lines = LyricSync.quickLines(l, trackId: t.id, played: played)
+            }
+        }
         // the beat mode plays the drums, it can do without lyrics
-        let drums = store.isLocal && store.settings.gameMode == "beat"
+        let drums = store.isLocal && (store.settings.gameMode == "beat" || store.settings.gameMode == "tiles")
         guard !lines.isEmpty || drums else {
             store.toast(L("Für diesen Song gibt es keine synchronen Lyrics – das Game braucht sie."), .error)
             return nil
@@ -99,7 +108,7 @@ struct GameStatsView: View {
         var by: [String: [GSRun]] = [:]
         for (k0, v) in store.settings.gameBest {
             // keys mode runs are saved as "id:diff:keys" – counted with the same difficulty, the better run wins
-            let k = k0.hasSuffix(":keys") || k0.hasSuffix(":beat") ? String(k0.dropLast(5)) : k0
+            let k = k0.hasSuffix(":tiles") ? String(k0.dropLast(6)) : k0.hasSuffix(":keys") || k0.hasSuffix(":beat") ? String(k0.dropLast(5)) : k0
             guard let i = k.lastIndex(of: ":") else { continue }
             let id = String(k[..<i]), diff = String(k[k.index(after: i)...])
             guard !id.isEmpty, GS_DIFFS.contains(diff) else { continue }

@@ -261,11 +261,29 @@ private struct PlaybackSettings: View {
 private struct SoundSettings: View {
     @EnvironmentObject var store: AppStore
 
+    /** like the desktop's hero: lock % and a word for it */
+    private var enhLockText: String {
+        guard let l = store.enhLock else { return L("Analysiert") }
+        return "\(l) % · " + (l >= 85 ? L("Stabil") : l >= 50 ? L("Läuft an") : L("Unsicher"))
+    }
+
     var body: some View {
         Section {
             SettingSwitch(L("KI-Übergang"), $store.settings.aiTransition)
+            if store.settings.aiTransition {
+                Picker(L("Version"), selection: $store.settings.transitionVersion) {
+                    Text("2.0").tag(2)
+                    Text("3.0").tag(3)
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: store.settings.transitionVersion) { _, _ in Haptics.select() }
+            }
         } footer: {
-            Text(L("Transition 2.0 wie am PC: wählt je nach Tempo, Tonart und Lautstärke Blend, Bridge, Build oder Atmos, gleicht das Tempo in der Mitte an und tauscht den Bass auf dem Drop."))
+            if store.settings.transitionVersion == 3 {
+                Text(L("Transition 3.0 wie am PC: vermisst jeden Song (Takt, Downbeat, Phrasen, Gesang, Tonart) und wählt Phrasen-Blend mit Bass-Tausch, Schnitt auf die Eins mit Riser und Hall-/Delay-Fahne, Echo-Out oder Gesangs-Übergabe."))
+            } else {
+                Text(L("Transition 2.0 wie am PC: wählt je nach Tempo, Tonart und Lautstärke Blend, Bridge, Build oder Atmos, gleicht das Tempo in der Mitte an und tauscht den Bass auf dem Drop."))
+            }
         }
         Section {
             SettingSwitch(L("Riser + Crash im Übergang"), $store.settings.riser)
@@ -278,9 +296,33 @@ private struct SoundSettings: View {
             Text(L("Analysiert jeden Song und gleicht seinen Klang sanft aus – Bass, Mitten und Höhen wie gemastert, gleich laut."))
         }
         Section {
+            SettingSwitch("AI Enhance", $store.settings.enhance)
+            if store.settings.enhance {
+                Picker(L("Modus"), selection: $store.settings.enhMode) {
+                    Text("Lite").tag("realtime")
+                    Text("Ultra").tag("ultra")
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: store.settings.enhMode) { _, _ in Haptics.select() }
+                SettingSlider(title: L("Stärke"), value: $store.settings.enhStrength, range: 0...100, step: 1, tick: 10) { "\(Int($0.rounded())) %" }
+                HStack {
+                    Text(L("Sicherheit"))
+                    Spacer()
+                    Text(enhLockText).monospacedDigit().foregroundStyle(Color.dim)
+                }
+            }
+        } footer: {
+            Text(L("Die AI Enhancement Engine vom PC: misst jeden geladenen Song live und verbessert EQ, Resonanzen, Bass, Brillanz, Bandbreite und Stereobreite, gleich laut wie das Original. Ultra greift überall deutlich stärker ein. Die Mixing Engine ist dabei aus."))
+        }
+        Section {
             SettingSwitch("8D Audio", $store.settings.eightD)
         } footer: {
             Text(L("60 % Mix in einem großen Raum (30 % Hall). Mit mehr Hall bei Slowed + Reverb kommt kein extra Hall dazu."))
+        }
+        Section {
+            SettingSwitch(L("Ein Player auf dem Sperrbildschirm"), $store.settings.onePlayer)
+        } footer: {
+            Text(L("Nur der Chad-Audio-Player mit Modus, 8D und BP – ohne Apples Player daneben. Dafür steuern AirPods und Kontrollzentrum die Musik nicht mehr, und andere Apps pausieren sie nicht."))
         }
         Section {
             SettingSwitch("BP", $store.settings.distortion)
@@ -311,10 +353,11 @@ private struct LyricsSettings: View {
                 Text(L("Klassisch")).tag("classic")
                 Text(L("Tasten")).tag("keys")
                 Text(L("Takt (Test)")).tag("beat")
+                Text("Tiles").tag("tiles")
             }
             .pickerStyle(.segmented)
             .onChange(of: store.settings.gameMode) { _, _ in Haptics.select() }
-            if store.settings.gameMode == "beat" {
+            if store.settings.gameMode == "beat" || store.settings.gameMode == "tiles" {
                 Stepper(value: $store.settings.gameOffset, in: -200...300, step: 10) {
                     LabeledContent(L("Timing"), value: "\(store.settings.gameOffset) ms")
                 }
@@ -322,7 +365,9 @@ private struct LyricsSettings: View {
         } header: {
             Text(L("Lyrics-Game"))
         } footer: {
-            Text(store.settings.gameMode == "beat"
+            Text(store.settings.gameMode == "tiles"
+                 ? L("Tiles: Kacheln fallen im Takt des Songs auf vier Spuren, nie zweimal hintereinander auf dieselbe. Tippe jede genau auf der Linie, halte die langen, tipp nie in eine leere Spur. Geht mit gespeicherten Songs.")
+                 : store.settings.gameMode == "beat"
                  ? L("Takt: Du spielst die Drums des Songs mit, beim Drop mit beiden Daumen. Geht mit gespeicherten Songs. Kommen die Kästchen zu früh an, stell das Timing höher, kommen sie zu spät, niedriger.")
                  : store.settings.gameMode == "keys"
                  ? L("Tasten: Die Wörter fallen auf vier Tasten. Tippe, halte oder wische genau dann, wenn ein Wort seine Taste erreicht. Lange Serien bringen mehr Punkte.")

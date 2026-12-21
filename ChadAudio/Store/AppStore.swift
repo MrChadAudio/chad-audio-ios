@@ -94,6 +94,8 @@ final class AppStore: ObservableObject {
     @Published var mixFx: MixFxState? = nil
     /** the cover's own colour (also when the accent is white / black) - the background glow uses it */
     @Published var coverRGB: [Double]? = nil
+    /** AI Enhance: how sure and steady it is right now (0–100, nil = off / still analysing) */
+    @Published var enhLock: Int? = nil
     /** lyrics game open: no AI transition, and at the song end the next song waits until the game closes */
     var gameHold = false
     /** the song ran out while the game held it */
@@ -203,6 +205,10 @@ final class AppStore: ObservableObject {
     /** reverb of the downloaded-file engine: Slowed + Reverb uses the reverb setting (desktop: 30 %) */
     var localWet: Double { settings.mode == .slowed ? settings.reverb : 0 }
 
+    func applyEnhance() {
+        local.setEnhance(on: settings.enhance, ultra: settings.enhMode != "realtime", max: settings.ultraMax, strength: settings.enhStrength / 100)
+    }
+
     private func applyLocalFx() {
         local.setMode(rate: fxConfig.rate, reverb: localWet)
         local.set8D(settings.eightD)
@@ -226,6 +232,7 @@ final class AppStore: ObservableObject {
         engine.setFx(fxConfig)
         applyLocalFx()
         applyHearing()
+        applyEnhance()
         FrameRate.shared.low = settings.lowPerf
         Downloads.shared.onFinished = { [weak self] id in self?.downloadFinished(id) }
         Downloads.shared.onFailed = { [weak self] id in self?.downloadFailed(id) }
@@ -334,7 +341,8 @@ final class AppStore: ObservableObject {
         guard index >= 0 else { return }
         var n = 0
         var i = index + 1
-        while n < 2 && i < queue.count {
+        if AudioFetcher.shared.botBlocked { return }
+        while n < 1 && i < queue.count {
             if !unplayable.contains(queue[i].id) { Downloads.shared.ensure(queue[i]); n += 1 }
             i += 1
         }
@@ -362,8 +370,26 @@ final class AppStore: ObservableObject {
         }
     }
 
+    /** YouTube flagged this connection: stop, say so once, don't skip or mark songs */
+    private var botWallAt = Date.distantPast
+    private var botToastAt = Date.distantPast
+    func botWall() {
+        botWallAt = Date()
+        AudioFetcher.shared.markBot()
+        guard !isLocal else { return }
+        awaitingDownload = nil
+        buffering = false
+        if playing { pauseIt() }
+        if Date().timeIntervalSince(botToastAt) > 60 {
+            botToastAt = Date()
+            toast(L("YouTube blockiert gerade dieses Netz (Bot-Schutz). Wechsle zu mobilen Daten oder warte etwas."), .error)
+        }
+    }
+    private var walled: Bool { Date().timeIntervalSince(botWallAt) < 10 || AudioFetcher.shared.botBlocked }
+
     private func downloadFailed(_ id: String) {
         guard awaitingDownload == id, current?.id == id else { return }
+        if AudioFetcher.shared.botBlocked { botWall(); return }
         awaitingDownload = nil
         let why = current.map { Downloads.shared.isTooLong($0) } == true ? L("Länger als 10 Minuten – wird nicht gespeichert") : L("Dieses Video darf nicht eingebettet werden")
         toast(why + " – " + L("nächster Song"), .error)
@@ -593,7 +619,9 @@ final class AppStore: ObservableObject {
     func songRadio(_ t: Track) async {
         do {
             let r = try await YouTubeAPI.shared.related(t.id)
-            playList([t] + r)
+            let more = r.filter { $0.id != t.id }
+            // the song that is playing just goes on, only what comes after it is new
+            if current?.id == t.id { queue = [t] + more; index = 0 } else { playList([t] + more) }
         } catch {
             toast(error.localizedDescription, .error)
         }
@@ -637,7 +665,21 @@ final class AppStore: ObservableObject {
     }
 
     func engineError(_ code: Int) {
+        // the frame's wall notice can come a moment after the error
+        if [101, 150, 152, 153].contains(code), !walled {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in self?.handleEngineError(code) }
+            return
+        }
+        handleEngineError(code)
+    }
+
+    private func handleEngineError(_ code: Int) {
         guard let cur = current, !isLocal, awaitingDownload == nil else { return }
+        if walled {
+            if let url = Downloads.shared.localURL(cur.id), local.load(cur, url: url, at: 0, autoplay: true) { setLocal(true); return }
+            botWall()
+            return
+        }
         // not allowed embedded: the song can still be saved and played from the file
         if [101, 150, 152, 153].contains(code) {
             if let url = Downloads.shared.localURL(cur.id), local.load(cur, url: url, at: 0, autoplay: true) {
@@ -798,7 +840,9 @@ final class AppStore: ObservableObject {
             nowPlaying.update()
         }
         if fxKeys || old.eightD != settings.eightD || old.distortion != settings.distortion { applyLocalFx() }
+        if old.eightD != settings.eightD || old.distortion != settings.distortion || old.onePlayer != settings.onePlayer { nowPlaying.update() }
         if old.hearing != settings.hearing || old.hearingOn != settings.hearingOn || old.hearingStrength != settings.hearingStrength { applyHearing() }
+        if old.enhance != settings.enhance || old.enhMode != settings.enhMode || old.enhStrength != settings.enhStrength || old.ultraMax != settings.ultraMax { applyEnhance() }
         if old.design != settings.design { updateAccent() }
         if old.accent != settings.accent { updateAccent() }
         if old.lowPerf != settings.lowPerf { FrameRate.shared.low = settings.lowPerf }

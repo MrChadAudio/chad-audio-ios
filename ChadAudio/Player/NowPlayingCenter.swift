@@ -2,6 +2,7 @@ import Foundation
 import MediaPlayer
 import AVFoundation
 import UIKit
+import ActivityKit
 
 // Lock screen / Control Center / headphone controls (desktop: media keys + tray).
 
@@ -13,6 +14,7 @@ final class NowPlayingCenter {
 
     func setup(_ store: AppStore) {
         self.store = store
+        LiveIsland.shared.connect(store)
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default, options: [])
         try? session.setActive(true)
@@ -64,9 +66,17 @@ final class NowPlayingCenter {
     func update() {
         guard let s = store, let t = s.current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            LiveIsland.shared.end()
             return
         }
         let p = prettify(t)
+        // the Dynamic Island / lock screen player with the mode, 8D and BP buttons
+        LiveIsland.shared.update(id: t.id, title: p.title, artist: p.artist, mode: s.settings.mode.rawValue,
+                                 playing: s.playing, eightD: s.settings.eightD, bp: s.settings.distortion,
+                                 pos: s.position, dur: s.duration, rate: s.fxConfig.rate, tint: s.glowRGB.a)
+        // one player: our Live Activity alone, Apple's player is hidden (only when Live Activities are allowed)
+        let one = s.settings.onePlayer && ActivityAuthorizationInfo().areActivitiesEnabled
+        applyOne(one)
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: p.title,
             MPMediaItemPropertyArtist: p.artist,
@@ -80,8 +90,10 @@ final class NowPlayingCenter {
             info[MPMediaItemPropertyAlbumTitle] = s.settings.mode == .slowed ? "Slowed + Reverb" : "Nightcore"
         }
         if artworkId == t.id, let a = artwork { info[MPMediaItemPropertyArtwork] = a }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        MPNowPlayingInfoCenter.default().playbackState = s.playing ? .playing : .paused
+        if !one {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            MPNowPlayingInfoCenter.default().playbackState = s.playing ? .playing : .paused
+        }
 
         if artworkId != t.id {
             artworkId = t.id
@@ -91,9 +103,29 @@ final class NowPlayingCenter {
                 guard let img = await ColorExtractor.image(for: id), let self, self.artworkId == id else { return }
                 // crop the 4:3 letterbox of hqdefault to the 16:9 picture, then to a centred square
                 let cropped = img.centerSquare()
+                LiveIsland.shared.setArt(cropped, id: id)
                 self.artwork = NowPlayingCenter.makeArtwork(cropped)
                 self.update()
             }
+        }
+    }
+
+    private var oneOn: Bool?
+
+    /** one player on: a mixable audio session is never Apple's "Now Playing" app, so its player on the lock screen
+        and in the island goes away and only the Live Activity is left. Off: everything as before. */
+    private func applyOne(_ on: Bool) {
+        guard oneOn != on else { return }
+        oneOn = on
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: on ? [.mixWithOthers] : [])
+        let cc = MPRemoteCommandCenter.shared()
+        for c in [cc.playCommand, cc.pauseCommand, cc.togglePlayPauseCommand, cc.nextTrackCommand,
+                  cc.previousTrackCommand, cc.changePlaybackPositionCommand] {
+            c.isEnabled = !on
+        }
+        if on {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            MPNowPlayingInfoCenter.default().playbackState = .stopped
         }
     }
 

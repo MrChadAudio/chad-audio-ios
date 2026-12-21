@@ -86,7 +86,8 @@ enum LyricsService {
         let synced = (h["syncedLyrics"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let plain = (h["plainLyrics"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         return Lyrics(synced: synced, plain: plain, source: "lrclib.net",
-                      match: "\((h["artistName"] as? String) ?? "") – \((h["trackName"] as? String) ?? "")")
+                      match: "\((h["artistName"] as? String) ?? "") – \((h["trackName"] as? String) ?? "")",
+                      length: (h["duration"] as? Double) ?? (h["duration"] as? Int).map(Double.init))
     }
 
     static func parseLrc(_ lrc: String) -> [LyricLine] {

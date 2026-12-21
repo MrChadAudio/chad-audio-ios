@@ -17,6 +17,9 @@ import QuartzCore
 //                 → EQ (5 mix bands + 7 smart bands) ─┬→ dry ─────────────────────┬→ fader ─→ bus (8D pan, meter)
 //                                                     └→ send (HP/LP) → hall → wet ┘        → distortion ─┬→ hearing profile → main mixer
 //                                                                                    riser → small room ─┘
+//   AI Transition 3.0 (port of the desktop's mix3): EQ ─┬→ echo send → HP 320 → delay → echo out ─→ bus (after the fader:
+//                                                      └→ reverb send → HP 260 → hall → reverb out ─→ bus  the tails ring on)
+//                                                   riser3 (noise + saw sweep) → big hall → distortion out
 
 /** live level of the music for the background, written on the audio thread.
     It normalises itself to the song (a loud master no longer sits at 100 %), so builds, kicks and
@@ -76,7 +79,7 @@ final class AudioMeter {
     }
 }
 
-enum FxKey: Hashable { case gain, cut, lo, mid, hi, vox, rev, rate, bridge, nudge, smart, game }
+enum FxKey: Hashable { case gain, cut, lo, mid, hi, vox, rev, rate, bridge, nudge, smart, game, echoSend, echoOut, trev, trevOut }
 
 final class Deck {
     let n: Int
@@ -85,14 +88,37 @@ final class Deck {
     let vari = AVAudioUnitVarispeed()
     let tp = AVAudioUnitTimePitch()
     let eq = AVAudioUnitEQ(numberOfBands: 5 + SMART_BANDS.count)
-    /** the dry song: stays (almost) at full level, the hall is added on top – a send like on a mixing desk,
-        so the song keeps its punch and the room gets big instead of the whole mix turning washed out */
+    /** AI Enhance (see Enhance.swift), right after the EQ like the desktop's chain after its mixing engine */
+    let enh: AVAudioUnitEffect = {
+        EnhUnit.register()
+        return AVAudioUnitEffect(audioComponentDescription: EnhUnit.desc)
+    }()
+    var enhDSP: EnhDSP? { (enh.auAudioUnit as? EnhUnit)?.dsp }
+    /** the dry song; dry and hall are mixed equal-power like the reference reverb (see applyWet) */
     let dry = AVAudioMixerNode()
-    /** before the hall: no sub bass (keeps the low end tight) and softer highs (no fizz in the tail) */
+    /** before the hall: transparent (the measured hall has its own sound, no filters on the desktop either) */
     let send = AVAudioUnitEQ(numberOfBands: 2)
-    let rev = AVAudioUnitReverb()
+    /** the measured reference hall, true stereo convolution (ConvReverb.swift) – the desktop's reverb 1:1 */
+    let rev: AVAudioUnitEffect = {
+        RvUnit.register()
+        return AVAudioUnitEffect(audioComponentDescription: RvUnit.desc)
+    }()
+    var rvDSP: RvDSP? { (rev.auAudioUnit as? RvUnit)?.dsp }
     let wet = AVAudioMixerNode()
     let fader = AVAudioMixerNode()
+    /** AI Transition 3.0: a beat-synced echo and a big reverb. Both are fed before the fader and come back after
+        it, so they ring on while the deck itself is already silent (the cut's tail, the echo out). */
+    let ecIn = AVAudioMixerNode()
+    let ecHP = AVAudioUnitEQ(numberOfBands: 1)
+    let ecDl = AVAudioUnitDelay()
+    let ecOut = AVAudioMixerNode()
+    let rvIn = AVAudioMixerNode()
+    let rvHP = AVAudioUnitEQ(numberOfBands: 1)
+    let rvHall = AVAudioUnitReverb()
+    let rvOut = AVAudioMixerNode()
+    /** last time the echo / reverb was fed (they sleep a while after it) */
+    private var ecAt: Double = -100
+    private var rvAt: Double = -100
 
     var file: AVAudioFile?
     var fileFormat: AVAudioFormat?
@@ -103,7 +129,8 @@ final class Deck {
     // a seek sets this: until the first render after it, `position` must not report the spot before the jump
     var pausedPos: Double = 0 { didSet { lastPos = pausedPos } }
     private var lastPos: Double = 0
-    var values: [FxKey: Double] = [.gain: 1, .cut: 0, .lo: 0, .mid: 0, .hi: 0, .vox: 0, .rev: 0, .rate: 1, .bridge: 1, .nudge: 1, .smart: 0, .game: 1]
+    var values: [FxKey: Double] = [.gain: 1, .cut: 0, .lo: 0, .mid: 0, .hi: 0, .vox: 0, .rev: 0, .rate: 1, .bridge: 1, .nudge: 1, .smart: 0, .game: 1,
+                                   .echoSend: 0, .echoOut: 0, .trev: 0, .trevOut: 1]
     /** playback mode (same on both decks): varispeed rate and reverb amount */
     var modeRate: Double = 1
     var modeWet: Double = 0
@@ -133,20 +160,9 @@ final class Deck {
         }
         eq.globalGain = 0
         let s = send.bands
-        s[0].filterType = .highPass; s[0].frequency = 240; s[0].bypass = false
-        s[1].filterType = .lowPass; s[1].frequency = 8500; s[1].bypass = false
-        // a big, wide hall: long tail, the first reflections arrive late (pre-delay → the voice stays clear),
-        // the highs die sooner than the lows like in a real large room
-        rev.loadFactoryPreset(.cathedral)
-        rev.wetDryMix = 100
-        let au = rev.audioUnit
-        let g = kAudioUnitScope_Global
-        AudioUnitSetParameter(au, AudioUnitParameterID(kReverb2Param_MinDelayTime), g, 0, 0.032, 0)
-        AudioUnitSetParameter(au, AudioUnitParameterID(kReverb2Param_MaxDelayTime), g, 0, 0.14, 0)
-        AudioUnitSetParameter(au, AudioUnitParameterID(kReverb2Param_DecayTimeAt0Hz), g, 0, 5.2, 0)
-        AudioUnitSetParameter(au, AudioUnitParameterID(kReverb2Param_DecayTimeAtNyquist), g, 0, 2.2, 0)
-        AudioUnitSetParameter(au, AudioUnitParameterID(kReverb2Param_RandomizeReflections), g, 0, 900, 0)
-        AudioUnitSetParameter(au, AudioUnitParameterID(kReverb2Param_Gain), g, 0, 0, 0)
+        s[0].filterType = .highPass; s[0].frequency = 240; s[0].bypass = true
+        s[1].filterType = .lowPass; s[1].frequency = 8500; s[1].bypass = true
+        send.bypass = true
         wet.outputVolume = 0
         dry.outputVolume = 1
         vari.rate = 1
@@ -154,6 +170,22 @@ final class Deck {
         tp.pitch = 0
         tp.bypass = true
         fader.outputVolume = 1
+        // 3.0 echo: no bass in the repeats, darker with every one (like the desktop's feedback filter)
+        ecHP.bands[0].filterType = .highPass; ecHP.bands[0].frequency = 320; ecHP.bands[0].bypass = false
+        ecDl.wetDryMix = 100
+        ecDl.feedback = 0
+        ecDl.lowPassCutoff = 4200
+        ecDl.delayTime = 0.5
+        ecDl.bypass = true
+        ecIn.outputVolume = 0
+        ecOut.outputVolume = 0
+        // 3.0 reverb: a large hall (≈ 3 s), no low end
+        rvHP.bands[0].filterType = .highPass; rvHP.bands[0].frequency = 260; rvHP.bands[0].bypass = false
+        rvHall.loadFactoryPreset(.largeHall2)
+        rvHall.wetDryMix = 100
+        rvHall.bypass = true
+        rvIn.outputVolume = 0
+        rvOut.outputVolume = 1
     }
 
     var duration: Double {
@@ -205,20 +237,46 @@ final class Deck {
         case .rate: tp.rate = Float(max(0.5, min(2, x)))
         case .bridge, .nudge, .game: applyVari()
         case .smart: applySmart()
+        case .echoSend:
+            ecIn.outputVolume = Float(max(0, min(1, x)))
+            if x > 0.001 { wake(ecDl); ecAt = CACurrentMediaTime() }
+        case .echoOut:
+            ecOut.outputVolume = Float(max(0, min(1.5, x)))
+            if x > 0.001 { wake(ecDl); ecAt = CACurrentMediaTime() }
+        case .trev:
+            // equal-power send like the desktop (sin of the amount)
+            rvIn.outputVolume = Float(sin(max(0, min(1, x)) * .pi / 2))
+            if x > 0.001 { wake(rvHall); rvAt = CACurrentMediaTime() }
+        case .trevOut: rvOut.outputVolume = Float(max(0, min(1, x)))
         }
     }
 
-    /** hall amount 0…1 → send level of the big hall; the dry song only dips a little, so it stays dynamic */
+    /** an effect that slept is cleared before it runs again (no old tail from its buffer) */
+    private func wake(_ u: AVAudioUnitEffect) {
+        if u.bypass { u.reset(); u.bypass = false }
+    }
+
+    /** the 3.0 echo / reverb stop working a while after their last input (battery) */
+    func sleepFx() {
+        let now = CACurrentMediaTime()
+        if !ecDl.bypass && v(.echoSend) < 0.001 && now - ecAt > 12 { ecDl.bypass = true }
+        if !rvHall.bypass && v(.trev) < 0.001 && now - rvAt > 8 { rvHall.bypass = true }
+    }
+
+    /** hall amount 0…1 = the reference reverb's mix knob: equal-power, dry cos, hall sin (40 % → 0.809 / 0.588) */
     func applyWet() {
         let w = max(0, min(1, max(modeWet, floorWet) + v(.rev)))
-        wet.outputVolume = Float(min(1.15, w * 1.9))
-        dry.outputVolume = Float(1 - 0.28 * w)
-        // nothing to hear → the hall doesn't need to run (an empty tail, so it can't cut anything off)
-        rev.bypass = w <= 0.001 && wet.outputVolume == 0
+        let a = w * Double.pi / 2
+        wet.outputVolume = Float(sin(a))
+        dry.outputVolume = Float(cos(a))
+        // nothing to hear → the hall doesn't need to run (it starts clean the next time)
+        rvDSP?.on.pointee = w > 0.001 ? 1 : 0
     }
 
     func applyVari() {
         vari.rate = Float(max(0.04, min(4, modeRate * v(.bridge) * v(.nudge) * v(.game))))
+        // the varispeed moves the pitch: Enhance's focus filters move with it (desktop: preservesPitch off)
+        enhDSP?.fr.pointee = Double(vari.rate)
     }
 
     func applySmart() {
@@ -233,7 +291,9 @@ final class Deck {
     }
 
     func resetFx() {
-        for (k, x) in [(FxKey.gain, 1.0), (.cut, 0), (.lo, 0), (.mid, 0), (.hi, 0), (.vox, 0), (.rev, 0), (.rate, 1), (.bridge, 1), (.nudge, 1), (.game, 1)] { set(k, x) }
+        for (k, x) in [(FxKey.gain, 1.0), (.cut, 0), (.lo, 0), (.mid, 0), (.hi, 0), (.vox, 0), (.rev, 0), (.rate, 1), (.bridge, 1), (.nudge, 1), (.game, 1),
+                       (.echoSend, 0), (.echoOut, 0), (.trev, 0)] { set(k, x) }
+        ecDl.feedback = 0
     }
 
     func resetSmart() {
@@ -271,6 +331,7 @@ final class LocalEngine {
     }()
     private var hearOn = false
     private let riser: Riser
+    private let riser3: Riser3
     private(set) var decks = [Deck(0), Deck(1)]
     private(set) var cur = 0
     private(set) var playing = false
@@ -284,6 +345,34 @@ final class LocalEngine {
     private var eightDPhase: Double = 0
     private var lastTick: Double = 0
     private var observers: [NSObjectProtocol] = []
+    private lazy var enhBrain: EnhanceBrain = {
+        let b = EnhanceBrain(decks.compactMap { $0.enhDSP })
+        b.onReport = { [weak self] n, r in
+            Task { @MainActor in
+                guard let self, n == self.cur else { return }
+                let lock: Int? = r.ready ? r.lock : nil
+                if self.store?.enhLock != lock { self.store?.enhLock = lock }
+                if EnhanceLive.shared.report != r { EnhanceLive.shared.report = r }
+            }
+        }
+        b.onSpec = { [weak self] n, pre, post in
+            Task { @MainActor in
+                guard let self, n == self.cur else { return }
+                EnhanceLive.shared.spec = (pre, post)
+            }
+        }
+        EnhanceLive.shared.attach { [weak b] on in b?.setLive(on) }
+        return b
+    }()
+    /** the Mixing Engine and AI Enhance never work at once (like the desktop): Enhance wins */
+    private var smartOn: Bool { (store?.settings.smartEq ?? true) && !(store?.settings.enhance ?? false) }
+
+    /** AI Enhance on / off, Lite or Ultra, strength 0…1 */
+    func setEnhance(on: Bool, ultra: Bool, max: Bool, strength: Double) {
+        enhBrain.configure(on: on, ultra: ultra, max: max, strength: strength)
+        if !on { store?.enhLock = nil; EnhanceLive.shared.report = nil; EnhanceLive.shared.spec = nil }
+        updateSmart()
+    }
 
     var active: Deck { decks[cur] }
     var loadedId: String { active.file != nil ? active.trackId : "" }
@@ -292,32 +381,49 @@ final class LocalEngine {
 
     init() {
         riser = Riser(format: AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!)
+        riser3 = Riser3(format: AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!)
         engine.attach(bus)
         for d in decks {
-            for node in [d.player, d.pmix, d.vari, d.tp, d.eq, d.dry, d.send, d.rev, d.wet, d.fader] as [AVAudioNode] { engine.attach(node) }
+            for node in [d.player, d.pmix, d.vari, d.tp, d.eq, d.enh, d.dry, d.send, d.rev, d.wet, d.fader,
+                         d.ecIn, d.ecHP, d.ecDl, d.ecOut, d.rvIn, d.rvHP, d.rvHall, d.rvOut] as [AVAudioNode] { engine.attach(node) }
             engine.connect(d.player, to: d.pmix, format: stdFormat)
             engine.connect(d.pmix, to: d.vari, format: stdFormat)
             engine.connect(d.vari, to: d.tp, format: stdFormat)
             engine.connect(d.tp, to: d.eq, format: stdFormat)
-            // EQ splits: dry path + hall send, both meet again in the fader (the fader sits after the hall,
+            engine.connect(d.eq, to: d.enh, format: stdFormat)
+            // (EQ →) Enhance splits: dry path + hall send, both meet again in the fader (the fader sits after the hall,
             // so muting a deck also mutes its tail)
-            engine.connect(d.eq, to: [AVAudioConnectionPoint(node: d.dry, bus: 0), AVAudioConnectionPoint(node: d.send, bus: 0)],
+            engine.connect(d.enh, to: [AVAudioConnectionPoint(node: d.dry, bus: 0), AVAudioConnectionPoint(node: d.send, bus: 0),
+                                      AVAudioConnectionPoint(node: d.ecIn, bus: 0), AVAudioConnectionPoint(node: d.rvIn, bus: 0)],
                            fromBus: 0, format: stdFormat)
             engine.connect(d.dry, to: d.fader, fromBus: 0, toBus: 0, format: stdFormat)
             engine.connect(d.send, to: d.rev, format: stdFormat)
             engine.connect(d.rev, to: d.wet, format: stdFormat)
             engine.connect(d.wet, to: d.fader, fromBus: 0, toBus: 1, format: stdFormat)
-            engine.connect(d.fader, to: bus, format: stdFormat)
+            engine.connect(d.fader, to: bus, fromBus: 0, toBus: bus.nextAvailableInputBus, format: stdFormat)
+            // 3.0 echo + reverb: their returns skip the fader
+            engine.connect(d.ecIn, to: d.ecHP, format: stdFormat)
+            engine.connect(d.ecHP, to: d.ecDl, format: stdFormat)
+            engine.connect(d.ecDl, to: d.ecOut, format: stdFormat)
+            engine.connect(d.ecOut, to: bus, fromBus: 0, toBus: bus.nextAvailableInputBus, format: stdFormat)
+            engine.connect(d.rvIn, to: d.rvHP, format: stdFormat)
+            engine.connect(d.rvHP, to: d.rvHall, format: stdFormat)
+            engine.connect(d.rvHall, to: d.rvOut, format: stdFormat)
+            engine.connect(d.rvOut, to: bus, fromBus: 0, toBus: bus.nextAvailableInputBus, format: stdFormat)
             d.fileFormat = stdFormat
         }
         // distortion on the whole mix (after the 8D pan, so it saturates what you hear)
         engine.attach(dist)
         engine.attach(distOut)
         engine.connect(bus, to: dist, format: stdFormat)
-        engine.connect(dist, to: distOut, format: stdFormat)
+        engine.connect(dist, to: distOut, fromBus: 0, toBus: 0, format: stdFormat)
         for node in [hear, riser.node, riser.room] as [AVAudioNode] { engine.attach(node) }
         engine.connect(riser.node, to: riser.room, format: stdFormat)
-        engine.connect(riser.room, to: distOut, format: stdFormat)
+        engine.connect(riser.room, to: distOut, fromBus: 0, toBus: distOut.nextAvailableInputBus, format: stdFormat)
+        for node in [riser3.player, riser3.hall, riser3.out] as [AVAudioNode] { engine.attach(node) }
+        engine.connect(riser3.player, to: riser3.hall, format: stdFormat)
+        engine.connect(riser3.hall, to: riser3.out, format: stdFormat)
+        engine.connect(riser3.out, to: distOut, fromBus: 0, toBus: distOut.nextAvailableInputBus, format: stdFormat)
         engine.connect(distOut, to: hear, format: stdFormat)
         engine.connect(hear, to: engine.mainMixerNode, format: stdFormat)
         bus.installTap(onBus: 0, bufferSize: 1024, format: nil) { buf, _ in
@@ -387,6 +493,7 @@ final class LocalEngine {
         schedule(d, from: at)
         d.pausedPos = max(0, min(d.duration, at))
         SongAnalyzer.shared.analyze(t.id, file: url)
+        if store?.settings.aiTransition == true && store?.settings.transitionVersion == 3 { Mix3Maps.shared.measure(t.id, file: url) { _ in } }
         if autoplay {
             guard startEngine() else { setPlaying(false); return false }
             d.player.play()
@@ -413,7 +520,7 @@ final class LocalEngine {
     }
 
     func pause() {
-        if let t = tr { abortTransition(keepNew: t.committed) }
+        if let c = trCommitted { abortTransition(keepNew: c) }
         let d = active
         d.pausedPos = d.position
         d.player.pause()
@@ -427,7 +534,7 @@ final class LocalEngine {
     }
 
     func seek(_ s: Double) {
-        if let t = tr { abortTransition(keepNew: t.committed) }
+        if let c = trCommitted { abortTransition(keepNew: c) }
         plan = nil
         failedFor = ""
         let d = active
@@ -488,20 +595,20 @@ final class LocalEngine {
     }
 
     private func guardPeaks() {
-        (hear.auAudioUnit as? HearUnit)?.dsp.guardOn.pointee = hearOn || riser.busy ? 1 : 0
+        (hear.auAudioUnit as? HearUnit)?.dsp.guardOn.pointee = hearOn || riser.busy || tr3 != nil ? 1 : 0
     }
 
     // MARK: lyrics game
 
     /** long flow state: the song's tempo x mul (0.9 ... 1), gliding over `sec` */
     func gameTempo(_ mul: Double, sec: Double) {
-        guard tr == nil, active.file != nil else { return }
+        guard tr == nil, tr3 == nil, active.file != nil else { return }
         ramp(active, .game, to: mul, sec: sec)
     }
 
     /** missed word: tempo and pitch sink to a standstill over `sec` (a tape stop), then the song pauses */
     func tapeStop(_ sec: Double) {
-        if let t = tr { abortTransition(keepNew: t.committed) }
+        if let c = trCommitted { abortTransition(keepNew: c) }
         let d = active
         guard d.file != nil else { return }
         ramp(d, .game, to: 0.05, sec: sec)
@@ -518,19 +625,19 @@ final class LocalEngine {
         ramps.removeAll { $0.key == .game || $0.key == .gain || $0.key == .hi || $0.key == .rev }
         for d in decks where d.file != nil {
             d.set(.game, 1)
-            if tr == nil { d.set(.gain, d === active ? 1 : 0); d.set(.hi, 0); d.set(.rev, 0) }
+            if tr == nil && tr3 == nil { d.set(.gain, d === active ? 1 : 0); d.set(.hi, 0); d.set(.rev, 0) }
         }
     }
 
     /** clean streak / flow state: extra reverb held on top of the mode's (wet 0 ... 0.4) */
     func gameReverb(_ wet: Double, sec: Double) {
-        guard tr == nil, active.file != nil else { return }
+        guard tr == nil, tr3 == nil, active.file != nil else { return }
         ramp(active, .rev, to: max(0, min(0.4, wet)), sec: sec)
     }
 
     /** run won: the song sinks away - the highs close and the volume fades over `sec`, then it pauses */
     func winFade(_ sec: Double) {
-        guard tr == nil, active.file != nil else { return }
+        guard tr == nil, tr3 == nil, active.file != nil else { return }
         let d = active
         ramp(d, .hi, to: -24, sec: sec)
         ramp(d, .gain, to: 0, sec: sec * 1.05)
@@ -551,7 +658,8 @@ final class LocalEngine {
 
     /** Intelligent Mixing Engine: glide each song's adaptive EQ in once its analysis is there */
     private func updateSmart() {
-        let on = store?.settings.smartEq ?? true
+        for d in decks { enhBrain.track(d.n, id: d.trackId, bpmConf: SongAnalyzer.shared.cached(d.trackId)?.hasBeat == true ? 1 : 0) }
+        let on = smartOn
         for d in decks where d.file != nil {
             if on {
                 guard d.smartFor != d.trackId, let a = SongAnalyzer.shared.cached(d.trackId), let g = a.eq, g.count == SMART_BANDS.count else { continue }
@@ -569,7 +677,7 @@ final class LocalEngine {
 
     /** after ramps were cleared: put the smart EQ where it belongs */
     private func settleSmart() {
-        let on = store?.settings.smartEq ?? true
+        let on = smartOn
         for d in decks { d.set(.smart, on && !d.smartFor.isEmpty ? 1 : 0) }
     }
 
@@ -634,6 +742,11 @@ final class LocalEngine {
         let d = decks[n]
         guard d.gen == gen else { return }
         d.scheduled = false
+        if let t = tr3, n == t.from {
+            // the old song ran out under the tail: the new one is on already, it takes over now
+            if !t.committed { commit3() }
+            return
+        }
         if let t = tr, n == t.from {
             // the old song ran out during the mix: the new one takes over right now – never a gap
             outgoingRanOut()
@@ -654,7 +767,7 @@ final class LocalEngine {
 
     private func configChanged() {
         // route / format change (headphones, AirPlay …) stopped the engine – continue where it was
-        if let t = tr { abortTransition(keepNew: t.committed) }
+        if let c = trCommitted { abortTransition(keepNew: c) }
         let d = active
         guard d.file != nil else { return }
         let was = playing
@@ -667,7 +780,7 @@ final class LocalEngine {
 
     private func interrupted() {
         guard playing else { return }
-        if let t = tr { abortTransition(keepNew: t.committed) }
+        if let c = trCommitted { abortTransition(keepNew: c) }
         active.pausedPos = active.position
         active.player.pause()
         setPlaying(false)
@@ -675,11 +788,20 @@ final class LocalEngine {
 
     // MARK: ticker (50×/s: glides, transition timeline, beat lock, 8D; 10×/s: mix controller; 4×/s: position)
 
+    /** 3.0 runs its score on a finer clock (4 ms) – the cut on the one must not wait for a 20 ms tick */
+    private var timerFast = false
+    private func setTimerFast(_ f: Bool) {
+        guard timerFast != f else { return }
+        timerFast = f
+        timer?.cancel(); timer = nil
+        startTimer()
+    }
+
     private func startTimer() {
         if timer != nil { return }
         lastTick = 0
         let t = DispatchSource.makeTimerSource(queue: .main)
-        t.schedule(deadline: .now(), repeating: .milliseconds(20), leeway: .milliseconds(4))
+        t.schedule(deadline: .now(), repeating: .milliseconds(timerFast ? 4 : 20), leeway: .milliseconds(timerFast ? 1 : 4))
         t.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.tick() } }
         t.resume()
         timer = t
@@ -712,6 +834,7 @@ final class LocalEngine {
             for a in due where a.gen == trGen { a.fn() }
         }
         beatLock()
+        beatLock3()
         if riser.busy {
             if !playing || !(store?.settings.riser ?? true) { riser.cancel() }
             riser.tick(now, dt)
@@ -736,8 +859,11 @@ final class LocalEngine {
             if active.file != nil { store?.localTime(active.position, active.duration) }
             updateSmart()
             checkTransition()
+            for d in decks { d.sleepFx() }
+            // safety net: a 3.0 transition never outlives its score
+            if let t = tr3, now - t.t0 > t.p.endT + 3 { finish3() }
         }
-        if !playing && ramps.isEmpty && tr == nil && actions.isEmpty && bus.pan == 0 && bus.outputVolume == 1 && !riser.busy {
+        if !playing && ramps.isEmpty && tr == nil && tr3 == nil && actions.isEmpty && bus.pan == 0 && bus.outputVolume == 1 && !riser.busy {
             timer?.cancel(); timer = nil
         }
     }
@@ -802,10 +928,12 @@ final class LocalEngine {
     private var extendedFor = ""
     private var failedFor = ""
 
-    var inTransition: Bool { tr != nil }
+    var inTransition: Bool { tr != nil || tr3 != nil }
+    /** a transition (2.0 or 3.0) is running: has the new song taken over? */
+    private var trCommitted: Bool? { tr?.committed ?? tr3?.committed }
 
     private func checkTransition() {
-        guard let s = store, playing, tr == nil, active.file != nil, !s.gameHold else { return }
+        guard let s = store, playing, tr == nil, tr3 == nil, active.file != nil, !s.gameHold else { return }
         let A = active
         guard A.trackId == s.current?.id else { return }
         let dur = A.duration
@@ -821,6 +949,8 @@ final class LocalEngine {
         if remOut < 150, !Downloads.shared.has(nx.id) { Downloads.shared.ensure(nx) }
         guard s.settings.aiTransition, s.settings.repeatMode != .one, dur > 40, failedFor != A.trackId, nx.id != A.trackId else { return }
         guard let urlB = Downloads.shared.localURL(nx.id) else { return }
+        // 3.0: song maps → plan; it falls back to 2.0 when a map can't be measured (in time) or no plan fits
+        if s.settings.transitionVersion == 3, check3(A, next: nx, urlB: urlB, pos: pos, dur: dur) { return }
         var anA = SongAnalyzer.shared.cached(A.trackId)
         var anB = SongAnalyzer.shared.cached(nx.id)
         if anA == nil, let u = Downloads.shared.localURL(A.trackId) { SongAnalyzer.shared.analyze(A.trackId, file: u) }
@@ -962,7 +1092,7 @@ final class LocalEngine {
         syncMode(B)
         // the new song's adaptive EQ is already in place (it is silent now)
         B.resetSmart()
-        if store?.settings.smartEq ?? true, let g = p.anB.eq, g.count == SMART_BANDS.count {
+        if smartOn, let g = p.anB.eq, g.count == SMART_BANDS.count {
             B.smartGains = g; B.smartMakeup = p.anB.eqMakeup ?? 1; B.smartFor = B.trackId
             B.set(.smart, 1)
         }
@@ -1263,6 +1393,7 @@ final class LocalEngine {
     /** "next" while the mix runs: the new song takes over right now – smooth, no reload, no crash.
         false when there is nothing to hurry (no mix, or it has already handed over) */
     func hurryTransition() -> Bool {
+        if tr3 != nil { return hurry3() }
         guard let t = tr, !t.committed else { return false }
         let el = LocalEngine.now() - t.t0
         guard el > -0.3 else { return false }
@@ -1345,7 +1476,7 @@ final class LocalEngine {
         let gen = trGen
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(sec * 1_000_000_000))
-            guard let self, self.tr == nil, self.trGen == gen, d === self.active, !d.tp.bypass else { return }
+            guard let self, self.tr == nil, self.tr3 == nil, self.trGen == gen, d === self.active, !d.tp.bypass else { return }
             // a ramp still running on the rate? wait for it
             if self.ramps.contains(where: { $0.deck == d.n && ($0.key == .rate || $0.key == .gain) }) {
                 self.unstretch(d, after: 0.5); return
@@ -1362,6 +1493,7 @@ final class LocalEngine {
 
     /** stop a running transition right now (skip, seek, pause) */
     private func abortTransition(keepNew: Bool) {
+        if tr3 != nil { abort3(keepNew: keepNew); return }
         guard let t = tr else { return }
         riser.cancel()
         tr = nil
@@ -1381,6 +1513,297 @@ final class LocalEngine {
             post(A, 0.2, [.gain: 1, .cut: 0, .lo: 0, .mid: 0, .hi: 0, .vox: 0, .rev: 0, .rate: 1, .bridge: 1, .nudge: 1])
         }
         settleSmart()
+        store?.mixEnded()
+    }
+
+    // MARK: AI Transition 3.0 (port of the desktop's runMix3)
+    //
+    // Both songs are measured once (Mix3Analyze.swift), the planner (Mix3Plan.swift) picks exit bar, entry bar and
+    // technique and writes a score of events around the "one" (A's bar ka = B's bar kb). Here B is started on the
+    // same audio clock as A, silent until its first sound, and the score runs on the host clock.
+
+    private struct P3 {
+        let aId: String
+        let bId: String
+        var plan: Mix3PlanResult?
+        var failed = false
+        var started = false
+    }
+    private struct T3 {
+        let from: Int
+        let to: Int
+        let p: Mix3PlanResult
+        let next: Track
+        /** host seconds of the one */
+        let t0: Double
+        var committed = false
+    }
+    private var p3: P3?
+    private var tr3: T3?
+
+    /** true = 3.0 has this transition (planned, waiting or running); false = 2.0 takes it */
+    private func check3(_ A: Deck, next nx: Track, urlB: URL, pos: Double, dur: Double) -> Bool {
+        let rate = A.modeRate > 0 ? A.modeRate : 1
+        if p3 == nil || p3?.aId != A.trackId || p3?.bId != nx.id { p3 = P3(aId: A.trackId, bId: nx.id) }
+        guard let st = p3, !st.failed else { return false }
+        var plan = st.plan
+        if plan == nil {
+            let maps = Mix3Maps.shared
+            let ma = maps.now(st.aId), mb = maps.now(st.bId)
+            guard let a = ma, let b = mb else {
+                if !st.started {
+                    p3?.started = true
+                    if ma == nil, let u = Downloads.shared.localURL(st.aId) { maps.measure(st.aId, file: u) { _ in } }
+                    if mb == nil { maps.measure(st.bId, file: urlB) { _ in } }
+                } else if !maps.measuring(st.aId) && !maps.measuring(st.bId) {
+                    NSLog("[mix3] no map → 2.0")
+                    p3?.failed = true
+                    return false
+                }
+                // the maps are still being measured: wait – unless the song ends soon (then 2.0 still has time)
+                return (dur - pos) / max(0.1, A.speed) > 47
+            }
+            // never in the middle of a song (the planner itself prefers the last bars of A's music)
+            guard pos >= dur * 0.35 else { return true }
+            let minPos = max(pos, dur * 0.6 - 12 * rate)
+            guard let p = Mix3Planner.makePlan(a, b, Mix3Opts(posA: minPos, rate: rate, reverb: A.modeWet > 0.05, prep: 16)) else {
+                NSLog("[mix3] no plan → 2.0")
+                p3?.failed = true
+                return false
+            }
+            NSLog("[mix3] plan \(p.label)")
+            p3?.plan = p
+            plan = p
+        }
+        guard let p = plan else { return false }
+        // B is loaded ~9 s before the one (plus its pickup)
+        let startAt = p.c.exitT - (9 + max(0, -p.bIn)) * rate
+        if pos < startAt { return true }
+        if pos < p.c.exitT - 3 * rate { arm3(p, next: nx, urlB: urlB); return true }
+        // A is already past the plan (a seek): plan again from here
+        p3?.plan = nil
+        return true
+    }
+
+    private func arm3(_ p: Mix3PlanResult, next: Track, urlB: URL) {
+        guard tr == nil, tr3 == nil else { return }
+        let A = active, B = decks[1 - cur]
+        guard let posA = A.rawPosition else { return }
+        guard let f = try? AVAudioFile(forReading: urlB), f.length > 0 else { p3?.failed = true; return }
+        // A's position is from its last render; B's first sample is one render later
+        let io = min(0.05, max(0, AVAudioSession.sharedInstance().ioBufferDuration))
+        let lead = (p.c.exitT - posA) / max(0.1, A.speed) - io
+        guard lead + p.bIn > 1.2 else { p3?.plan = nil; return }
+        stopDeck(B)
+        attach(f, to: B)
+        B.trackId = next.id
+        syncMode(B)
+        B.resetSmart()
+        if smartOn, let an = SongAnalyzer.shared.cached(next.id), let g = an.eq, g.count == SMART_BANDS.count {
+            B.smartGains = g; B.smartMakeup = an.eqMakeup ?? 1; B.smartFor = B.trackId
+            B.set(.smart, 1)
+        }
+        B.resetFx()
+        B.set(.gain, 0)
+        // B at its tempo factor against its own tempo (blend / handover): time-stretched, the key stays
+        let stretch = abs(p.c.mul - 1) > 0.0005
+        B.tp.bypass = !stretch
+        B.set(.rate, stretch ? p.c.mul : 1)
+        // B's first sound (its pickup) sits exactly at bIn – silence before it, on the same audio clock as A
+        let leadB = lead + p.bIn
+        let firstB = p.c.entryT + p.bIn * p.rateB
+        schedule(B, from: max(0, firstB), pad: leadB * B.speed + max(0, -firstB))
+        B.pausedPos = p.c.entryT
+        B.player.play()
+        trGen += 1
+        let t0 = LocalEngine.now() + lead + io
+        tr3 = T3(from: cur, to: 1 - cur, p: p, next: next, t0: t0)
+        setTimerFast(true)
+
+        // the score
+        for e in p.events {
+            let d = e.deckA ? A : B
+            var t = e.t
+            // B is silent until its first sample: its level can be set a moment early, so no tick can make it late
+            if !e.deckA, let g = e.msg.gain, g > 0, (e.msg.gainSec ?? 0) <= 0.01, abs(e.t - p.bIn) < 0.002 { t = p.bIn - 0.03 }
+            at3(t) { [weak self] in self?.apply3(d, e.msg) }
+        }
+        // the cut's riser: rendered now, started on the device clock, its hall ducks on the one
+        if store?.settings.riser ?? true, let r = p.events.first(where: { $0.msg.riser != nil }), let sec = r.msg.riser {
+            riser3.arm(end: t0 + r.t + sec, sec: sec, lvl: max(0, min(0.6, r.msg.riserLvl ?? 0.2)))
+            let one = r.t + sec
+            at3(one - 0.03) { [weak self] in self?.riser3.duck(0.75) }
+            at3(one - 0.015) { [weak self] in self?.riser3.duck(0.55) }
+            at3(one + 0.01) { [weak self] in self?.riser3.duck(0.35) }
+        }
+        at3(p.bIn) { [weak self] in
+            self?.store?.mixStarted(bpm: p.bpmA, len: p.endT - p.bIn + 1)
+        }
+        at3(p.commitT) { [weak self] in self?.commit3() }
+        at3(p.endT) { [weak self] in self?.finish3() }
+        startTimer()
+    }
+
+    private func at3(_ sec: Double, _ fn: @escaping () -> Void) {
+        guard let t = tr3 else { return }
+        actions.append((t.t0 + sec, trGen, fn))
+        startTimer()
+    }
+
+    /** a value right now (no glide) or over `sec` */
+    private func go(_ d: Deck, _ k: FxKey, _ v: Double, _ sec: Double) {
+        if sec <= 0.0005 {
+            ramps.removeAll { $0.deck == d.n && $0.key == k }
+            d.set(k, v)
+        } else {
+            ramp(d, k, to: v, sec: sec)
+        }
+    }
+
+    /** one event of the score – the same keys as the desktop's deck messages */
+    private func apply3(_ d: Deck, _ m: Mix3Msg) {
+        if let v = m.echoTime { d.ecDl.delayTime = max(0.05, min(2, v)) }
+        if let v = m.echoFb { d.ecDl.feedback = Float(max(0, min(0.8, v)) * 100) }
+        if let v = m.echoOut { go(d, .echoOut, max(0, v), m.echoOutSec ?? 0) }
+        if let v = m.echo { go(d, .echoSend, max(0, min(1, v)), m.echoSec ?? 0) }
+        if let v = m.rev {
+            if v > 0 { go(d, .trevOut, 1, 0) }
+            go(d, .trev, max(0, min(1, v)), m.revSec ?? 0)
+        }
+        if let v = m.gain { go(d, .gain, max(0, v), m.gainSec ?? 0) }
+        if let v = m.cut { go(d, .cut, LocalEngine.cut3(v), m.cutSec ?? 0) }
+        let eq = m.eqSec ?? 0
+        if let v = m.lo { go(d, .lo, v, eq) }
+        if let v = m.mid { go(d, .mid, v, eq) }
+        if let v = m.hi { go(d, .hi, v, eq) }
+        // the desktop turns the vocal stem down; here the sung range of the EQ stands in for it
+        if let v = m.vocal { go(d, .vox, v >= 0.99 ? 0 : max(-18, 20 * log10(max(0.01, v))), m.stemSec ?? 0) }
+    }
+
+    /** the desktop's cut amount (high-pass at 20 · 21^k Hz) as this deck's cut value (see Deck.cutHz) */
+    static func cut3(_ k: Double) -> Double {
+        if k <= 0.01 { return 0 }
+        let hz = 20 * pow(21, k)
+        return hz <= 250 ? log(hz / 20) / log(12.5) : 1 + log(hz / 250) / log(6) / 2
+    }
+
+    /** blend / handover: B stays on A's grid while both play (tiny nudges ≤ 2 %, like a DJ on the jog wheel) */
+    private func beatLock3() {
+        guard let t = tr3, t.p.c.tech == .blend || t.p.c.tech == .vox else { return }
+        let el = LocalEngine.now() - t.t0
+        guard el >= t.p.bIn, el < t.p.endT - 0.3 else { return }
+        let A = decks[t.from], B = decks[t.to]
+        guard let pa = A.rawPosition, let pb = B.rawPosition, pa < A.duration - 0.05 else { return }
+        // audible seconds past the one on both decks; they should be equal
+        let eA = (pa - t.p.c.exitT) / t.p.rateA
+        let eB = (pb - t.p.c.entryT) / t.p.rateB
+        let err = eB - eA // > 0: B is ahead
+        let corr = abs(err) < 0.004 ? 0 : max(-0.02, min(0.02, -err * 0.8))
+        if abs(B.v(.nudge) - (1 + corr)) > 0.0002 { B.set(.nudge, 1 + corr) }
+    }
+
+    /** the new song becomes the current one (UI, lock screen, history follow) */
+    private func commit3() {
+        guard var t = tr3, !t.committed else { return }
+        t.committed = true
+        tr3 = t
+        cur = t.to
+        store?.transitionCommitted(to: t.next)
+        store?.mixSwapped()
+    }
+
+    /** the score is over: the old deck is stopped (its echo / reverb tails ring out on their own), the new one
+        glides back to unity, flat EQ and its own tempo */
+    private func finish3() {
+        guard let t = tr3 else { return }
+        if !t.committed { commit3() }
+        tr3 = nil
+        p3 = nil
+        failedFor = ""
+        trGen += 1
+        setTimerFast(false)
+        let A = decks[t.from], B = decks[t.to]
+        ramps.removeAll { $0.deck == A.n }
+        A.set(.gain, 0)
+        stopDeck(A)
+        A.file = nil
+        A.trackId = ""
+        A.resetFx()
+        A.resetSmart()
+        A.set(.gain, 0)
+        A.tp.bypass = true
+        let g = t.p.c.gainB
+        let gSec = abs(g - 1) > 0.001 ? 6.0 : 0.3
+        post(B, gSec, [.gain: 1])
+        post(B, 1, [.cut: 0, .lo: 0, .mid: 0, .hi: 0, .vox: 0])
+        post(B, 2.5, [.rev: 0, .trev: 0, .echoSend: 0])
+        let back = abs(B.v(.bridge) - 1) > 0.001 || abs(B.v(.rate) - 1) > 0.001
+        let backSec = back ? 10.0 : 1.5
+        post(B, backSec, [.rate: 1, .bridge: 1])
+        post(B, 0.5, [.nudge: 1])
+        unstretch(B, after: max(backSec, gSec) + 0.3)
+        guardPeaks()
+        store?.mixEnded()
+    }
+
+    /** "next" while the 3.0 mix runs: the new song takes over right now */
+    private func hurry3() -> Bool {
+        guard let t = tr3, !t.committed else { return false }
+        let el = LocalEngine.now() - t.t0
+        // B isn't playing yet (still in its silent lead-in): a normal skip is better
+        guard el > t.p.bIn - 0.1 else { return false }
+        let A = decks[t.from], B = decks[t.to]
+        riser3.kill()
+        actions.removeAll()
+        trGen += 1
+        killTails(A)
+        post(A, 0.45, [.gain: 0, .hi: -8])
+        post(B, 0.35, [.gain: t.p.c.gainB, .cut: 0, .lo: 0, .mid: 0, .hi: 0, .vox: 0])
+        commit3()
+        at3(max(0, el) + 0.6) { [weak self] in self?.finish3() }
+        startTimer()
+        return true
+    }
+
+    /** echo repeats and reverb of a deck fade out fast (a stopped transition) */
+    private func killTails(_ d: Deck) {
+        ramp(d, .echoOut, to: 0, sec: 0.15)
+        ramp(d, .trevOut, to: 0, sec: 0.15)
+        ramp(d, .echoSend, to: 0, sec: 0.05)
+        ramp(d, .trev, to: 0, sec: 0.05)
+        d.ecDl.feedback = 0
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            guard d.v(.trevOut) < 0.01, d.v(.trev) < 0.001 else { return }
+            d.rvHall.reset()
+            d.set(.trevOut, 1)
+        }
+    }
+
+    /** stop a running 3.0 transition right now (skip, seek, pause, route change) */
+    private func abort3(keepNew: Bool) {
+        guard let t = tr3 else { return }
+        riser3.kill()
+        tr3 = nil
+        p3 = nil
+        trGen += 1
+        actions.removeAll()
+        ramps.removeAll()
+        setTimerFast(false)
+        let A = decks[t.from], B = decks[t.to]
+        if t.committed || keepNew {
+            if !t.committed { cur = t.to; store?.transitionCommitted(to: t.next) }
+            stopDeck(A); A.file = nil; A.trackId = ""; A.resetFx(); A.resetSmart()
+            killTails(A)
+            post(B, 0.25, [.gain: 1, .cut: 0, .lo: 0, .mid: 0, .hi: 0, .vox: 0, .rev: 0, .nudge: 1, .echoSend: 0, .trev: 0])
+            post(B, 1.2, [.rate: 1, .bridge: 1])
+            unstretch(B, after: 1.5)
+        } else {
+            stopDeck(B); B.file = nil; B.trackId = ""; B.resetFx(); B.resetSmart(); B.tp.bypass = true
+            killTails(A)
+            post(A, 0.2, [.gain: 1, .cut: 0, .lo: 0, .mid: 0, .hi: 0, .vox: 0, .rev: 0, .rate: 1, .bridge: 1, .nudge: 1])
+        }
+        settleSmart()
+        guardPeaks()
         store?.mixEnded()
     }
 }

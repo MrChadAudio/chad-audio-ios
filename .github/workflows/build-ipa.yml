@@ -3,14 +3,14 @@
 # which signs it with your own free Apple ID. No Apple credentials are used or stored here.
 name: Build IPA
 
+# manual only: automatic builds run on Codemagic (codemagic.yaml), GitHub's Mac minutes are scarce
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
 
 jobs:
   build:
-    runs-on: macos-15
+    # Bitrise Build Hub: the job runs on Bitrise's Macs instead of GitHub's
+    runs-on: bitrise-runner-Chadaudio
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
