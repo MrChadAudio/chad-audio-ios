@@ -53,6 +53,10 @@ struct DemoRoot: View {
 
     private func fill() {
         let now = Date().timeIntervalSince1970 * 1000
+        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+            EnhanceLive.shared.spec = ((0..<56).map { _ in -60.0 }, (0..<56).map { -50 - Double($0) * 0.4 + Double.random(in: -9...9) })
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { store.playing = true }
         store.settings.language = .de
         store.settings.gameMode = DEMO.hasPrefix("gamebeat") || DEMO == "lset" ? "beat" : "keys"
         store.settings.accent = "auto"
