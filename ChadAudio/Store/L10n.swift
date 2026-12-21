@@ -299,6 +299,7 @@ private let EN: [String: String] = [
     "Reihenfolge bearbeiten": "Reorder",
     "Schneller und höher": "Faster and higher",
     "Song-Radio": "Song radio",
+    "Hört zu …": "Listening …",
     "Song-Radio starten": "Start song radio",
     "Songs": "Songs",
     "Songs, die du abspielst, erscheinen hier.": "Songs you play show up here.",

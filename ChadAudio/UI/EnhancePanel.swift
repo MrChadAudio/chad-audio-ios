@@ -147,11 +147,9 @@ struct EnhancePanel: View {
 
     var body: some View {
         let on = store.settings.enhance
-        let ultra = store.settings.enhMode != "realtime"
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Image(systemName: "waveform").font(.system(size: 15, weight: .semibold))
-                Text("AI Enhance").font(.system(size: 16, weight: .bold))
+                Text("AI Enhance").font(.stage(19))
                 Spacer()
                 Toggle("", isOn: $store.settings.enhance).labelsHidden().tint(store.accentInk)
                     .onChange(of: store.settings.enhance) { _, _ in Haptics.select() }
@@ -160,12 +158,14 @@ struct EnhancePanel: View {
             if on {
                 let r = live.report
                 let ready = r?.ready ?? false
-                EnhDotEq(ultra: ultra, lock: ready ? (r?.lock ?? 0) : 0, stab: ready ? (r?.stab ?? 0) : 0, color: store.accentInk, song: store.current?.id ?? "")
-                    .frame(height: 92)
-                    .padding(.horizontal, 12).padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.03)))
-                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(ultra ? store.accentInk.opacity(0.55) : Color.white.opacity(0.08), lineWidth: 1))
-                    .shadow(color: ultra ? store.accentInk.opacity(0.45) : .clear, radius: 12)
+                DotCloud(fill: ready ? Double(max(r?.stab ?? 0, 12)) / 100 : 0.08, song: store.current?.id ?? "", a: store.glowRGB.a, b: store.glowRGB.b)
+                    .frame(height: 128)
+                HStack {
+                    Text(ready ? L("Stabilität") : L("Hört zu …"))
+                    Spacer()
+                    if ready { Text("\(r?.stab ?? 0) %").monospacedDigit() }
+                }
+                .font(.system(size: 13, weight: .medium)).foregroundStyle(DS.C.text2)
             } else {
                 Text(L("Aus. Schalte AI Enhance oben ein, dann siehst du hier live, was die Engine macht."))
                     .font(.system(size: 12)).foregroundStyle(DS.C.text3)
@@ -180,198 +180,3 @@ struct EnhancePanel: View {
     }
 
 }
-
-// MARK: - dot equalizer
-
-/** state of the dot equalizer (desktop DotEq in EnhanceEq.tsx): meters, the reveal thresholds and the slow fills */
-final class EnhDotState {
-    /** reopening the panel shortly after (same song): carry on where it was instead of building up again */
-    static var memo = (rv: 0.0, rs: 0.0, at: -1e9, song: "")
-    var cols = 0, rows = 0
-    var lvl: [Double] = [], diff: [Double] = [], peak: [Double] = [], hold: [Double] = []
-    var thr: [Double] = [], fthr: [Double] = []
-    var rv: Double, rs: Double
-    var gain = 0.6, tail = 0.0, clock = 0.0
-    var last = 0.0
-    // the halo sprite and the 13-step palette (accent → lighter), rebuilt when the colour changes
-    var rgb: (Double, Double, Double) = (-1, -1, -1)
-    var halo: Image?
-    var palette: [Color] = []
-
-    init() {
-        let now = CACurrentMediaTime()
-        let fresh = now - EnhDotState.memo.at > 240
-        rv = fresh ? 0 : EnhDotState.memo.rv
-        rs = fresh ? 0 : EnhDotState.memo.rs
-    }
-
-    /** dot pitch ~8 pt: the matrix fills the canvas, whatever its size; every dot its own moment, a soft front from the centre */
-    func size(_ w: Double, _ h: Double) {
-        let nc = max(12, min(40, Int((w / 8).rounded()))), nr = max(6, min(14, Int((h / 8).rounded())))
-        if nc == cols && nr == rows { return }
-        cols = nc; rows = nr
-        lvl = [Double](repeating: 0, count: nc); diff = lvl; peak = lvl; hold = lvl
-        thr = (0..<(nc * nr)).map { n in
-            let x = (Double(n / nr) + 0.5) / Double(nc) - 0.5
-            let y = (Double(n % nr) + 0.5) / Double(nr) - 0.5
-            let r = Double.random(in: 0..<1)
-            let t: Double = r * r * 0.49 + (x * x + y * 0.65 * y * 0.65).squareRoot() * 0.68
-            return t
-        }
-        fthr = thr.map { 0.42 * $0 + 0.5 * Double.random(in: 0..<1) }
-    }
-
-    func tint(_ c: Color) {
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        UIColor(c).getRed(&r, green: &g, blue: &b, alpha: &a)
-        let k = (Double(max(0, min(1, r))) * 255, Double(max(0, min(1, g))) * 255, Double(max(0, min(1, b))) * 255)
-        if halo != nil && abs(k.0 - rgb.0) < 0.5 && abs(k.1 - rgb.1) < 0.5 && abs(k.2 - rgb.2) < 0.5 { return }
-        rgb = k
-        palette = (0...12).map { i in
-            let f = Double(i) / 32
-            return Color(red: (k.0 + (255 - k.0) * f) / 255, green: (k.1 + (255 - k.1) * f) / 255, blue: (k.2 + (255 - k.2) * f) / 255)
-        }
-        let base = UIColor(red: k.0 / 255, green: k.1 / 255, blue: k.2 / 255, alpha: 1)
-        let img = UIGraphicsImageRenderer(size: CGSize(width: 48, height: 48)).image { ctx in
-            let cols = [base.cgColor, base.withAlphaComponent(0.28).cgColor, base.withAlphaComponent(0).cgColor] as CFArray
-            let locs: [CGFloat] = [0, 0.46, 1]
-            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: cols, locations: locs) {
-                ctx.cgContext.drawRadialGradient(grad, startCenter: CGPoint(x: 24, y: 24), startRadius: 0,
-                                                 endCenter: CGPoint(x: 24, y: 24), endRadius: 24, options: [])
-            }
-        }
-        halo = Image(uiImage: img)
-    }
-
-    private static func norm(_ db: Double) -> Double { max(0, min(1, (db + 95) / 70)) } // −95 dB empty, −25 dB full
-
-    /** one frame of the desktop's loop (without drawing); playing = the deck renders sound right now */
-    func step(now: Double, spec: (pre: [Double], post: [Double])?, playing: Bool, lock: Int, stab: Int, song: String, still: Bool) {
-        let dt = last == 0 ? 0.016 : max(0, min(0.05, now - last))
-        last = now
-        if playing { tail = 1.4 } else { tail = max(0, tail - dt) }
-        let idle = tail == 0
-        if playing { clock += dt }
-        // new song: build up again from nothing (the carry-over is only for reopening on the same song)
-        if song != EnhDotState.memo.song { EnhDotState.memo.song = song; rv = 0; rs = 0 }
-        rv += (max(0, min(1, Double(lock) / 100)) - rv) * min(1, dt * 1.2)
-        rs += (max(0, min(1, Double(stab) / 100)) - rs) * min(1, dt * 0.7) // the picture grows with the trust
-        EnhDotState.memo.rv = rv; EnhDotState.memo.rs = rs; EnhDotState.memo.at = now
-        var top = 0.0
-        for k in 0..<cols {
-            var pre = 0.0, post = 0.0
-            if playing, let s = spec, !s.post.isEmpty, s.pre.count == s.post.count {
-                // spread the 56 bins over the columns
-                let L = s.post.count
-                let i0 = Int(floor(Double(k) / Double(cols) * Double(L)))
-                let i1 = max(i0 + 1, Int(floor(Double(k + 1) / Double(cols) * Double(L))))
-                var a = -120.0, b = -120.0
-                for i in i0..<min(i1, L) { a = max(a, s.pre[i]); b = max(b, s.post[i]) }
-                pre = EnhDotState.norm(a); post = EnhDotState.norm(b)
-            }
-            if post > top { top = post }
-            let v: Double = 0.86 * (1 - exp(-1.9 * post / gain)) / (1 - exp(-1.9))
-            if still || idle { lvl[k] = v } else {
-                let rate = v > lvl[k] ? min(1, dt * 20) : min(1, dt * 5)
-                lvl[k] += (v - lvl[k]) * rate
-            }
-            diff[k] += ((post - pre) * 70 - diff[k]) * min(1, dt * 4) // dB the chain adds (+) or takes (−)
-            if still || idle || lvl[k] >= peak[k] { peak[k] = lvl[k]; hold[k] = 0.6 } else {
-                hold[k] -= dt
-                if hold[k] <= 0 { peak[k] = max(0, peak[k] - dt * 0.5) }
-            }
-        }
-        gain += (max(0.45, top) - gain) * min(1, dt * (top > gain ? 3 : 0.25)) // auto gain: uses the full height
-    }
-}
-
-/** dot-matrix equalizer of the treated sound (desktop DotEq): while the engine gets its grip the dots switch on one by
- *  one with a short flash; the higher the stability, the more dots show what the engine does (lit to the band's level,
- *  accent glow where Enhance boosts, pale where it cuts). Once built up a soft wave keeps running through the resting
- *  dots and single dots ignite again now and then – only while music plays. */
-struct EnhDotEq: View {
-    var ultra: Bool
-    var lock: Int
-    var stab: Int
-    var color: Color
-    var song: String
-    @State private var st = EnhDotState()
-    @Environment(\.accessibilityReduceMotion) private var still
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: FrameRate.shared.bg)) { tl in
-            let now = tl.date.timeIntervalSinceReferenceDate
-            Canvas { ctx, size in
-                let live = EnhanceLive.shared
-                let playing = CACurrentMediaTime() - live.specAt < 0.25 && live.specEnergy
-                st.size(size.width, size.height)
-                st.tint(color)
-                st.step(now: CACurrentMediaTime(), spec: live.spec, playing: playing, lock: lock, stab: stab, song: song, still: still)
-                draw(&ctx, size)
-                _ = now
-            }
-        }
-        .accessibilityHidden(true)
-    }
-
-    private func dot(_ ctx: inout GraphicsContext, _ halo: GraphicsContext.ResolvedImage?, _ x: Double, _ y: Double, _ r: Double,
-                     _ a: Double, _ light: Double, _ glow: Double) {
-        if glow > 0.015, let halo {
-            let d = r * 3.8
-            ctx.opacity = min(0.38, glow * 0.24)
-            ctx.draw(halo, in: CGRect(x: x - d, y: y - d, width: 2 * d, height: 2 * d))
-        }
-        ctx.opacity = min(1, max(0, a))
-        let i = Int((min(1, max(0, light)) * 12).rounded())
-        let c = i < st.palette.count ? st.palette[i] : color
-        ctx.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)), with: .color(c))
-    }
-
-    private func draw(_ ctx: inout GraphicsContext, _ size: CGSize) {
-        let C = st.cols, R = st.rows
-        if C == 0 || R == 0 { return }
-        let w = size.width, h = size.height
-        let cw = w / Double(C), rh = h / Double(R)
-        let rad = max(1.2, min(cw, rh) * 0.3)
-        let amb: Double = still ? 0 : min(1, st.tail * 3) * st.rv * st.rs
-        let tl3 = min(1, st.tail * 3)
-        // the glow sprite, resolved once per frame (the desktop's drawImage of its halo canvas; never a blur per dot)
-        let halo: GraphicsContext.ResolvedImage? = st.halo.map { ctx.resolve($0) }
-        for k in 0..<C {
-            let x = (Double(k) + 0.5) * cw
-            let on = st.lvl[k] * Double(R)
-            let boost = max(0, min(1, st.diff[k] / (ultra ? 4 : 6)))
-            let cut = max(0, min(1, -st.diff[k] / 6))
-            let pj = min(R - 1, Int(floor(st.peak[k] * Double(R))))
-            let onTop = Int(ceil(on)) - 1
-            for j in 0..<R {
-                let n = k * R + j
-                let y = h - (Double(j) + 0.5) * rh
-                let vis: Double = still ? 1 : max(0, min(1, (st.rv - st.thr[n]) * 10))
-                let flash: Double = still ? 0 : sin(vis * Double.pi)
-                let show: Double = still ? 1 : max(0, min(1, (st.rs - st.fthr[n]) * 8))
-                let lit: Double = max(0, min(1, on - Double(j))) * show
-                let head: Double = j == onTop ? lit : 0
-                let tip: Double = j == pj && pj >= onTop + 1 && st.peak[k] > 0.04 ? show * tl3 : 0
-                let rest: Double = amb * (1 - lit)
-                let wave: Double = max(0, sin(Double(k) * 0.57 - Double(j) * 0.35 + st.clock * 1.5))
-                let crest: Double = rest * pow(wave, 6)
-                let re: Double = (st.clock * 0.07 + st.thr[n] * 3).truncatingRemainder(dividingBy: 1)
-                let blip: Double = rest * max(0, sin(min(1, max(0, (re - 0.48) * 25)) * Double.pi))
-                let spark: Double = max(flash * tl3, 0.7 * blip) + 0.3 * crest
-                let hi = Double(j) / Double(R - 1)
-                let base: Double = 0.095 + vis * (0.16 - 0.105 * show)
-                let strength: Double = lit * (0.46 + 0.22 * hi + 0.18 * head) * (1 - 0.38 * cut)
-                let r: Double = rad * (0.52 + 0.22 * vis + 0.24 * lit + 0.28 * spark)
-                let sway: Double = sin(Double(k) * 0.57 + st.clock * 1.5)
-                let drift: Double = still ? 0 : ((1 - vis) * vis + 0.14 * rest) * rh * sway
-                let alpha: Double = base + strength + 0.42 * tip + 0.56 * spark
-                let light: Double = 0.35 * lit + 0.55 * head + 0.46 * tip + 0.65 * spark
-                let glow: Double = lit * (0.62 + boost * 0.45) + 0.38 * head + 0.42 * tip + spark
-                dot(&ctx, halo, x, y + drift, r, alpha, light, glow)
-            }
-        }
-        ctx.opacity = 1
-    }
-}
-

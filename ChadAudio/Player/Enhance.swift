@@ -285,12 +285,16 @@ final class EnhDSP {
         if !enabled && wet == 0 {
             // off: only the dry delay runs (the latency never changes, switching on never jumps)
             running = false
+            var w = wpos.pointee
             for i in 0..<frames {
+                let k = w & (EnhDSP.ringN - 1); w &+= 1
+                preL[k] = pl[i]; preR[k] = pr[i]; postL[k] = pl[i]; postR[k] = pr[i]
                 let a = dly[dp], b = dly[L + dp]
                 dly[dp] = Double(pl[i]); dly[L + dp] = Double(pr[i])
                 pl[i] = Float(a); pr[i] = Float(b)
                 dp += 1; if dp == L { dp = 0 }
             }
+            wpos.pointee = w
             red.pointee = 0
             return
         }
@@ -656,7 +660,7 @@ final class EnhanceBrain {
     }
 
     private func updateSpecTimer() {
-        let want = live && enabled
+        let want = live
         if want && specTimer == nil {
             let t = DispatchSource.makeTimerSource(queue: q)
             t.schedule(deadline: .now() + 0.1, repeating: 0.1)

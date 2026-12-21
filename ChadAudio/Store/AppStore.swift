@@ -619,7 +619,9 @@ final class AppStore: ObservableObject {
     func songRadio(_ t: Track) async {
         do {
             let r = try await YouTubeAPI.shared.related(t.id)
-            playList([t] + r)
+            let more = r.filter { $0.id != t.id }
+            // the song that is playing just goes on, only what comes after it is new
+            if current?.id == t.id { queue = [t] + more; index = 0 } else { playList([t] + more) }
         } catch {
             toast(error.localizedDescription, .error)
         }

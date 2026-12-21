@@ -19,7 +19,7 @@ struct PlayerProgress: View {
         return VStack(spacing: 4) {
             GeometryReader { g in
                 let frac = CGFloat(min(1, max(0, shown / dur)))
-                let h: CGFloat = scrubbing == nil ? 7 : 13
+                let h: CGFloat = scrubbing == nil ? 4 : 10
                 ZStack(alignment: .leading) {
                     Rectangle().fill(Color.white.opacity(0.22))
                     Rectangle().fill(Color.white.opacity(scrubbing == nil ? 0.75 : 1)).frame(width: max(0, g.size.width * frac))
@@ -60,12 +60,13 @@ struct MiniPlayer: View {
         if let t = store.current {
             let p = prettify(t)
             VStack(spacing: 0) {
+                WaveLine(active: !store.nowPlayingOpen).frame(height: 30).padding(.horizontal, -10).padding(.bottom, -4)
                 HStack(spacing: 12) {
-                    CoverImage(id: t.id, radius: 9).frame(width: 42, height: 42)
-                        .mixPulse(9)
+                    CoverImage(id: t.id, radius: 11).frame(width: 48, height: 48)
+                        .mixPulse(11)
                         .id(t.id).transition(.opacity)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(p.title).font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
+                        Text(p.title).font(.stage(15.5)).tracking(-0.3).lineLimit(1)
                         HStack(spacing: 6) {
                             if store.settings.mode != .normal {
                                 Text(store.settings.mode == .slowed ? "Slowed" : "Nightcore").font(.system(size: 13, weight: .semibold)).foregroundStyle(store.accentInk)
@@ -94,9 +95,16 @@ struct MiniPlayer: View {
                 }
                 .buttonStyle(PressScale())
                 .foregroundStyle(DS.C.text)
-                .padding(.leading, 9).padding(.trailing, 10).padding(.vertical, 7)
+                .padding(.leading, 6).padding(.trailing, 6).padding(.vertical, 4)
+                MiniProgress().padding(.horizontal, 6).padding(.top, 4)
             }
-            .glass(26, strong: true, lifted: true)
+            .background {
+                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.72), location: 0.3), .init(color: .black.opacity(0.94), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+                    .padding(.horizontal, -10).padding(.top, -18)
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
+            }
             .overlay {
                 if store.mixFx != nil {
                     MixFxOverlay(radius: 26, variant: .bar, rippleAt: UnitPoint(x: 0.095, y: 0.53), rippleBase: 24)
@@ -115,6 +123,19 @@ struct MiniPlayer: View {
     }
 }
 
+/** the song's position as one hair line (observes only the clock) */
+struct MiniProgress: View {
+    @EnvironmentObject var clock: PlaybackClock
+    var body: some View {
+        let f = clock.duration > 0 ? min(1, max(0, clock.position / clock.duration)) : 0
+        Capsule().fill(Color.white.opacity(0.16)).frame(height: 2)
+            .overlay(alignment: .leading) {
+                GeometryReader { g in Capsule().fill(Color.white.opacity(0.85)).frame(width: g.size.width * CGFloat(f)) }
+            }
+            .allowsHitTesting(false)
+    }
+}
+
 // MARK: - full player
 
 enum NPTab { case cover, queue, lyrics }
@@ -125,7 +146,6 @@ struct NowPlayingView: View {
     // with @State a cancelled drag never got its onEnded and the player stayed pushed down at the bottom
     @GestureState(resetTransaction: Transaction(animation: DS.A.spring)) private var drag: CGFloat = 0
     @State private var tab: NPTab = .cover
-    @Namespace private var ns
     // closing: the player slides down from where the finger left it in one short ease-out and only then
     // goes away (the removal spring after a drag used to settle slowly at the bottom – a visible hang)
     @State private var shut: CGFloat = 0
@@ -139,10 +159,10 @@ struct NowPlayingView: View {
             VStack(spacing: 0) {
                 grabber
                 if tab == .cover {
-                    Spacer(minLength: 8)
-                    artwork(t).layoutPriority(1)
-                    Spacer(minLength: 18)
+                    // the cover lies in the backdrop; tapping it plays / pauses
+                    Color.clear.contentShape(Rectangle()).onTapGesture { Haptics.touch(); store.toggle() }
                     titleRow(t, p)
+                    WaveLine().frame(height: 46).padding(.horizontal, -26).padding(.bottom, -8)
                 } else {
                     // lyrics and queue: the artwork folds into the corner
                     compactRow(t, p).padding(.top, 2)
@@ -210,13 +230,19 @@ struct NowPlayingView: View {
             BlurredCover(id: t.id, amount: 0.2, saturation: store.colorful ? 2.1 : 0)
                 .scaleEffect(1.3)
                 .opacity(stars ? 0.08 : d != nil ? 0.22 : store.colorful ? 0.85 : 0.45)
-            LinearGradient(colors: [.black.opacity(0.2), .black.opacity(0.35), .black.opacity(0.65)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [.black.opacity(0.35), .black.opacity(0.62), .black.opacity(0.86)], startPoint: .top, endPoint: .bottom)
             if !stars && store.colorful {
-                RadialGradient(colors: [store.glowA.opacity(0.75), store.glowA.opacity(0.28), .clear], center: UnitPoint(x: 1, y: 0.05), startRadius: 0, endRadius: 460)
-                RadialGradient(colors: [store.glowB.opacity(0.62), store.glowB.opacity(0.22), .clear], center: UnitPoint(x: 0, y: 0.95), startRadius: 0, endRadius: 460)
+                RadialGradient(colors: [store.glowA.opacity(0.38), store.glowA.opacity(0.14), .clear], center: UnitPoint(x: 1, y: 0.05), startRadius: 0, endRadius: 460)
+                RadialGradient(colors: [store.glowB.opacity(0.32), store.glowB.opacity(0.11), .clear], center: UnitPoint(x: 0, y: 0.95), startRadius: 0, endRadius: 460)
             }
             if stars { StarsSky(react: store.settings.bgReact / 100) } else { PlaybackGlow(strength: 1.4) }
             if store.settings.theme == .space && d == nil { StarField().opacity(0.6) }
+            if tab == .cover {
+                GeometryReader { g in
+                    StageArt(id: t.id).frame(width: g.size.width, height: min(g.size.width * 1.28, g.size.height * 0.64))
+                }
+                .transition(.opacity)
+            }
         }
         .clipped()
         .ignoresSafeArea()
@@ -232,36 +258,9 @@ struct NowPlayingView: View {
         .accessibilityLabel(L("Player schließen"))
     }
 
-    /** the artwork as large as the screen allows – the YouTube video itself stays hidden */
-    private func artwork(_ t: Track) -> some View {
-        Color.clear
-            .aspectRatio(1, contentMode: .fit)
-            .frame(maxWidth: 420)
-            .overlay {
-                CoverImage(id: t.id, radius: 14, big: true)
-                    .matchedGeometryEffect(id: "art", in: ns)
-                    .id(t.id).transition(.opacity)
-            }
-            // drawn by a plain shape rendered once into a texture (a .shadow on the artwork was redrawn on every frame)
-            .background {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.black.opacity(0.5))
-                    .shadow(color: .black.opacity(0.5), radius: 30, y: 18)
-                    .padding(70)
-                    .drawingGroup()
-                    .padding(-70)
-                    .allowsHitTesting(false)
-            }
-            .scaleEffect(store.playing ? 1 : 0.82)
-            .animation(.spring(response: 0.5, dampingFraction: 0.7), value: store.playing)
-            .animation(DS.A.smooth, value: t.id)
-            .contentShape(Rectangle())
-            .onTapGesture { Haptics.touch(); store.toggle() }
-    }
-
     private func titleRow(_ t: Track, _ p: (title: String, artist: String)) -> some View {
         HStack(spacing: 10) {
-            names(t, p, size: 22)
+            names(t, p, size: 34)
             actions(t)
         }
     }
@@ -269,7 +268,6 @@ struct NowPlayingView: View {
     private func compactRow(_ t: Track, _ p: (title: String, artist: String)) -> some View {
         HStack(spacing: 12) {
             CoverImage(id: t.id, radius: 8, big: true)
-                .matchedGeometryEffect(id: "art", in: ns)
                 .frame(width: 60, height: 60)
                 .onTapGesture { Haptics.touch(); withAnimation(DS.A.spring) { tab = .cover } }
             names(t, p, size: 17)
@@ -279,11 +277,11 @@ struct NowPlayingView: View {
 
     private func names(_ t: Track, _ p: (title: String, artist: String), size: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(p.title).font(.system(size: size, weight: .bold)).lineLimit(1)
+            Text(p.title).font(.stage(size)).tracking(-size * 0.035).lineLimit(size > 20 ? 2 : 1).minimumScaleFactor(0.6)
             Button {
                 if let cid = t.channelId, !cid.isEmpty { store.open(.artist(id: cid, title: p.artist)) }
             } label: {
-                Text(p.artist).font(.system(size: size - 2)).foregroundStyle(DS.C.text2).lineLimit(1)
+                Text(p.artist).font(.system(size: size > 20 ? 19 : 15, weight: .medium)).foregroundStyle(DS.C.text2).lineLimit(1)
             }
             .buttonStyle(PlainPress())
         }
@@ -401,9 +399,9 @@ struct NowPlayingView: View {
         let on = tab == tb
         return Button { withAnimation(DS.A.spring) { tab = on ? .cover : tb } } label: {
             Image(systemName: icon).font(.system(size: 19, weight: .semibold))
-                .foregroundStyle(on ? Color.black.opacity(0.8) : Color.white.opacity(0.65))
+                .foregroundStyle(Color.white.opacity(on ? 1 : 0.6))
                 .frame(width: 40, height: 34)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(on ? 0.85 : 0)))
+                .overlay(alignment: .bottom) { Capsule().fill(.white).frame(width: on ? 18 : 0, height: 2) }
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
