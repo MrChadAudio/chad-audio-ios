@@ -24,6 +24,8 @@ function upd(n, m, o) {
   return JSON.stringify({ p: p, ready: !!(r && r.ready), c: r ? r.confidence : 0, b: r ? r.backoff : 1,
     s: r ? r.seconds : 0, lo: r ? r.lufsOut : 0, tp: r ? r.tpOut : 0, cut: r ? r.cutoff : 0 });
 }
+function seed(n, song, p) { D[n].seed(song, JSON.parse(p)); }
+function save(n) { var p = D[n].save(); return p ? JSON.stringify(p) : ''; }
 function rst() { D[0].reset(); D[1].reset(); }
 `;
 const all = js + glue;
