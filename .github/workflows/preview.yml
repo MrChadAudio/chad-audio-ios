@@ -5,8 +5,8 @@ on:
     branches: [preview]
 jobs:
   shots:
-    runs-on: macos-15
-    timeout-minutes: 25
+    runs-on: bitrise-runner-Chadaudio
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode 26
