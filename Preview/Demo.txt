@@ -58,6 +58,10 @@ struct DemoRoot: View {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { store.playing = true }
         store.settings.language = .de
+        if DEMO == "mix" || DEMO == "mixbar" {
+            Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in if store.mixFx == nil { demoMix(store) } }
+        }
+        if DEMO == "enh" { store.settings.enhance = true }
         store.settings.gameMode = DEMO.hasPrefix("gamebeat") || DEMO == "lset" ? "beat" : "keys"
         store.settings.accent = "auto"
         store.settings.design = nil
@@ -73,7 +77,7 @@ struct DemoRoot: View {
         store.position = 71
         switch DEMO {
         case "pgame": store.index = 11; store.duration = 213; DispatchQueue.main.asyncAfter(deadline: .now() + 2) { store.nowPlayingOpen = true }
-        case "player", "lyrics", "queue": DispatchQueue.main.asyncAfter(deadline: .now() + 2) { store.nowPlayingOpen = true; store.duration = 262; store.position = 71 }
+        case "player", "lyrics", "queue", "mix", "enh": DispatchQueue.main.asyncAfter(deadline: .now() + 2) { store.nowPlayingOpen = true; store.duration = 262; store.position = 71 }
         case "settings": store.tab = .settings
         case "lset": store.tab = .settings; store.open(.settings(.lyrics))
         case "look": store.tab = .settings; store.open(.settings(.look))
@@ -87,4 +91,9 @@ struct DemoRoot: View {
         default: break
         }
     }
+}
+
+/** an AI transition in the middle, just after the bass swap */
+@MainActor func demoMix(_ store: AppStore) {
+    store.mixFx = MixFxState(id: 1, bpm: 120, len: 14, start: Date().addingTimeInterval(-5))
 }

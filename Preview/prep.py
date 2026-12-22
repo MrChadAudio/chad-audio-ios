@@ -58,6 +58,14 @@ extension LyricsGameModel {
 io.open(A + 'UI/LyricsGame.swift', 'w', encoding='utf-8').write(s)
 io.open(A + 'Demo.swift', 'w', encoding='utf-8').write(io.open('Preview/Demo.txt', encoding='utf-8').read())
 
+s = io.open(A + 'Player/LocalEngine.swift', encoding='utf-8', newline='').read().replace('\r\n', '\n')
+k = '        engine.connect(hear, to: engine.mainMixerNode, format: stdFormat)\n'
+assert s.count(k) == 1
+i = s.index('engine.attach')
+i = s.rindex('\n', 0, i) + 1
+s = s[:i] + '        try? engine.enableManualRenderingMode(.offline, format: stdFormat, maximumFrameCount: 4096)\n' + s[i:]
+io.open(A + 'Player/LocalEngine.swift', 'w', encoding='utf-8', newline='').write(s)
+
 patch('UI/SearchView.swift',
       ('    @State private var text = ""\n', '    @State private var text = DEMO == "searchpm" ? "podcast" : ""\n'),
       ('    @State private var query = ""\n', '    @State private var query = DEMO == "searchpm" ? "podcast" : ""\n'),
