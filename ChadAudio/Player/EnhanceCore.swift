@@ -310,7 +310,7 @@ class Decider {
     if (m.fine) { this.cutoff = m.fine.cutoff; this.res = m.fine.res; }
     const sec = this.n * 0.5;
     const ultra = opt.mode === 'ultra';
-    const st = clamp(opt.strength, 0, 1) * (ultra ? 1.1 : 1) * (ultra && opt.boost ? 1.6 : 1); // Ultra: 10 % stronger, Ultra Max another 60 %
+    const st = clamp(opt.strength, 0, 1) * (ultra ? 1.1 : 1) * (ultra && opt.boost ? 1.2 : 1); // Ultra: 10 % stronger, Ultra Max another 20 %
     const p         = { ...NEUTRAL, bypass: false, eq: NEUTRAL.eq.slice(), os: ultra ? '4x' : '2x' };
 
     if (!this.lt || sec < 3) {
