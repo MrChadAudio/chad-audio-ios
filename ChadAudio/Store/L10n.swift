@@ -111,7 +111,7 @@ private let EN: [String: String] = [
     "Stabil": "Stable",
     "Läuft an": "Starting",
     "Unsicher": "Unsure",
-    "Die AI Enhancement Engine vom PC: misst jeden geladenen Song live und verbessert EQ, Resonanzen, Bass, Brillanz, Bandbreite und Stereobreite, gleich laut wie das Original. Ultra greift überall deutlich stärker ein. Die Mixing Engine ist dabei aus.": "The AI Enhancement Engine from the PC: measures every downloaded song live and improves EQ, resonances, bass, brilliance, bandwidth and stereo width, exactly as loud as the original. Ultra works much stronger everywhere. The mixing engine is off meanwhile.",
+    "Die AI Enhancement Engine vom PC: misst jeden geladenen Song live und verbessert EQ, Resonanzen, Bass, Brillanz, Bandbreite und Stereobreite, gleich laut wie das Original. Ultra greift überall deutlich stärker ein. Max baut dazu vor jedem Drop einen Snare-Roll auf. Die Mixing Engine ist dabei aus.": "The AI Enhancement Engine from the PC: measures every downloaded song live and improves EQ, resonances, bass, brilliance, bandwidth and stereo width, exactly as loud as the original. Ultra works much stronger everywhere. Max adds a snare roll before every drop. The mixing engine is off meanwhile.",
     "Analysiert jeden Song und gleicht seinen Klang sanft aus – Bass, Mitten und Höhen wie gemastert, gleich laut.": "Analyses every song and gently balances its sound – bass, mids and highs like mastered, equally loud.",
     "60 % Mix in einem großen Raum (30 % Hall). Mit mehr Hall bei Slowed + Reverb kommt kein extra Hall dazu.": "60 % mix in a big room (30 % reverb). With more reverb on Slowed + Reverb no extra reverb is added.",
     "Länger als 10 Minuten – wird nicht gespeichert": "Longer than 10 minutes – not saved",
