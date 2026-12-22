@@ -111,6 +111,11 @@ final class EnhDSP {
     private let hb1 = (0..<6).map { _ in EnhHB() }, hb2 = (0..<6).map { _ in EnhHB() }
     /** the Max saturator (4× like the desktop WaveShaper): stage 1 and 2, L and R */
     private let hbT1 = (0..<2).map { _ in EnhHB() }, hbT2 = (0..<2).map { _ in EnhHB() }
+    /** Chromium's oversampled wave shapers come out 128 (2×) or 192 samples (4×) late (measured). How the harmonics add
+        to the bass depends on it, so the rest beyond our own filters' 22.5 / 33.75 samples is made up here:
+        8 lines (6 harmonic layers, saturation left and right) of 256 samples */
+    private let odl = UnsafeMutablePointer<Double>.allocate(capacity: 8 * 256)
+    private var op = 0
     /** Max concert hall: the reference hall (ConvReverb's convolver) behind a 30 ms pre-delay */
     private let hall = RvDSP()
     private let hallDl = UnsafeMutablePointer<Double>.allocate(capacity: 2 * 4096)
@@ -149,6 +154,7 @@ final class EnhDSP {
         os.pointee = 2
         dly.initialize(repeating: 0, count: 2 * EnhDSP.lat)
         hallDl.initialize(repeating: 0, count: 2 * 4096)
+        odl.initialize(repeating: 0, count: 8 * 256)
         ldl.initialize(repeating: 0, count: 2 * EnhDSP.la)
         for p in [preL, preR, postL, postR] { p.initialize(repeating: 0, count: EnhDSP.ringN) }
         lay.initialize(repeating: 0, count: 3 * EnhDSP.layN)
@@ -158,7 +164,7 @@ final class EnhDSP {
     }
 
     deinit {
-        for p in [want, tau, cur, on, byp, fade, fr, co, z, dly, ldl, red, hallDl] { p.deallocate() }
+        for p in [want, tau, cur, on, byp, fade, fr, co, z, dly, ldl, red, hallDl, odl] { p.deallocate() }
         os.deallocate()
         for p in [preL, preR, postL, postR, lay, drop] { p.deallocate() }
         wpos.deallocate()
@@ -232,11 +238,17 @@ final class EnhDSP {
         return y
     }
 
+    @inline(__always) private func late(_ r: Int, _ x: Double, _ d: Int) -> Double {
+        let q = odl + r * 256
+        q[op] = x
+        return q[(op - d) & 255]
+    }
+
     /** WebAudio's |x| wave shaper (curve clamps at ±1), oversampled like the desktop: 2× (Lite) or 4× (Ultra),
         with real anti-alias filters up and down, so the new harmonics stay clean up to the top octave */
     @inline(__always) private func rectify(_ r: Int, _ x: Double) -> Double {
         func f(_ v: Double) -> Double { let u = max(-1, min(1, v)); return (u * u + 0.0036).squareRoot() - 0.06 }
-        let (a, b) = hb1[r].up(x)
+        let (a, b) = hb1[r].up(late(r, x, os4 ? 158 : 105))
         if !os4 { return hb1[r].down(f(a), f(b)) }
         let h = hb2[r]
         let (a0, a1) = h.up(a), (b0, b1) = h.up(b)
@@ -250,7 +262,7 @@ final class EnhDSP {
             let u = max(-1, min(1, v))
             return tanh(2.5 * u) / 2.5 - u
         }
-        let (a, b) = hbT1[r].up(x)
+        let (a, b) = hbT1[r].up(late(6 + r, x, 158))
         let h = hbT2[r]
         let (a0, a1) = h.up(a), (b0, b1) = h.up(b)
         return hbT1[r].down(h.down(f(a0), f(a1)), h.down(f(b0), f(b1)))
@@ -307,6 +319,7 @@ final class EnhDSP {
             for h in hbT1 { h.reset() }
             for h in hbT2 { h.reset() }
             hallRun = false
+            odl.update(repeating: 0, count: 8 * 256)
             ldl.update(repeating: 0, count: 2 * EnhDSP.la); lp = 0; lim1.reset(); lim2.reset()
             for i in 0..<EnhDSP.nP { cur[i] = want[i] }
         }
@@ -334,6 +347,7 @@ final class EnhDSP {
             if !hallOn { hallRun = false }
             for i in start..<(start + n) {
                 let xl = Double(pl[i]), xr = Double(pr[i])
+                op = (op + 1) & 255
                 let dl = dly[dp], dr = dly[L + dp]
                 dly[dp] = xl; dly[L + dp] = xr
                 var l = bq(46, 0, xl), r = bq(46, 1, xr)
