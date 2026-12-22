@@ -53,7 +53,7 @@ enum WABiquad {
  *    core → M/S: mid (mud · presence · de-ess) │ side (low shelf · width shelf · presence · Max drop width) → Max drop sub shelf ─┐
  *    core → bass / exciter / bandwidth harmonics                                                                            ─┼→ Σ
  *    Σ (+ Max saturation) → dynamic bands (mud, clarity, air, de-esser) → punch per band ─┐
- *    Σ → Max concert hall (30 ms, HP 250, reference hall, LP 8k)                                        ─┴→ loudness match → limiter
+ *    Σ → Max concert hall (30 ms, HP 250, reference hall, LP 6k)                                        ─┴→ loudness match → limiter
  *  Parameters glide like WebAudio's setTargetAtTime and are updated every 128 samples (WebAudio's render quantum). */
 final class EnhDSP {
     static let ringN = 32768
@@ -64,14 +64,14 @@ final class EnhDSP {
     static let BW = -3.0103
     // filters: 0–9 EQ, 10–14 notches, 15 mid mud, 16 mid presence, 17 mid de-ess, 18 side low shelf, 19 side width shelf,
     // 20 side presence, 21 drop sub shelf, 22–25 bass (LP 120, HP 30, HP 90, LP 320), 26–28 exciter (HP exHp, HP 5k, HP 5k),
-    // 29–32 bandwidth extension (HP fc/2, LP fc, HP fc, HP fc), 33 Max saturation LP 9k, 34–35 de-ess detector S band
+    // 29–32 bandwidth extension (HP fc/2, LP fc, HP fc, HP fc), 33 Max bass density LP 700 (its input LP 110 is the last filter), 34–35 de-ess detector S band
     // (HP 4.5k, LP 10k), 36–37 its reference band (HP 300, LP 3k), 38 de-ess dip (peaking 6.8 kHz, gain per sample),
     // 39 drop detector LP 150, 40 punch envelope fast LP 22, 41 slow LP 4, 42–43 de-ess envelopes LP 30,
-    // 44–45 Max hall (HP 250, LP 8k)
+    // 44–45 Max hall (HP 250, LP 6k)
     // new chain: 40 kick shelf, 41 snap shelf, 46 rumble HP 20, 47 mud band, 48 presence band, 49 air shelf, 50 limiter lows LP 150,
     // 51 kick detector LP 120, 52/53 its envelopes (22 / 4 Hz), 54 snap detector HP 2.6k, 55/56 (30 / 5 Hz),
     // 57–59 body (HP 500, LP 2.2k, env 12), 60–62 mud (170–400), 63–65 presence (2.4k–5k)
-    static let nF = 66
+    static let nF = 67
     // parameters (want = target, cur = where the chain is)
     static let NOTCH = 10 // + 3·j: f, q, gain dB
     static let MUD = 25, MID = 26, ESS = 27, SPRES = 28, SLOW = 29, WIDTH = 30, DROPLO = 31, SDROP = 32
@@ -110,11 +110,10 @@ final class EnhDSP {
     /** the rectifiers' oversampling (WebAudio WaveShaper.oversample): stage 1 = 2×, stage 2 = the extra 2× of Ultra's 4× */
     private let hb1 = (0..<6).map { _ in EnhHB() }, hb2 = (0..<6).map { _ in EnhHB() }
     /** the Max saturator (4× like the desktop WaveShaper): stage 1 and 2, L and R */
-    private let hbT1 = (0..<2).map { _ in EnhHB() }, hbT2 = (0..<2).map { _ in EnhHB() }
     /** Chromium's oversampled wave shapers come out 128 (2×) or 192 samples (4×) late (measured). How the harmonics add
         to the bass depends on it, so the rest beyond our own filters' 22.5 / 33.75 samples is made up here:
-        8 lines (6 harmonic layers, saturation left and right) of 256 samples */
-    private let odl = UnsafeMutablePointer<Double>.allocate(capacity: 8 * 256)
+        6 lines (the harmonic layers) of 256 samples */
+    private let odl = UnsafeMutablePointer<Double>.allocate(capacity: 6 * 256)
     private var op = 0
     /** Max concert hall: the reference hall (ConvReverb's convolver) behind a 30 ms pre-delay */
     private let hall = RvDSP()
@@ -154,7 +153,7 @@ final class EnhDSP {
         os.pointee = 2
         dly.initialize(repeating: 0, count: 2 * EnhDSP.lat)
         hallDl.initialize(repeating: 0, count: 2 * 4096)
-        odl.initialize(repeating: 0, count: 8 * 256)
+        odl.initialize(repeating: 0, count: 6 * 256)
         ldl.initialize(repeating: 0, count: 2 * EnhDSP.la)
         for p in [preL, preR, postL, postR] { p.initialize(repeating: 0, count: EnhDSP.ringN) }
         lay.initialize(repeating: 0, count: 3 * EnhDSP.layN)
@@ -188,7 +187,7 @@ final class EnhDSP {
         let B = EnhDSP.BW
         setF(22, .lowpass, 120, B, 0); setF(23, .highpass, 30, B, 0); setF(24, .highpass, 90, B, 0); setF(25, .lowpass, 320, B, 0)
         setF(27, .highpass, 5000, B, 0); setF(28, .highpass, 5000, B, 0)
-        setF(33, .lowpass, 9000, B, 0); setF(34, .highpass, 4500, B, 0); setF(35, .lowpass, 10000, B, 0)
+        setF(33, .lowpass, 700, B, 0); setF(66, .lowpass, 110, B, 0); setF(34, .highpass, 4500, B, 0); setF(35, .lowpass, 10000, B, 0)
         setF(36, .highpass, 300, B, 0); setF(37, .lowpass, 3000, B, 0); setF(38, .peaking, 6800, 1.1, 0)
         setF(39, .lowpass, 150, B, 0)
         setF(46, .highpass, 20, B, 0); setF(50, .lowpass, 150, B, 0)
@@ -199,7 +198,7 @@ final class EnhDSP {
         setF(63, .highpass, 2400, B, 0); setF(64, .lowpass, 5000, B, 0); setF(65, .lowpass, 12, B, 0)
         lim1.prepare(sampleRate); lim2.prepare(sampleRate)
         setF(42, .lowpass, 30, B, 0); setF(43, .lowpass, 30, B, 0)
-        setF(44, .highpass, 250, 0.6, 0); setF(45, .lowpass, 8000, 0.6, 0)
+        setF(44, .highpass, 250, 0.6, 0); setF(45, .lowpass, 6000, 0.6, 0)
         let w0 = Double.pi * 6800 / (sampleRate / 2)
         dsC = cos(w0); dsA = sin(w0) / (2 * 1.1)
         hallN = max(1, min(4095, Int((0.03 * sampleRate).rounded())))
@@ -256,16 +255,11 @@ final class EnhDSP {
         return hb1[r].down(A, B)
     }
 
-    /** the desktop's Max saturation curve tanh(2.5·x)/2.5 − x (only the added harmonics), 4× oversampled */
-    @inline(__always) private func sat(_ r: Int, _ x: Double) -> Double {
-        func f(_ v: Double) -> Double {
-            let u = max(-1, min(1, v))
-            return tanh(2.5 * u) / 2.5 - u
-        }
-        let (a, b) = hbT1[r].up(late(6 + r, x, 158))
-        let h = hbT2[r]
-        let (a0, a1) = h.up(a), (b0, b1) = h.up(b)
-        return hbT1[r].down(h.down(f(a0), f(a1)), h.down(f(b0), f(b1)))
+    /** the desktop's Max bass density: only the lows (LP 110) go through a curve that lifts everything below the peak and
+        adds nothing at the peak itself: fat bass without feeding the limiter, voice and highs never touch it */
+    @inline(__always) private func dense(_ ch: Int, _ x: Double) -> Double {
+        let u = max(-1, min(1, bq(66, ch, x)))
+        return bq(33, ch, tanh(2.2 * u) / 0.9757431300314515 - u)
     }
 
     /** the de-esser's gain computer (desktop dsK curve): S band envelope − 0.6 × reference envelope → dB ≤ 0 */
@@ -316,10 +310,8 @@ final class EnhDSP {
             z.update(repeating: 0, count: EnhDSP.nF * 4)
             for h in hb1 { h.reset() }
             for h in hb2 { h.reset() }
-            for h in hbT1 { h.reset() }
-            for h in hbT2 { h.reset() }
             hallRun = false
-            odl.update(repeating: 0, count: 8 * 256)
+            odl.update(repeating: 0, count: 6 * 256)
             ldl.update(repeating: 0, count: 2 * EnhDSP.la); lp = 0; lim1.reset(); lim2.reset()
             for i in 0..<EnhDSP.nP { cur[i] = want[i] }
         }
@@ -382,7 +374,7 @@ final class EnhDSP {
                 // Σ, then the Max saturation (only its harmonics, top below 9 kHz) joins before the de-esser
                 let sL = oL + bL + eL + wL, sR = oR + bR + eR + wR
                 var tL = sL, tR = sR
-                if satG > 1e-5 { tL += bq(33, 0, sat(0, sL)) * satG; tR += bq(33, 1, sat(1, sR)) * satG }
+                if satG > 1e-5 { tL += dense(0, sL) * satG; tR += dense(1, sR) * satG }
                 // de-esser: acts only while the 4.5–10 kHz band of the core is louder than 0.6 × its 300 Hz–3 kHz band
                 let sbL: Double = bq(35, 0, bq(34, 0, l)), sbR: Double = bq(35, 1, bq(34, 1, r))
                 let rbL: Double = bq(37, 0, bq(36, 0, l)), rbR: Double = bq(37, 1, bq(36, 1, r))
@@ -552,7 +544,7 @@ final class EnhanceBrain {
     static let edges: [Double] = [20, 60, 100, 200, 300, 400, 510, 630, 770, 920, 1080, 1270, 1480, 1720, 2000, 2320, 2700, 3150, 3700, 4400, 5300, 6400, 7700, 9500, 12000, 15500, 20000]
     static let fftN = 16384
     /** Ultra Max: extra dB per EQ band at full strength (desktop index.ts MAX_TILT) */
-    static let maxTilt: [Double] = [0.5, 0.5, 0, 0.3, 1, 1.4, 1.6, 1.4, 1, 0.8]
+    static let maxTilt: [Double] = [0.4, 0.4, 0, 0, 0, 0, -0.4, -0.6, -0.4, 0.4]
 
     private let q = DispatchQueue(label: "chad.enhance", qos: .userInitiated)
     private var timer: DispatchSourceTimer?
@@ -836,13 +828,13 @@ final class EnhanceBrain {
         }
         // loudness match on the same 400 ms block before and after (only blocks above −50 LUFS count)
         if pre.ms > 1e-5 && post.ms > 1e-9 {
-            // no make-up gain against the limiter while it works; Max a touch louder (+0.6 dB); a file over full scale
+            // no make-up gain against the limiter while it works; Max a touch louder (+0.5 dB); a file over full scale
             // itself is matched to what fits
             let rd = d.red.pointee
-            room[n] = rd < -1 ? max(0.15, room[n] * 0.85) : rd > -0.5 ? min(1, room[n] + 0.02) : room[n]
+            room[n] = rd < -1.7 ? max(0.15, room[n] * 0.85) : rd > -0.5 ? min(1, room[n] + 0.02) : room[n]
             pkMax[n] = max(1, pre.pk, pkMax[n] * 0.995)
-            let ratio = (pre.ms / post.ms).squareRoot() / pkMax[n] * pow(10, 0.6 * dropAmt[n] / 20)
-            let hi = rd < -0.9 ? 0.96 : rd < -0.4 ? 1.0 : 1.25
+            let ratio = (pre.ms / post.ms).squareRoot() / pkMax[n] * pow(10, 0.5 * dropAmt[n] / 20)
+            let hi = rd < -0.9 - 0.7 * dropAmt[n] ? 0.96 : rd < -0.4 - 0.6 * dropAmt[n] ? 1.0 : 1.25
             let want = mk[n] * max(0.8, min(hi, ratio))
             mkN[n] += 1
             mkEst[n] = mkEst[n] != 0 ? mkEst[n] + (want - mkEst[n]) * (mkN[n] < 6 ? 0.5 : 0.15) : want
@@ -904,7 +896,7 @@ final class EnhanceBrain {
             bypass[n] = byp
             d.fade.pointee = 0.12; d.byp.pointee = byp ? 1 : 0
         }
-        // Ultra Max (desktop index.ts onMeas): scaled by the strength, gentle mid/high lift, more of everything else
+        // Ultra Max (desktop index.ts onMeas): scaled by the strength, more weight, nothing added to the highs
         let s = maxOn && !byp ? strength : 0
         func pv(_ k: String) -> Double { num(p[k], -1e9, 1e9, 0) }
         if let eq = p["eq"] as? [Any] {
@@ -924,11 +916,11 @@ final class EnhanceBrain {
                 }
             }
         }
-        let bass: Double = s > 0 ? min(2, pv("bass") * (1.6 + 0.8 * s) + 0.25 * s) : pv("bass")
-        let ex: Double = s > 0 ? min(2, pv("ex") * (1.2 + 0.5 * s) + 0.25 * s) : pv("ex")
-        let bwe: Double = s > 0 ? min(2, pv("bwe") * (1.2 + 0.4 * s) + 0.15 * s) : pv("bwe")
-        let wd: Double = s > 0 ? min(6, pv("width") + 3.5 * s + 1.5 * s * s) : pv("width")
-        let pu: Double = s > 0 ? min(0.8, pv("punch") * (1.4 + 0.6 * s) + 0.2 * s) : pv("punch")
+        let bass: Double = s > 0 ? min(2, pv("bass") * (1.2 + 0.4 * s) + 0.2 * s) : pv("bass")
+        let ex: Double = pv("ex")
+        let bwe: Double = pv("bwe")
+        let wd: Double = s > 0 ? min(4, pv("width") + 0.8 * s) : pv("width")
+        let pu: Double = s > 0 ? min(0.8, pv("punch") * (1.2 + 0.4 * s) + 0.2 * s) : pv("punch")
         set(EnhDSP.BASS, num(bass, 0, 2, 0), 0.5)
         set(EnhDSP.EX, num(ex, 0, 2, 0), 0.5)
         set(EnhDSP.BWE, num(bwe, 0, 2, 0), 0.5)
@@ -940,13 +932,13 @@ final class EnhanceBrain {
         punchBase[n] = num(pu, 0, 0.8, 0)
         set(EnhDSP.PUNCH, punchBase[n], 0.3)
         set(EnhDSP.SNAP, punchBase[n], 0.3)
-        // desktop enhApply: Max 2x kicks up to +6 dB, snares +4 dB; de-esser −6 dB normally, −10 dB at Max 2x
-        set(EnhDSP.PMUL, 1 + s, 0.5); set(EnhDSP.SMUL, 1 + 0.6 * s, 0.5)
-        set(EnhDSP.CLEAN, num(p["clean"], 0, 1, 0), 0.5)
-        set(EnhDSP.LIFT, num(p["lift"], 0, 1, 0), 0.5); set(EnhDSP.AIR, num(p["air"], 0, 1, 0), 0.5)
+        // desktop enhApply: Max 2x kicks up to +6 dB, the highs calmer; de-esser −6 dB normally, −10 dB at Max 2x
+        set(EnhDSP.PMUL, 1 + s, 0.5); set(EnhDSP.SMUL, 1 - 0.3 * s, 0.5)
+        set(EnhDSP.CLEAN, min(1, num(p["clean"], 0, 1, 0) + 0.3 * s), 0.5)
+        set(EnhDSP.LIFT, num(p["lift"], 0, 1, 0) * (1 - 0.6 * s), 0.5); set(EnhDSP.AIR, num(p["air"], 0, 1, 0), 0.5)
         set(EnhDSP.DSAMT, 0.6 + 0.4 * s, 0.5)
-        set(EnhDSP.SATG, 0.4 * s, 0.5)
-        set(EnhDSP.HALLG, 0.36 * s, 0.8)
+        set(EnhDSP.SATG, 0.2 * s, 0.5)
+        set(EnhDSP.HALLG, 0.26 * s, 0.8)
         dropAmt[n] = s
         dropSet(n)
         let f = p["focus"] as? [String: Any] ?? [:]
@@ -1002,11 +994,11 @@ final class EnhanceBrain {
         dropSet(n)
     }
 
-    /** steady Max sub (+0.75 dB at Max 50 %, +3 dB at Max 2x) plus up to +5.5 dB, 2.3× side and more punch on a drop */
+    /** steady Max sub (up to +0.4 dB) plus up to +3 dB, 1.5× side and more punch on a drop */
     private func dropSet(_ n: Int) {
         let d = dsps[n], ma = dropAmt[n], x = dropNow[n] * ma
-        d.tau[EnhDSP.DROPLO] = 0.05; d.want[EnhDSP.DROPLO] = (3 * ma * ma + 5.5 * x) * room[n]
-        d.tau[EnhDSP.SDROP] = 0.05; d.want[EnhDSP.SDROP] = 1 + 1.3 * x
+        d.tau[EnhDSP.DROPLO] = 0.05; d.want[EnhDSP.DROPLO] = (0.4 * ma + 3 * x) * room[n]
+        d.tau[EnhDSP.SDROP] = 0.05; d.want[EnhDSP.SDROP] = 1 + 0.5 * x
         let pa = min(0.8, punchBase[n] * (1 + 1.5 * x) + 0.3 * x) * room[n]
         d.tau[EnhDSP.PUNCH] = 0.05; d.want[EnhDSP.PUNCH] = pa
     }
