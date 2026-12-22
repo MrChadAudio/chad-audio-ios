@@ -1,0 +1,21 @@
+# The Swift engine offline over a synthetic song (only on the branch "preview").
+name: Engine
+on:
+  push:
+    branches: [preview]
+    paths: ['Preview/eng/**', 'ChadAudio/Player/**', '.github/workflows/engine.yml']
+jobs:
+  bench:
+    runs-on: bitrise-runner-Chadaudio
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p shots b
+          cat ChadAudio/Player/Enhance.swift Preview/eng/bench.swift.txt > b/Enhance.swift
+          swiftc -O -parse-as-library b/Enhance.swift ChadAudio/Player/EnhanceCore.swift ChadAudio/Player/ConvReverb.swift -o b/bench 2> shots/build.log || { grep error -A3 shots/build.log; exit 1; }
+          cp "$(find ChadAudio -name 'reverb-ir.bin' | head -1)" b/ || true
+          b/bench Preview/eng
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: eng, path: shots, retention-days: 3 }

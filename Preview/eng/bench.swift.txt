@@ -1,0 +1,58 @@
+
+// appended to Enhance.swift on the CI Mac only: runs the brain and the chain offline over a song
+extension EnhanceBrain {
+    static func bench(_ pcm: UnsafePointer<Float>, frames n: Int, mode: String, strength s: Double) -> ([Float], [String: Any]) {
+        UserDefaults.standard.removeObject(forKey: "enhSongs1")
+        let d = EnhDSP(), b = EnhanceBrain([d])
+        d.prepare(sampleRate: 44100)
+        let c = JSContext()!
+        c.exceptionHandler = { _, e in print("JS", e?.toString() ?? "") }
+        c.evaluateScript(EnhanceCoreJS.source)
+        b.js = c; b.enabled = true; b.ultra = mode != "lite"; b.maxOn = mode == "max"; b.strength = s; b.bpmConf = [0.4, 0.4]; b.ids[0] = "x"
+        d.fade.pointee = 0.08
+        b.newSong(0)
+        d.on.pointee = 1
+        var L = [Float](repeating: 0, count: n), R = L
+        for i in 0..<n { L[i] = pcm[2 * i]; R[i] = pcm[2 * i + 1] }
+        let abl = AudioBufferList.allocate(maximumBuffers: 2)
+        var pos = 0, k = 0, reds = [Double]()
+        L.withUnsafeMutableBufferPointer { l in
+            R.withUnsafeMutableBufferPointer { r in
+                while pos < n {
+                    k += 1
+                    let end = min(n, (Int(Double(k) * 0.05 * 44100) + 127) / 128 * 128)
+                    abl[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32((end - pos) * 4), mData: l.baseAddress! + pos)
+                    abl[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32((end - pos) * 4), mData: r.baseAddress! + pos)
+                    d.process(abl.unsafeMutablePointer, frames: end - pos)
+                    pos = end
+                    b.fastTick()
+                    if k % 10 == 0 { b.tick(); reds.append(d.red.pointee) }
+                }
+            }
+        }
+        var o = [Float](repeating: 0, count: 2 * n)
+        for i in 0..<n { o[2 * i] = L[i]; o[2 * i + 1] = R[i] }
+        let w = (0..<EnhDSP.nP).map { d.want[$0] }
+        return (o, ["want": w, "red": reds, "room": b.room[0], "mk": b.mk[0]])
+    }
+}
+
+@main enum BenchMain {
+    static func main() throws {
+        let dir = CommandLine.arguments[1]
+        let c = JSContext()!
+        c.exceptionHandler = { _, e in print("GEN", e?.toString() ?? "") }
+        c.evaluateScript(try String(contentsOfFile: dir + "/gen.js", encoding: .utf8))
+        let v = c.objectForKeyedSubscript("out")!
+        let p = JSObjectGetTypedArrayBytesPtr(c.jsGlobalContextRef, v.jsValueRef, nil)!.assumingMemoryBound(to: Float.self)
+        let n = Int(c.objectForKeyedSubscript("n")!.toInt32())
+        try Data(bytes: p, count: n * 8).write(to: URL(fileURLWithPath: "shots/in.f32"))
+        for (m, s) in [("lite", 0.6), ("ultra", 1.0), ("max", 1.0)] {
+            let t0 = CACurrentMediaTime()
+            let (o, j) = EnhanceBrain.bench(p, frames: n, mode: m, strength: s)
+            print(m, "took", CACurrentMediaTime() - t0, "s for", n / 44100, "s")
+            try o.withUnsafeBytes { Data($0) }.write(to: URL(fileURLWithPath: "shots/ios_\(m).f32"))
+            try JSONSerialization.data(withJSONObject: j).write(to: URL(fileURLWithPath: "shots/ios_\(m).json"))
+        }
+    }
+}
