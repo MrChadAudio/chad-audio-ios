@@ -60,7 +60,7 @@ struct MiniPlayer: View {
         if let t = store.current {
             let p = prettify(t)
             VStack(spacing: 0) {
-                WaveLine(active: !store.nowPlayingOpen).frame(height: 30).padding(.horizontal, -10).padding(.bottom, -4)
+                StageLine(active: !store.nowPlayingOpen).frame(height: 30).padding(.horizontal, -10).padding(.bottom, -4)
                 HStack(spacing: 12) {
                     CoverImage(id: t.id, radius: 11).frame(width: 48, height: 48)
                         .mixPulse(11)
@@ -99,17 +99,11 @@ struct MiniPlayer: View {
                 MiniProgress().padding(.horizontal, 6).padding(.top, 4)
             }
             .background {
-                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.72), location: 0.3), .init(color: .black.opacity(0.94), location: 1)],
+                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.8), location: 0.2), .init(color: .black.opacity(0.95), location: 0.34), .init(color: .black, location: 1)],
                                startPoint: .top, endPoint: .bottom)
-                    .padding(.horizontal, -10).padding(.top, -18)
-                    .ignoresSafeArea(edges: .bottom)
+                    .padding(.horizontal, -10).padding(.top, -34)
+                    .padding(.bottom, -140) // on behind the tab bar to the screen's edge
                     .allowsHitTesting(false)
-            }
-            .overlay {
-                if store.mixFx != nil {
-                    MixFxOverlay(radius: 26, variant: .bar, rippleAt: UnitPoint(x: 0.095, y: 0.53), rippleBase: 24)
-                        .transition(.opacity)
-                }
             }
             .contentShape(Rectangle())
             .onTapGesture { Haptics.touch(); store.nowPlayingOpen = true }
@@ -162,7 +156,7 @@ struct NowPlayingView: View {
                     // the cover lies in the backdrop; tapping it plays / pauses
                     Color.clear.contentShape(Rectangle()).onTapGesture { Haptics.touch(); store.toggle() }
                     titleRow(t, p)
-                    WaveLine().frame(height: 46).padding(.horizontal, -26).padding(.bottom, -8)
+                    StageLine().frame(height: 46).padding(.horizontal, -26).padding(.bottom, -8)
                 } else {
                     // lyrics and queue: the artwork folds into the corner
                     compactRow(t, p).padding(.top, 2)
@@ -174,6 +168,9 @@ struct NowPlayingView: View {
                     .transition(.opacity)
                 }
                 PlayerProgress().padding(.top, 12)
+                    .background(alignment: .top) {
+                        if tab != .cover, let fx = store.mixFx { Braid(fx: fx).frame(height: 44).padding(.horizontal, -26).offset(y: 1).transition(.opacity) }
+                    }
                 transport.padding(.top, 4)
                 FxRow().padding(.top, 12)
                 bottomBar.padding(.top, 10)
@@ -182,13 +179,6 @@ struct NowPlayingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .environment(\.glassLite, true)
             .background { backdrop(t) }
-            .overlay {
-                if store.mixFx != nil {
-                    MixFxOverlay(radius: 48, variant: .full)
-                        .ignoresSafeArea()
-                        .transition(.opacity)
-                }
-            }
             .offset(y: max(0, drag) + shut)
             .simultaneousGesture(DragGesture().updating($drag) { v, state, _ in
                 // pull down from the upper part of the screen to close
@@ -538,11 +528,11 @@ private struct QueueLine: View {
                 }
             }
             Spacer()
-            if current { EqBars(playing: store.playing, color: DS.C.live) }
+            if current { EqBars(playing: store.playing, color: store.accentInk) }
         }
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 6, leading: 24, bottom: 6, trailing: 20))
+        .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
     }
 }
 
@@ -650,6 +640,8 @@ struct LyricsPanel: View {
                 .padding(.vertical, 16)
             }
             .scrollIndicators(.hidden)
+            // opened in the middle of a song: straight to the line that is sung
+            .onAppear { if cur >= 0 { DispatchQueue.main.async { proxy.scrollTo(cur, anchor: .center) } } }
             // free scrolling: auto-follow pauses for 4 s after the user scrolls
             .simultaneousGesture(DragGesture(minimumDistance: 4).onChanged { _ in userScrolled = Date() })
             .onChange(of: cur) { _, c in
