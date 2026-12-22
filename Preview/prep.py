@@ -70,3 +70,5 @@ patch('UI/SearchView.swift',
       ('    @State private var text = ""\n', '    @State private var text = DEMO == "searchpm" ? "podcast" : ""\n'),
       ('    @State private var query = ""\n', '    @State private var query = DEMO == "searchpm" ? "podcast" : ""\n'),
       ('    @AppStorage("searchPodcasts") private var podcasts = false\n', '    @AppStorage("searchPodcasts") private var podcasts = DEMO == "searchpm"\n'))
+
+patch('UI/EnhancePanel.swift', ('        .accessibilityElement()\n        .accessibilityLabel("AI Enhance")', '        .onAppear { if DEMO0 == "enh" { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { var r = EnhanceBrain.Report(); r.ready = true; r.stab = 88; EnhanceLive.shared.report = r; open = true } } }\n        .accessibilityElement()\n        .accessibilityLabel("AI Enhance")'))
