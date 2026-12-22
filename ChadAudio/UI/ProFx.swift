@@ -572,7 +572,6 @@ struct AiMixButton: View {
                     Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(on ? 0.45 : 0.2), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
                 }
             }
-            .overlay { if mixing { MixFxOverlay(radius: 18, variant: .chip).transition(.opacity) } }
             .burst(on, color: store.accentInk, radius: 18)
             .contentShape(Capsule())
         }
@@ -600,129 +599,6 @@ private struct AiMixStar: View {
         }
     }
     private var star: some View { Image(systemName: "sparkles").font(.system(size: 13, weight: .bold)) }
-}
-
-// MARK: - AI transition animation (desktop MixFx): a light rim racing around the edge, a frosted wave
-// gliding across over the mix, beat ripples from the cover and a sheet of light at the bass swap
-
-struct MixFxOverlay: View {
-    enum Variant { case bar, full, chip, card }
-    @EnvironmentObject var store: AppStore
-    var radius: CGFloat
-    var variant: Variant
-    /** where the beat ripples start (the cover), relative to the frame */
-    var rippleAt: UnitPoint = .center
-    var rippleBase: CGFloat = 26
-
-    var body: some View {
-        if let fx = store.mixFx {
-            let ac = store.accentInk
-            let ac2 = store.colorful ? store.accent2Color : store.accentInk
-            TimelineView(.animation(minimumInterval: FrameRate.shared.bg)) { tl in
-                let now = tl.date
-                Canvas(rendersAsynchronously: true) { ctx, size in
-                    draw(&ctx, size: size, fx: fx, now: now, ac: ac, ac2: ac2)
-                }
-            }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-        }
-    }
-
-    private func draw(_ ctx: inout GraphicsContext, size: CGSize, fx: MixFxState, now: Date, ac: Color, ac2: Color) {
-        let w = size.width, h = size.height
-        let el = now.timeIntervalSince(fx.start)
-        let t = now.timeIntervalSinceReferenceDate
-        let fade = min(1, max(0, el / 0.6))
-        let rect = CGRect(x: 0, y: 0, width: w, height: h)
-        let lw: CGFloat = variant == .full ? 2.2 : 1.5
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: rect.insetBy(dx: lw / 2, dy: lw / 2))
-        let beat = 60 / max(60, min(200, fx.bpm))
-        ctx.opacity = fade
-        ctx.blendMode = .plusLighter
-
-        // the wave: a frosted band with a softly glowing, undulating front edge, once across over the mix
-        if variant != .chip {
-            let k = min(1, el / fx.len)
-            let e = k < 0.5 ? 2 * k * k : 1 - pow(-2 * k + 2, 2) / 2
-            let bw = w * (variant == .full ? 0.3 : 0.34)
-            let x0 = -w * 0.36 + e * w * 1.4
-            var c = ctx
-            c.clip(to: RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: rect))
-            c.fill(Path(CGRect(x: x0, y: 0, width: bw, height: h)),
-                   with: .linearGradient(Gradient(stops: [.init(color: .clear, location: 0), .init(color: ac.opacity(0.07), location: 0.62),
-                                                          .init(color: .white.opacity(0.14), location: 0.9), .init(color: .clear, location: 1)]),
-                                         startPoint: CGPoint(x: x0, y: 0), endPoint: CGPoint(x: x0 + bw, y: 0)))
-            var edge = Path()
-            let steps = 24
-            for i in 0...steps {
-                let y = h * Double(i) / Double(steps)
-                let x = x0 + bw * 0.9 + (variant == .full ? 5 : 4) * sin(Double(i) / Double(steps) * 2 * .pi * 1.3 + t * 2)
-                if i == 0 { edge.move(to: CGPoint(x: x, y: y)) } else { edge.addLine(to: CGPoint(x: x, y: y)) }
-            }
-            if variant == .full {
-                c.stroke(edge, with: .color(ac.opacity(0.14)), lineWidth: 6)
-                c.stroke(edge, with: .color(.white.opacity(0.55)), lineWidth: 1.2)
-            } else {
-                c.stroke(edge, with: .color(ac.opacity(0.3)), lineWidth: 7)
-                c.stroke(edge, with: .color(.white.opacity(0.85)), lineWidth: 1.5)
-            }
-        }
-
-        // beat ripples from the cover, in the song's tempo
-        if variant == .bar {
-            let period = beat * 2
-            let cx = w * rippleAt.x, cy = h * rippleAt.y
-            for i in 0..<3 {
-                var p = (el + Double(i) * period / 3) / period
-                p -= floor(p)
-                let r = rippleBase * (0.75 + (variant == .full ? 1.1 : 2.4) * (1 - pow(1 - p, 3)))
-                let o = 0.75 * (1 - p)
-                let path = Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
-                ctx.stroke(path, with: .color(ac.opacity(o * 0.45)), lineWidth: variant == .full ? 9 : 5)
-                ctx.stroke(path, with: .color(.white.opacity(o * 0.6)), lineWidth: 1.3)
-            }
-        }
-
-        // the bass swap: a quick sheet of light through the glass
-        if let s = fx.swapAt {
-            let d = now.timeIntervalSince(s)
-            if d >= 0 && d < 1.1 {
-                let o = d < 0.2 ? d / 0.2 * 0.9 : 0.9 * (1 - (d - 0.2) / 0.9)
-                let sx = 0.6 + 0.55 * min(1, d / 1.1)
-                var c = ctx
-                c.clip(to: RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: rect))
-                c.translateBy(x: w / 2, y: h / 2)
-                c.scaleBy(x: sx, y: 1)
-                let R = max(w, h) * 0.75
-                c.fill(Path(ellipseIn: CGRect(x: -R, y: -R, width: R * 2, height: R * 2)),
-                       with: .radialGradient(Gradient(colors: [.white.opacity(0.3 * o), ac.opacity(0.2 * o), .clear]),
-                                             center: .zero, startRadius: 0, endRadius: R))
-            }
-        }
-
-        // a light rim racing around the edge
-        let a = Angle.degrees((t / (variant == .full ? 4.2 : 2.6)).truncatingRemainder(dividingBy: 1) * 360)
-        let rim = Gradient(stops: [
-            .init(color: .clear, location: 0), .init(color: ac.opacity(0), location: 0.11), .init(color: ac.opacity(0.95), location: 0.26),
-            .init(color: .white, location: 0.305), .init(color: ac2.opacity(0.9), location: 0.36), .init(color: .clear, location: 0.53),
-            .init(color: .clear, location: 0.61), .init(color: ac2.opacity(0.7), location: 0.79), .init(color: .white, location: 0.833),
-            .init(color: ac.opacity(0.6), location: 0.875), .init(color: .clear, location: 1),
-        ])
-        let center = CGPoint(x: w / 2, y: h / 2)
-        if variant == .full {
-            // a wide, faint halo and a crisp line – reads as light running along the glass
-            var halo = ctx
-            halo.opacity = fade * 0.55
-            halo.stroke(shape, with: .conicGradient(rim, center: center, angle: a), lineWidth: lw * 6)
-            ctx.blendMode = .normal
-            ctx.stroke(shape, with: .conicGradient(rim, center: center, angle: a), lineWidth: 1.6)
-        } else {
-            ctx.stroke(shape, with: .conicGradient(rim, center: center, angle: a), lineWidth: lw * 3.5)
-            ctx.blendMode = .normal
-            ctx.stroke(shape, with: .conicGradient(rim, center: center, angle: a), lineWidth: lw)
-        }
-    }
 }
 
 /** the cover pulses on the beat while an AI transition runs (desktop mixfx-art) */
