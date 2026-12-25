@@ -312,7 +312,7 @@ private struct SoundSettings: View {
                 }
             }
         } footer: {
-            Text(L("Die AI Enhancement Engine vom PC: misst jeden geladenen Song live und verbessert EQ, Resonanzen, Bass, Brillanz, Bandbreite und Stereobreite, gleich laut wie das Original. Ultra greift überall deutlich stärker ein. Die Mixing Engine ist dabei aus."))
+            Text(L("Die AI Enhancement Engine vom PC: misst jeden geladenen Song live und verbessert EQ, Resonanzen, Bass, Brillanz, Bandbreite und Stereobreite, gleich laut wie das Original. Ultra greift überall deutlich stärker ein. Max klingt noch voller, klarer und breiter und kündigt jeden Drop mit einem leichten Rauschen an. Die Mixing Engine ist dabei aus."))
         }
         Section {
             SettingSwitch("8D Audio", $store.settings.eightD)

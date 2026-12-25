@@ -121,6 +121,8 @@ function loudnessRange(blocks          , perShort = 6)         {
                  
                               
              
+                                                        
+               
                                                                      
                
   
@@ -132,7 +134,7 @@ function loudnessRange(blocks          , perShort = 6)         {
             
              
                                                             
-                                                    
+                                                                                  
                                                                          
              
               
@@ -181,11 +183,16 @@ function loudnessRange(blocks          , perShort = 6)         {
                                                                                                                      
                 
                
+                                                                                                                       
+                                                                           
+                
+                
+                   
                                                               
                                                                   
                    
   
-const NEUTRAL         = { eq: EQ.map(() => 0), notch: [], bass: 0, ex: 0, exHp: 3000, bwe: 0, bweFc: 16000, width: 0, sideLowDb: 0, os: '2x', demask: 0, punch: 0, clean: 0, lift: 0, air: 0, bypass: true };
+const NEUTRAL         = { eq: EQ.map(() => 0), notch: [], bass: 0, ex: 0, exHp: 3000, bwe: 0, bweFc: 16000, width: 0, sideLowDb: 0, os: '2x', demask: 0, punch: 0, clean: 0, lift: 0, air: 0, warm: 0, silk: 0, sideAir: 0, bypass: true };
 
                                                                                            
                                                                 
@@ -228,7 +235,7 @@ function layerGain(g        , measured        , total        , targetRel        
 }
 
 /** what the engine keeps of a song it knows: the long-term spectrum, bandwidth, resonances and loudness statistics */
-                                                                                                                                                                       
+                                                                                                                                                                                     
 
 const dbTp = (x        ) => 20 * Math.log10(Math.max(1e-9, x));
 
@@ -246,6 +253,7 @@ class Decider {
           corrLo = 1;
           corrOut = 1;
           sm = -30;
+          smH = -12;
           crest = 0;
           crestOut = 0;
           clips = 0;
@@ -258,7 +266,7 @@ class Decider {
 
   reset() {
     this.n = 0; this.lt = null; this.ltPost = null; this.blocks = []; this.postBlocks = [];
-    this.tpMax = 0; this.tpOutMax = 0; this.corr = 1; this.corrLo = 1; this.corrOut = 1; this.sm = -30;
+    this.tpMax = 0; this.tpOutMax = 0; this.corr = 1; this.corrLo = 1; this.corrOut = 1; this.sm = -30; this.smH = -12;
     this.crest = 0; this.crestOut = 0; this.clips = 0; this.cutoff = 0; this.res = []; this.devHist = [];
     this.back = { eq: 1, layers: 1, width: 1, low: 1 };
     this.p = { ...NEUTRAL, eq: NEUTRAL.eq.slice() };
@@ -270,7 +278,7 @@ class Decider {
     if (!this.lt || this.n < 60) return null;
     const r3 = (x        ) => +x.toPrecision(4);
     return { lt: this.lt.map(r3), cutoff: this.cutoff, res: this.res, ms: r3(Math.pow(10, (integrated(this.blocks) + 0.691) / 10)), tp: r3(this.tpMax),
-      corr: r3(this.corr), corrLo: r3(this.corrLo), sm: r3(this.sm), crest: r3(this.crest), clips: r3(this.clips) };
+      corr: r3(this.corr), corrLo: r3(this.corrLo), sm: r3(this.sm), smH: r3(this.smH), crest: r3(this.crest), clips: r3(this.clips) };
   }
   /** a known song starts where the analysis ended last time instead of listening from zero */
   seed(song        , s             ) {
@@ -278,7 +286,7 @@ class Decider {
     this.reset();
     this.n = 24; this.lt = s.lt.slice(); this.ltPost = s.lt.slice();
     this.blocks = Array(24).fill(s.ms); this.postBlocks = Array(24).fill(s.ms);
-    this.tpMax = this.tpOutMax = s.tp; this.corr = this.corrOut = s.corr; this.corrLo = s.corrLo; this.sm = s.sm;
+    this.tpMax = this.tpOutMax = s.tp; this.corr = this.corrOut = s.corr; this.corrLo = s.corrLo; this.sm = s.sm; this.smH = s.smH ?? -12;
     this.crest = this.crestOut = s.crest; this.clips = s.clips; this.cutoff = s.cutoff; this.res = s.res;
     const d = deviation(this.lt).dev;
     this.devHist = Array.from({ length: 4 }, () => d.slice());
@@ -302,6 +310,7 @@ class Decider {
       this.corrLo += (m.pre.corrLo - this.corrLo) * s;
       this.corrOut += (m.post.corr - this.corrOut) * s;
       this.sm += (m.pre.sm - this.sm) * s;
+      this.smH += ((m.pre.smH ?? -12) - this.smH) * s;
       const cr = (x      ) => dbTp(x.pk) - lg(x.raw); // crest factor: peak vs RMS
       this.crest += (cr(m.pre) - this.crest) * (this.n < 6 ? 0.4 : s);
       this.crestOut += (cr(m.post) - this.crestOut) * (this.n < 6 ? 0.4 : s);
@@ -450,8 +459,33 @@ class Decider {
     p.air = Math.round((bright || (this.cutoff > 0 && this.cutoff < 15000) ? 0 : open * clamp((3 - dev[9]) / 3, 0, 1)) * 100) / 100;
     p.punch = round((ultra ? .5 : .22) * clamp(1.6 - this.tpMax, .2, 1) * st * conf * space * this.back.layers * clamp((plr - 7) / 5, 0, 1));
 
-    // ── high-quality source: nothing to do, everything stays neutral ──
-    const pristine = !Object.values(p.focus).some(v => Math.abs(v) >= .3) && !p.eq.some((g) => Math.abs(g) >= 0.3) && !p.notch.length && bassT === 0 && exT === 0 && bweT === 0 && !p.width && !p.sideLowDb && !(p.demask > 0) && !clipped;
+    // ── Ultra / Max finish: the step from "corrected" to "produced". Every part has its own narrow band, so bass and
+    // voice never meet in one curve (no intermodulation), and its level is measured and held, not guessed ──
+    const str = clamp(opt.strength, 0, 1);
+    const lux = ultra && !opt.maxMode ? (opt.boost ? str * (1.5 - .5 * str) : .6 * str) : 0; // Ultra .3 / .6, Max .63 / 1
+    const lossy = this.cutoff > 0 && this.cutoff < 15000;
+    let warmT = 0, silkT = 0;
+    if (lux > 0) {
+      const hold = conf * this.back.layers * (clipped ? .35 : 1 - .4 * pressure);
+      // measured against the song's own 5 – 10 kHz: dull songs get little shine too, nothing is invented out of hiss
+      let hi = 0, all = 0, body = 0;
+      for (let i = 0; i < NB; i++) {
+        const e = this.ltPost [i]; all += e;
+        if (EDGES[i] >= 5300 && EDGES[i] < 9500) hi += e;
+        if (EDGES[i] >= 200 && EDGES[i] < 1270) body += e;
+      }
+      // relative to the body it is made from, not to the bass-heavy whole
+      if (all > 0) warmT = (body / all) * Math.pow(10, (-36 + 8 * lux) / 10) * hold * (dev[3] > 3 ? .5 : 1);
+      if (all > 0 && !lossy) silkT = Math.min(.0012, (hi / all) * .07) * lux * hold * (bright ? .25 : 1);
+      p.air = Math.round((p.air ?? 0) * (1 + .7 * lux) * 100) / 100;
+      if (this.corr > .35 && this.sm > -25 && this.sm < -4)
+        p.sideAir = round(2.6 * lux * conf * this.back.width * (bright ? .4 : 1) * clamp((this.corr - .35) / .25, 0, 1));
+    }
+    p.warm = layerGain(this.p.warm ?? 0, m.layers.warm ?? 0, total, warmT, 1.2);
+    p.silk = layerGain(this.p.silk ?? 0, m.layers.silk ?? 0, total, silkT, 1.2);
+
+    // ── high-quality source: nothing to do, everything stays neutral (Max always works) ──
+    const pristine = !(opt.boost && lux > 0) && !Object.values(p.focus).some(v => Math.abs(v) >= .3) && !p.eq.some((g) => Math.abs(g) >= 0.3) && !p.notch.length && bassT === 0 && exT === 0 && bweT === 0 && !p.width && !p.sideLowDb && !(p.demask > 0) && !clipped;
 
     // Ultra's upper range adds a listening contour after corrective EQ. Detect
     // pristine inputs first, so the contour cannot trigger its own activation.
@@ -499,15 +533,24 @@ class Decider {
         p.punch = round(Math.min(.5 + .3 * (boost - 1), p.punch + .28 * amount * space * this.back.layers * clamp((plr - 7) / 4, 0, 1)));
     }
 
+    // the top keeps a solid centre: width and side air together lift the side highs only as far as they stay 5 dB under
+    // the middle (hi-hats and voice shine keep their place, nothing disappears on a mono speaker)
+    if (lux > 0 && p.width >= 0) {
+      const room = clamp(-5 - this.smH, 0, 8) - p.width - (opt.boost ? .8 * str : 0);
+      p.sideAir = round(clamp(p.sideAir ?? 0, -6, Math.max(-6, room)));
+    }
+
     // no headroom left: the low boosts give way first, otherwise the limiter would take it from the whole song
     for (const i of [0, 1, 2]) if (p.eq[i] > 0) p.eq[i] = round(p.eq[i] * this.back.low);
 
     // ── quality control: the measured OUTPUT is compared with the input; anything that made it worse backs off ──
     const errPre = balanceError(pre.dev, pre.has), errPost = balanceError(post.dev, post.has);
     const eqActive = p.eq.some((g) => Math.abs(g) > 0.5);
-    if (sec > 12 && eqActive && errPost > errPre + 0.15) this.back.eq = Math.max(0.3, this.back.eq * 0.9);
+    // Ultra / Max move the balance on purpose: only what goes beyond that contour counts as worse. Single peaks brake
+    // gently, otherwise one loud kick in seven held the whole sound at a third of its strength
+    if (sec > 12 && eqActive && errPost > errPre + 0.15 + .6 * lux) this.back.eq = Math.max(0.3, this.back.eq * 0.9);
     else this.back.eq = Math.min(1, this.back.eq + 0.01);
-    if (sec > 8 && (this.crestOut < this.crest - 2 || m.red < -2.5 || m.post.tp > Math.max(1, m.pre.tp * 1.04))) this.back.layers = Math.max(0.2, this.back.layers * 0.85);
+    if (sec > 8 && (this.crestOut < this.crest - 2 || m.red < -2.5 || m.post.tp > Math.max(lux > 0 ? 1.04 : 1, m.pre.tp * 1.04))) this.back.layers = Math.max(0.2, this.back.layers * (lux > 0 ? .93 : .85));
     else this.back.layers = Math.min(1, this.back.layers + 0.01);
     if (sec > 8 && p.width > 0 && (this.corrOut < 0.15 || this.corrOut < this.corr - 0.12)) this.back.width = Math.max(0, this.back.width * 0.8);
     else this.back.width = Math.min(1, this.back.width + 0.01);
@@ -540,6 +583,8 @@ class Decider {
     if (bassT > 0) techs.push({ id: 'bass', name: 'Psychoakustischer Bass', amount: `${lg(m.layers.bass / Math.max(1e-12, total)).toFixed(0)} dB` });
     if (exT > 0) techs.push({ id: 'ex', name: 'Harmonic Exciter', amount: `${lg(m.layers.ex / Math.max(1e-12, total)).toFixed(0)} dB` });
     if (bweT > 0) techs.push({ id: 'bwe', name: 'Bandbreiten-Erweiterung (DSP)', amount: `ab ${(p.bweFc / 1000).toFixed(1)} kHz` });
+    if (warmT > 0) techs.push({ id: 'warm', name: 'Röhren-Wärme', amount: `${lg((m.layers.warm ?? 0) / Math.max(1e-12, total)).toFixed(0)} dB` });
+    if (silkT > 0) techs.push({ id: 'silk', name: 'Silk-Höhen', amount: `${lg((m.layers.silk ?? 0) / Math.max(1e-12, total)).toFixed(0)} dB` });
     if (p.width) techs.push({ id: 'width', name: 'Stereo-Breite (M/S)', amount: `${p.width > 0 ? '+' : ''}${p.width} dB Side` });
     if (p.sideLowDb) techs.push({ id: 'mono', name: 'Bass-Phasenschutz', amount: `${p.sideLowDb} dB Side` });
     if (p.demask > 0) techs.push({ id: 'demask', name: 'KI-De-Masking + De-Essing', amount: opt.stem .model });
