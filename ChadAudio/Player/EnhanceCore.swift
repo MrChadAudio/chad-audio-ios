@@ -418,7 +418,14 @@ class Decider {
     if (has[0] && has[1] && thin > 0 && !bassMusic && dev[1] < 2 && !clipped) bassT = Math.pow(10, (-29 + Math.min(6, thin)) / 10);
     if (opt.stem?.bassSub != null && opt.stem.bassSub > 0 && !bassMusic) bassT = Math.max(bassT, Math.pow(10, -24 / 10)); // the bass line lives in the sub: make it audible on small speakers
     if (bright) bassT *= 0.3;
-    p.bass = layerGain(this.p.bass, m.layers.bass, total, bassT * st * L, (ultra ? .68 : .4) * st);
+    // Ultra / Max: harmonics of the kick and bass in every song (tiny speakers play nothing below 150 Hz), less when headroom is short
+    let bassLux = 0;
+    if (ultra && !opt.maxMode && has[1] && !(clipped && bright)) {
+      let lo = 0, all = 0;
+      for (let i = 0; i < NB; i++) { all += this.ltPost [i]; if (EDGES[i] < 100) lo += this.ltPost [i]; }
+      if (all > 0) bassLux = (lo / all) * Math.pow(10, (-24 + 7 * clamp(opt.strength, 0, 1) * (opt.boost ? 1 : .5)) / 10) * this.back.low;
+    }
+    p.bass = layerGain(this.p.bass, m.layers.bass, total, Math.max(bassT, bassLux) * st * L, (ultra ? .68 : .4) * st);
     // ── harmonic exciter: only for dull material, never on clipped / already bright / band-limited sound ──
     const dull = -dev[8] - EQ[8].tol;
     let exT = 0;
@@ -580,7 +587,7 @@ class Decider {
     const eqMax = p.eq.reduce((a, g) => Math.max(a, Math.abs(g)), 0);
     if (eqMax >= 0.3) techs.push({ id: 'eq', name: 'Adaptiver EQ', amount: `±${eqMax.toFixed(1)} dB` });
     if (p.notch.length) techs.push({ id: 'res', name: 'Resonanz-Unterdrückung', amount: p.notch.map((n) => `${Math.round(n.f)} Hz ${n.g} dB`).join(' · ') });
-    if (bassT > 0) techs.push({ id: 'bass', name: 'Psychoakustischer Bass', amount: `${lg(m.layers.bass / Math.max(1e-12, total)).toFixed(0)} dB` });
+    if (Math.max(bassT, bassLux) > 0) techs.push({ id: 'bass', name: 'Psychoakustischer Bass', amount: `${lg(m.layers.bass / Math.max(1e-12, total)).toFixed(0)} dB` });
     if (exT > 0) techs.push({ id: 'ex', name: 'Harmonic Exciter', amount: `${lg(m.layers.ex / Math.max(1e-12, total)).toFixed(0)} dB` });
     if (bweT > 0) techs.push({ id: 'bwe', name: 'Bandbreiten-Erweiterung (DSP)', amount: `ab ${(p.bweFc / 1000).toFixed(1)} kHz` });
     if (warmT > 0) techs.push({ id: 'warm', name: 'Röhren-Wärme', amount: `${lg((m.layers.warm ?? 0) / Math.max(1e-12, total)).toFixed(0)} dB` });
