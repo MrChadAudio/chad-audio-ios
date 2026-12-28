@@ -136,8 +136,12 @@ struct Settings: Codable, Equatable {
     var bgReact: Double = 50
     /** Pro: AI transition between downloaded songs (tempo matched, on the beat – like the desktop) */
     var aiTransition: Bool = true
-    /** Pro: which AI transition runs – 2 (strategy mix) or 3 (song maps: phrase blend, cut, echo, vocal handover) */
-    var transitionVersion: Int = 3
+    /** Pro: which AI transition runs – 2 (strategy mix), 3 (song maps: phrase blend, filter blend, vocal handover) or 4 (3 with cold cuts) */
+    var transitionVersion: Int = 4
+    /** 4.0: "mix" (cold cuts where a blend would get muddy), "blend" or "cut" */
+    var transitionCold: String = "mix"
+    /** 4.0 was offered once: who was on 3.0 moved up */
+    var tv4: Bool = true
     /** Pro: 8D audio on downloaded songs */
     var eightD: Bool = false
     /** Pro: distortion on downloaded songs (tap the button) and how much (long press, 0.05 … 1) */
@@ -199,6 +203,9 @@ struct Settings: Codable, Equatable {
         bgReact = (try? c.decodeIfPresent(Double.self, forKey: .bgReact)) ?? d.bgReact
         aiTransition = (try? c.decodeIfPresent(Bool.self, forKey: .aiTransition)) ?? d.aiTransition
         transitionVersion = (try? c.decodeIfPresent(Int.self, forKey: .transitionVersion)) ?? d.transitionVersion
+        transitionCold = (try? c.decodeIfPresent(String.self, forKey: .transitionCold)) ?? d.transitionCold
+        tv4 = true
+        if ((try? c.decodeIfPresent(Bool.self, forKey: .tv4)) ?? false) == false, transitionVersion == 3 { transitionVersion = 4 }
         eightD = (try? c.decodeIfPresent(Bool.self, forKey: .eightD)) ?? d.eightD
         distortion = (try? c.decodeIfPresent(Bool.self, forKey: .distortion)) ?? d.distortion
         distAmount = (try? c.decodeIfPresent(Double.self, forKey: .distAmount)) ?? d.distAmount

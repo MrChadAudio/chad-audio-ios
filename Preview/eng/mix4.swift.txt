@@ -1,0 +1,41 @@
+import Foundation
+
+// AI Transition 4.0: does the Swift planner plan the same as the desktop's plan.ts? (made-up songs, mix4.json)
+struct Fix: Codable {
+    struct Case: Codable {
+        var i: Int, j: Int
+        var posA: Double, rate: Double, reverb: Bool, prep: Double
+        var cold: String, tech: String
+        var num: [Double], cold4: [Double]
+    }
+    var songs: [SongMap]
+    var cases: [Case]
+}
+
+@main struct Mix4Test {
+    static func main() throws {
+        let f = try JSONDecoder().decode(Fix.self, from: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1])))
+        var bad = 0, count: [String: Int] = [:]
+        for (n, c) in f.cases.enumerated() {
+            let o = Mix3Opts(posA: c.posA, rate: c.rate, reverb: c.reverb, prep: c.prep, cold: c.cold)
+            let p = Mix3Planner.makePlan(f.songs[c.i], f.songs[c.j], o)
+            let tech = p?.c.tech.rawValue ?? ""
+            count[c.cold + ":" + tech, default: 0] += 1
+            var num: [Double] = [], ev: [Double] = []
+            if let p {
+                num = [Double(p.c.ka), Double(p.c.kb), Double(p.c.bars), p.c.gainB, p.bIn, p.lead, p.commitT, p.endT, p.rateB]
+                if p.c.tech == .cold { ev = p.events.map { $0.t } }
+            }
+            func same(_ a: [Double], _ b: [Double]) -> Bool { a.count == b.count && !zip(a, b).contains { abs($0 - $1) > 0.0001 } }
+            if tech != c.tech || !same(num, c.num) || !same(ev, c.cold4) {
+                bad += 1
+                if bad <= 12 { print("ANDERS \(n) \(c.cold) pc \(c.tech) \(c.num) \(c.cold4) ios \(tech) \(num) \(ev)") }
+            }
+        }
+        // 3.0 must still be 3.0
+        let p3 = Mix3Planner.makePlan(f.songs[0], f.songs[1], Mix3Opts(posA: f.songs[0].dur * 0.6 - 12, rate: 1, reverb: false, prep: 16))
+        print("3.0:", p3?.label ?? "-")
+        print("Faelle \(f.cases.count) anders \(bad) \(count.sorted { $0.key < $1.key })")
+        if bad > 0 || p3?.label.hasPrefix("3.0") != true { exit(1) }
+    }
+}

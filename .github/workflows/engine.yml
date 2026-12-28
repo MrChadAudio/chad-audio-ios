@@ -15,6 +15,9 @@ jobs:
           cat ChadAudio/Player/Enhance.swift Preview/eng/bench.swift.txt > b/Enhance.swift
           swiftc -O -parse-as-library b/Enhance.swift ChadAudio/Player/EnhanceCore.swift ChadAudio/Player/ConvReverb.swift -o b/bench 2> shots/build.log || { grep error -A3 shots/build.log; exit 1; }
           cp "$(find ChadAudio -name 'reverb-ir.bin' | head -1)" b/ || true
+          cat ChadAudio/Player/Mix3Analyze.swift ChadAudio/Player/Mix3Plan.swift Preview/eng/mix4.swift.txt > b/Mix4.swift
+          swiftc -O -parse-as-library b/Mix4.swift -o b/mix4 2> shots/mix4.log || { grep error -A3 shots/mix4.log; exit 1; }
+          b/mix4 Preview/eng/mix4.json | tee shots/mix4.txt; [ "${PIPESTATUS[0]}" = 0 ]
           b/bench Preview/eng
       - uses: actions/upload-artifact@v4
         if: always()

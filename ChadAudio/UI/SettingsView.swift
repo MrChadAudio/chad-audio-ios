@@ -274,12 +274,24 @@ private struct SoundSettings: View {
                 Picker(L("Version"), selection: $store.settings.transitionVersion) {
                     Text("2.0").tag(2)
                     Text("3.0").tag(3)
+                    Text("4.0").tag(4)
                 }
                 .pickerStyle(.segmented)
                 .onChange(of: store.settings.transitionVersion) { _, _ in Haptics.select() }
+                if store.settings.transitionVersion == 4 {
+                    Picker(L("Art der Übergänge"), selection: $store.settings.transitionCold) {
+                        Text(L("Gemischt")).tag("mix")
+                        Text(L("Nur Blends")).tag("blend")
+                        Text(L("Nur Schnitte")).tag("cut")
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: store.settings.transitionCold) { _, _ in Haptics.select() }
+                }
             }
         } footer: {
-            if store.settings.transitionVersion == 3 {
+            if store.settings.transitionVersion == 4 {
+                Text(L("Transition 4.0: plant wie 3.0, macht aber auch kalte Schnitte. Der alte Song geht in Delay und Hall, ein Riser zieht hoch, dann ist auf die Eins alles weg und der neue Song läuft sofort ab der Stelle, an der er sonst erst nach dem langen Blend allein wäre.") + " " + L("Gemischt: Passen beide Songs gut zusammen, wird geblendet, sonst kommt der kalte Schnitt. Oder immer nur das eine."))
+            } else if store.settings.transitionVersion == 3 {
                 Text(L("Transition 3.0 wie am PC: vermisst jeden Song (Takt, Downbeat, Phrasen, Gesang, Tonart) und wählt Phrasen-Blend mit Bass-Tausch, Schnitt auf die Eins mit Riser und Hall-/Delay-Fahne, Echo-Out oder Gesangs-Übergabe."))
             } else {
                 Text(L("Transition 2.0 wie am PC: wählt je nach Tempo, Tonart und Lautstärke Blend, Bridge, Build oder Atmos, gleicht das Tempo in der Mitte an und tauscht den Bass auf dem Drop."))

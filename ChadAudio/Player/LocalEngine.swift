@@ -498,7 +498,7 @@ final class LocalEngine {
         schedule(d, from: at)
         d.pausedPos = max(0, min(d.duration, at))
         SongAnalyzer.shared.analyze(t.id, file: url)
-        if store?.settings.aiTransition == true && store?.settings.transitionVersion == 3 { Mix3Maps.shared.measure(t.id, file: url) { _ in } }
+        if store?.settings.aiTransition == true && (store?.settings.transitionVersion ?? 4) >= 3 { Mix3Maps.shared.measure(t.id, file: url) { _ in } }
         if autoplay {
             guard startEngine() else { setPlaying(false); return false }
             d.player.play()
@@ -1022,8 +1022,8 @@ final class LocalEngine {
         if remOut < 150, !Downloads.shared.has(nx.id) { Downloads.shared.ensure(nx) }
         guard s.settings.aiTransition, s.settings.repeatMode != .one, dur > 40, failedFor != A.trackId, nx.id != A.trackId else { return }
         guard let urlB = Downloads.shared.localURL(nx.id) else { return }
-        // 3.0: song maps → plan; it falls back to 2.0 when a map can't be measured (in time) or no plan fits
-        if s.settings.transitionVersion == 3, check3(A, next: nx, urlB: urlB, pos: pos, dur: dur) { return }
+        // 3.0 / 4.0: song maps → plan; it falls back to 2.0 when a map can't be measured (in time) or no plan fits
+        if s.settings.transitionVersion >= 3, check3(A, next: nx, urlB: urlB, pos: pos, dur: dur) { return }
         var anA = SongAnalyzer.shared.cached(A.trackId)
         var anB = SongAnalyzer.shared.cached(nx.id)
         if anA == nil, let u = Downloads.shared.localURL(A.trackId) { SongAnalyzer.shared.analyze(A.trackId, file: u) }
@@ -1598,6 +1598,8 @@ final class LocalEngine {
     private struct P3 {
         let aId: String
         let bId: String
+        /** the 4.0 setting this was planned with (nil = 3.0) */
+        var cold: String? = nil
         var plan: Mix3PlanResult?
         var failed = false
         var started = false
@@ -1617,7 +1619,8 @@ final class LocalEngine {
     /** true = 3.0 has this transition (planned, waiting or running); false = 2.0 takes it */
     private func check3(_ A: Deck, next nx: Track, urlB: URL, pos: Double, dur: Double) -> Bool {
         let rate = A.modeRate > 0 ? A.modeRate : 1
-        if p3 == nil || p3?.aId != A.trackId || p3?.bId != nx.id { p3 = P3(aId: A.trackId, bId: nx.id) }
+        let cold: String? = store?.settings.transitionVersion == 4 ? store?.settings.transitionCold : nil
+        if p3 == nil || p3?.aId != A.trackId || p3?.bId != nx.id || p3?.cold != cold { p3 = P3(aId: A.trackId, bId: nx.id, cold: cold) }
         guard let st = p3, !st.failed else { return false }
         var plan = st.plan
         if plan == nil {
@@ -1639,7 +1642,7 @@ final class LocalEngine {
             // never in the middle of a song (the planner itself prefers the last bars of A's music)
             guard pos >= dur * 0.35 else { return true }
             let minPos = max(pos, dur * 0.6 - 12 * rate)
-            guard let p = Mix3Planner.makePlan(a, b, Mix3Opts(posA: minPos, rate: rate, reverb: A.modeWet > 0.05, prep: 16)) else {
+            guard let p = Mix3Planner.makePlan(a, b, Mix3Opts(posA: minPos, rate: rate, reverb: A.modeWet > 0.05, prep: 16, cold: cold)) else {
                 NSLog("[mix3] no plan → 2.0")
                 p3?.failed = true
                 return false
@@ -1650,9 +1653,11 @@ final class LocalEngine {
         }
         guard let p = plan else { return false }
         // B is loaded ~9 s before the one (plus its pickup)
-        let startAt = p.c.exitT - (9 + max(0, -p.bIn)) * rate
+        let startAt = p.c.exitT - (9 + max(0, -p.lead)) * rate
+        // a cold cut needs its whole build-up: jumped into the middle of it = plan again
+        let need = p.c.tech == .cold ? max(3, 2 - p.lead) : 3
         if pos < startAt { return true }
-        if pos < p.c.exitT - 3 * rate { arm3(p, next: nx, urlB: urlB); return true }
+        if pos < p.c.exitT - need * rate { arm3(p, next: nx, urlB: urlB); return true }
         // A is already past the plan (a seek): plan again from here
         p3?.plan = nil
         return true
@@ -1704,13 +1709,16 @@ final class LocalEngine {
         // the cut's riser: rendered now, started on the device clock, its hall ducks on the one
         if store?.settings.riser ?? true, let r = p.events.first(where: { $0.msg.riser != nil }), let sec = r.msg.riser {
             riser3.arm(end: t0 + r.t + sec, sec: sec, lvl: max(0, min(0.6, r.msg.riserLvl ?? 0.2)))
-            let one = r.t + sec
-            at3(one - 0.03) { [weak self] in self?.riser3.duck(0.75) }
-            at3(one - 0.015) { [weak self] in self?.riser3.duck(0.55) }
-            at3(one + 0.01) { [weak self] in self?.riser3.duck(0.35) }
+            // (a cold cut kills the riser and its hall on the one, see apply3)
+            if p.c.tech != .cold {
+                let one = r.t + sec
+                at3(one - 0.03) { [weak self] in self?.riser3.duck(0.75) }
+                at3(one - 0.015) { [weak self] in self?.riser3.duck(0.55) }
+                at3(one + 0.01) { [weak self] in self?.riser3.duck(0.35) }
+            }
         }
-        at3(p.bIn) { [weak self] in
-            self?.store?.mixStarted(bpm: p.bpmA, len: p.endT - p.bIn + 1)
+        at3(p.lead) { [weak self] in
+            self?.store?.mixStarted(bpm: p.bpmA, len: p.endT - p.lead + 1)
         }
         at3(p.commitT) { [weak self] in self?.commit3() }
         at3(p.endT) { [weak self] in self?.finish3() }
@@ -1743,6 +1751,7 @@ final class LocalEngine {
             if v > 0 { go(d, .trevOut, 1, 0) }
             go(d, .trev, max(0, min(1, v)), m.revSec ?? 0)
         }
+        if let v = m.kill { riser3.kill(); killTails(d, sec: v) }
         if let v = m.gain { go(d, .gain, max(0, v), m.gainSec ?? 0) }
         if let v = m.cut { go(d, .cut, LocalEngine.cut3(v), m.cutSec ?? 0) }
         let eq = m.eqSec ?? 0
@@ -1839,9 +1848,9 @@ final class LocalEngine {
     }
 
     /** echo repeats and reverb of a deck fade out fast (a stopped transition) */
-    private func killTails(_ d: Deck) {
-        ramp(d, .echoOut, to: 0, sec: 0.15)
-        ramp(d, .trevOut, to: 0, sec: 0.15)
+    private func killTails(_ d: Deck, sec: Double = 0.15) {
+        ramp(d, .echoOut, to: 0, sec: sec)
+        ramp(d, .trevOut, to: 0, sec: sec)
         ramp(d, .echoSend, to: 0, sec: 0.05)
         ramp(d, .trev, to: 0, sec: 0.05)
         d.ecDl.feedback = 0

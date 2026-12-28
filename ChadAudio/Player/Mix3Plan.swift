@@ -11,8 +11,11 @@ import Foundation
 //           leaves, B opens fully, A's rest rings out in reverb and echo
 //   cut / echo – no longer picked (a hard cut felt too dry); kept for the code paths only
 //   vox   – vocal handover (question / answer), 2–4 bars, bass swap on the one
+//   cold  – 4.0: the cold cut. The planner makes its normal plan and takes from it the second of B where A would be
+//           completely gone. Nothing of B is heard before; A goes into delay and reverb under a riser, and on the one
+//           everything of A (echo, hall, riser too) is cut off and B is simply there from that second.
 
-enum Mix3Tech: String { case blend, wash, cut, echo, vox }
+enum Mix3Tech: String { case blend, wash, cut, echo, vox, cold }
 
 /** one change on one deck – the same keys as the desktop deck messages */
 struct Mix3Msg {
@@ -23,6 +26,8 @@ struct Mix3Msg {
     var echoTime: Double?, echoFb: Double?, echoOut: Double?, echoOutSec: Double?, echo: Double?, echoSec: Double?
     var rev: Double?, revSec: Double?
     var riser: Double?, riserLvl: Double?
+    /** 4.0: echo, hall and riser of this deck are off within this many seconds */
+    var kill: Double?
 }
 
 struct Mix3Ev { var t: Double; var deckA: Bool; var msg: Mix3Msg }
@@ -35,12 +40,15 @@ struct Mix3Cand {
     var bars: Int, swap: Int
     var gainB: Double
     var score: Double
+    var parts: [String: Double] = [:]
 }
 
 struct Mix3PlanResult {
     var c: Mix3Cand
     var events: [Mix3Ev]
     var bIn: Double, commitT: Double, endT: Double
+    /** the first change that is heard on A (a cold cut works on A long before B is heard) */
+    var lead: Double
     var rateB: Double, rateA: Double
     var label: String
     var n: Int
@@ -53,10 +61,14 @@ struct Mix3Opts {
     var rate: Double
     var reverb: Bool
     var prep: Double = 12
+    /** AI Transition 4.0: "mix", "blend" or "cut" (nil = 3.0) */
+    var cold: String? = nil
 }
 
 enum Mix3Planner {
     static let KILL = -26.0
+    /** 4.0: the longest blend, how deep in B a cold cut may land, the longest build-up before it (s) */
+    static let BLEND_MAX = 33.0, COLD_MAX = 75.0, COLD_LEAD = 8.0
 
     private static func clamp(_ x: Double, _ a: Double = 0, _ b: Double = 1) -> Double { x < a ? a : x > b ? b : x }
     private static func soft(_ part: Double, _ conf: Double) -> Double { clamp(conf) * part + (1 - clamp(conf)) * 0.5 }
@@ -117,12 +129,18 @@ enum Mix3Planner {
         let kaMin = max(1, Int(((o.posA + prep * rate - a.t0) / a.bar).rounded(.up)))
         var exits: [Int] = []
         if kaMin <= aEnd {
-            for k in kaMin...aEnd where (bt(a, aEnd) - bt(a, k)) / rate <= 75 { exits.append(k) }
+            for k in kaMin...aEnd where (bt(a, aEnd) - bt(a, k)) / rate <= 75 {
+                // 4.0, like the desktop: never before 60 % of A
+                if o.cold != nil && (bt(a, k) < a.dur * 0.6 || (a.dur - bt(a, k)) / rate > 75) { continue }
+                exits.append(k)
+            }
         }
         var entries: [Int] = []
+        // 4.0, like the desktop: B comes in within its first 45 s (at most 30 % of it)
+        let entryMax = o.cold != nil ? min(45, b.dur * 0.3) : 100
         var k = b.musicStart
         while k < min(b.nBars - 6, b.musicStart + 64) {
-            if bt(b, k) > 100 { break }
+            if bt(b, k) > entryMax { break }
             let firstVox = voxS(b, k, 0, 6) > 0.55 && voxS(b, k - 1, 0, 12) < 0.35
             if k == b.musicStart || at(b.phrase, k, 0) >= 0.45 || at(b.nov, k, 0) >= 1.2 || firstVox { entries.append(k) }
             k += 1
@@ -146,6 +164,7 @@ enum Mix3Planner {
             for (key, wt) in w { s += wt * (parts[key] ?? 0.5); wsum += wt }
             var c = c
             c.score = ((s / wsum + base) * 1000).rounded() / 1000
+            c.parts = parts
             cands.append(c)
         }
         let bpmOk = min(a.bpmConf, b.bpmConf)
@@ -216,7 +235,9 @@ enum Mix3Planner {
                 do {
                     let L = max(8, min(8 * barA, 16))
                     // B starts up to L before the exit: that much more time to prepare
-                    if bt(a, ka) + L * rate <= playEnd && bt(a, ka) - L * rate >= o.posA + prep * rate {
+                    // (4.0 cuts: only its second of B is used, no room for the blend itself is needed)
+                    let fits = bt(a, ka) + L * rate <= playEnd && bt(a, ka) - L * rate >= o.posA + prep * rate
+                    if fits || (o.cold != nil && o.cold != "blend") {
                         let nov = clamp(at(b.nov, kb, 0) / 2), LB = pmean(b.loud, kb, kb + 4)
                         let parts: [String: Double] = [
                             "phrase": soft(0.5 * at(a.phrase, ka, 0.5) + 0.5 * at(b.phrase, kb, 0.5), barConf),
@@ -259,7 +280,74 @@ enum Mix3Planner {
         }
         guard !cands.isEmpty else { return nil }
         cands.sort { $0.score > $1.score }
-        return build(cands[0], a, b, o, cands.count)
+        guard let mode = o.cold else { return build(cands[0], a, b, o, cands.count) }
+
+        // ── 4.0 ──
+        // clean = both songs really fit: only then a blend beats a cut. Never the long ones (they get muddy).
+        func len(_ c: Mix3Cand) -> Double { goneAt(c, b, rate, barA) }
+        func isClean(_ c: Mix3Cand) -> Bool {
+            func p(_ k: String) -> Double { c.parts[k] ?? 0.5 }
+            if p("rhythm") < 0.5 || p("tempo") < 0.4 || p("vocal") < 0.58 { return false }
+            return p("key") >= 0.43 && p("energy") >= 0.6 // key 0.5 = not known, below = a clash
+        }
+        let short = cands.filter { ($0.tech == .blend || $0.tech == .vox) && len($0) <= BLEND_MAX }
+        if mode == "mix", let c = short.first(where: isClean), c.score >= cands[0].score - 0.1 { return build(c, a, b, o, cands.count) }
+        if mode == "blend" { return build(short.first ?? cands.first(where: { $0.tech == .wash }) ?? cands[0], a, b, o, cands.count) }
+        // the second of B where A would be gone in the engine's own plan – the best plan whose second is not too deep in B
+        func val(_ c: Mix3Cand) -> Double { c.entryT + len(c) * rate * c.mul }
+        let far = min(COLD_MAX, b.dur * 0.4)
+        var src = cands[0]
+        if let c = cands.first(where: { val($0) <= far }) { src = c } else { for c in cands where val(c) < val(src) { src = c } }
+        let v = val(src)
+        let last = b.nBars - 5
+        let k0 = max(0, min(last, Int(((v - b.t0) / b.bar + 0.5).rounded(.down))))
+        // it stays there, unless B is in the middle of a sung line or still weak: then the next good bar (≤ 8 later,
+        // out of a quiet intro ≤ 16)
+        let LBbody = median(slice(b.loud, b.musicStart, b.musicEnd))
+        func midLine(_ k: Int) -> Bool {
+            if at(b.pick, k, 0) < 0 { return true }
+            return voxS(b, k - 1, MIX3_SLOTS - 3) > 0.5 && voxS(b, k, 0, 3) > 0.5
+        }
+        func weak(_ k: Int) -> Bool { pmean(b.loud, k, k + 2) < LBbody - 5 }
+        var kc = k0
+        if midLine(k0) || weak(k0) {
+            var best = -Double.infinity
+            var k = k0
+            while k <= min(k0 + 16, last) {
+                if k > k0 + 8 && (!weak(kc) || bt(b, k) > far) { break }
+                var s = 0.6 * at(b.phrase, k, 0) + 0.4 * clamp(at(b.nov, k, 0) / 2)
+                s -= 0.07 * Double(min(k - k0, 8))
+                if midLine(k) { s -= 1.2 }
+                if weak(k) { s -= 1 }
+                if s > best { best = s; kc = k }
+                k += 1
+            }
+        }
+        // where A is cut: at the end of a phrase, not through a word, still at full level, late in the song
+        var ka = -1, sa = -Double.infinity
+        for k in exits {
+            if bt(a, k) > playEnd { continue }
+            let fadeA = clamp((LAbody - 4 - LAof(k)) / 6)
+            let word = max(voxS(a, k - 1, MIX3_SLOTS - 2), voxS(a, k, 0, 2))
+            let room = (bt(a, k) - o.posA) / rate - prep // time left for the build-up
+            var s = 0.4 * soft(at(a.phrase, k, 0), a.barConf)
+            s += 0.22 * soft(clamp(1 - 1.3 * word), a.voxConf)
+            s += 0.38 * late(bt(a, k)) - 0.6 * fadeA
+            if room < min(COLD_LEAD, 4 * barA) { s -= 0.5 }
+            if s > sa { sa = s; ka = k }
+        }
+        if ka < 0 { return build(cands[0], a, b, o, cands.count) }
+        let c = Mix3Cand(tech: .cold, ka: ka, kb: kc, exitT: bt(a, ka), entryT: bt(b, kc), mul: 1, m: 1, bars: 0, swap: 0, gainB: gainFor(ka, kc), score: src.score, parts: src.parts)
+        return build(c, a, b, o, cands.count)
+    }
+
+    /** audible seconds after the one until nothing of A is mixed in any more (as build() plays it) */
+    private static func goneAt(_ c: Mix3Cand, _ b: SongMap, _ rate: Double, _ barA: Double) -> Double {
+        if c.tech != .wash { return Double(c.bars) * barA }
+        let rateB = rate * c.mul, barB = b.bar / rateB, L = max(8, min(8 * barA, 16))
+        let pre = min(L, max(0, (c.entryT - max(0, b.t0 - 0.05)) / rateB))
+        let sw = pre >= L - 0.5 ? 0 : ((L - pre) / barB - 1e-6).rounded(.up) * barB
+        return sw + min(2 * barB, 4.5)
     }
 
     /** the score of events for one candidate */
@@ -272,7 +360,7 @@ enum Mix3Planner {
         func A(_ t: Double, _ m: Mix3Msg) { ev.append(Mix3Ev(t: t, deckA: true, msg: m)) }
         func B(_ t: Double, _ m: Mix3Msg) { ev.append(Mix3Ev(t: t, deckA: false, msg: m)) }
         let pick = max(0, at(b.pick, c.kb, 0)) / rateB
-        var bIn = 0.0, commitT = 0.0, endT = 0.0
+        var bIn = 0.0, commitT = 0.0, endT = 0.0, lead0 = 0.0
         let H = 0.9
         let KILL = Mix3Planner.KILL
 
@@ -386,6 +474,33 @@ enum Mix3Planner {
             bIn = tB - max(pick, 0.006)
             commitT = tB
             endT = tB + 0.5
+        case .cold:
+            let wet = o.reverb ? 0.6 : 1.0
+            // the build-up: up to 4 bars (≤ 8 s), at least one
+            let avail = max(barA, (c.exitT - o.posA) / rate - o.prep + 1)
+            let W = [4 * barA, 2 * barA, barA].first(where: { $0 <= min(COLD_LEAD, avail) }) ?? barA
+            // a word of B that starts just before its one stays whole: then B (and the cut) comes in with it
+            let sung = voxS(b, c.kb - 1, MIX3_SLOTS - 4) > 0.45 && voxS(b, c.kb, 0, 3) > 0.35
+            let cutT = pick > 0.03 && pick <= beatA * 1.5 && sung ? -pick : 0
+            B(-1.2, Mix3Msg(gain: 0, gainSec: 0, lo: 0, mid: 0, hi: 0, eqSec: 0, vocal: 1, stemSec: 0, cut: 0, cutSec: 0, rev: 0, revSec: 0))
+            // A washes out: hall up, the bottom thins
+            if W > barA * 1.01 {
+                let s = W - barA
+                A(-W, Mix3Msg(hi: 1, eqSec: s, cut: 0.5, cutSec: s, rev: 0.3 * wet, revSec: s))
+            }
+            // last bar: no bass, everything into a dotted delay and the hall
+            let echoT = max(0.2, min(1.2, beatA * 0.75))
+            A(-barA, Mix3Msg(lo: KILL, eqSec: barA / 2, cut: 0.85, cutSec: barA * 0.75, echoTime: echoT, echoFb: 0.6, echoOut: 0.7 * wet, echoOutSec: 0, echo: 0.75, echoSec: barA / 4, rev: 0.6 * wet, revSec: barA / 2))
+            // last beat: A itself is gone, only its delay and hall hang in the air under the end of the riser
+            A(-beatA, Mix3Msg(gain: 0, gainSec: min(0.09, beatA / 4), echo: 0, echoSec: 0.05, rev: 0, revSec: 0.05))
+            A(-W, Mix3Msg(riser: W, riserLvl: 0.24 * (o.reverb ? 0.85 : 1)))
+            // the cut: delay, hall and riser are off at once (behind their buffers), B is there
+            A(cutT - 0.014, Mix3Msg(gain: 0, gainSec: 0, kill: 0.01))
+            B(cutT - 0.006, Mix3Msg(gain: g, gainSec: 0.006))
+            bIn = cutT - 0.006
+            lead0 = -W
+            commitT = 0
+            endT = 0.4
         case .vox:
             let ov = Double(c.bars) * barA
             let lead = max(pick, 0.006)
@@ -408,11 +523,12 @@ enum Mix3Planner {
         case .wash: tech = "Filter-Blend mit Hall"
         case .cut: tech = "Schnitt auf die Eins mit Riser und Hall-/Delay-Fahne"
         case .echo: tech = "Echo-Out"
+        case .cold: tech = "Kalter Schnitt: Delay, Hall, Riser – und weg"
         case .vox: tech = "Gesangs-Übergabe \(c.bars) Takt(e)"
         }
-        var label = "3.0 · \(tech) · A \(mmss(c.exitT)) → B \(mmss(c.entryT)) · \(Int((b.bpm * c.m * c.mul).rounded()))/\(Int(a.bpm.rounded())) BPM"
+        var label = "\(o.cold != nil ? "4.0" : "3.0") · \(tech) · A \(mmss(c.exitT)) → B \(mmss(c.entryT)) · \(Int((b.bpm * c.m * c.mul).rounded()))/\(Int(a.bpm.rounded())) BPM"
         if c.mul != 1 { label += " (\(c.mul > 1 ? "+" : "")\(r2((c.mul - 1) * 100)) %)" }
         label += " · Score \(c.score)"
-        return Mix3PlanResult(c: c, events: ev, bIn: bIn, commitT: commitT, endT: endT, rateB: rateB, rateA: rate, label: label, n: n, bpmA: a.bpm * rate)
+        return Mix3PlanResult(c: c, events: ev, bIn: bIn, commitT: commitT, endT: endT, lead: min(bIn, lead0), rateB: rateB, rateA: rate, label: label, n: n, bpmA: a.bpm * rate)
     }
 }
