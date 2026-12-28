@@ -33,7 +33,7 @@ extension EnhanceBrain {
         var o = [Float](repeating: 0, count: 2 * n)
         for i in 0..<n { o[2 * i] = L[i]; o[2 * i + 1] = R[i] }
         let w = (0..<EnhDSP.nP).map { d.want[$0] }
-        return (o, ["want": w, "red": reds, "room": b.room[0], "mk": b.mk[0]])
+        return (o, ["want": w, "red": reds, "ease": b.ease[0], "give": b.give[0], "lows": b.lows[0], "work": d.work[0], "mk": b.mk[0]])
     }
 }
 

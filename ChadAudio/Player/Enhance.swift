@@ -10,7 +10,9 @@ import QuartzCore
 //   in ─┬→ dry delay (16 ms) ──────────────────────────────────────────────────────────────────────┬→ out (crossfade)
 //       └→ EQ 10 bands → 5 notches = core ─→ M/S focus + width (+ Max drop) ─┐                   │
 //                                     core → bass / exciter / bandwidth harmonics ─┼→ Σ → punch → loudness match → limiter → wet
-//   Σ → 4 ms look-ahead → mud / clarity / air / de-esser → kick + snare punch ─┬→ loudness match → two-stage limiter → wet;  Σ → Max concert hall ─┘
+//   Σ → 4 ms look-ahead → mud / clarity / air / de-esser → kick + snare punch ─┬→ loudness match → three-stage limiter → wet;  Σ → Max concert hall ─┘
+// The iPhone goes its own way from the punch on (the desktop's file plays through another limiter): the hits are opened up instead of
+// held down, the bass alone pays for the peaks the bass makes, and the stereo picture is filled from the middle.
 // Every 50 ms the notches follow the ringing of their resonance and the Max drop detector runs (like the desktop frame).
 // Every 0.5 s the sound before and after the chain is measured (same maths as the desktop frame) and fed to the
 // desktop's decision engine itself (core.ts, run in JavaScriptCore, see EnhanceCore.swift); its answer sets the chain.
@@ -53,7 +55,7 @@ enum WABiquad {
  *    core → M/S: mid (mud · presence · de-ess) │ side (low shelf · width shelf · presence · Max drop width) → Max drop sub shelf ─┐
  *    core → bass / warmth / exciter / bandwidth / silk harmonics                                                                            ─┼→ Σ
  *    Σ (+ layers of the highs) → dynamic bands (mud, clarity, air, de-esser) → punch per band ─┐
- *    Σ → Max concert hall (30 ms, HP 250, reference hall, LP 3k)                                        ─┴→ loudness match → kick clip → limiter
+ *    Σ → Max concert hall (30 ms, HP 250, reference hall, LP 3k)                                        ─┴→ loudness match → body → kick clip → limiter
  *  Parameters glide like WebAudio's setTargetAtTime and are updated every 128 samples (WebAudio's render quantum). */
 final class EnhDSP {
     static let ringN = 32768
@@ -68,18 +70,22 @@ final class EnhDSP {
     // (HP 4.5k, LP 10k), 36–37 its reference band (HP 300, LP 3k), 38 de-ess dip (peaking 6.8 kHz, gain per sample),
     // 39 drop detector LP 150, 40 punch envelope fast LP 22, 41 slow LP 4, 42–43 de-ess envelopes LP 30,
     // 44–45 Max hall (HP 250, LP 3k)
-    // new chain: 40 kick shelf, 41 snap shelf, 46 rumble HP 20, 47 mud band, 48 presence band, 49 air shelf, 50 limiter lows LP 220,
+    // new chain: 40 kick shelf, 41 snap shelf, 46 rumble HP 20, 47 mud band, 48 presence band, 49 air shelf,
     // 51 kick detector LP 120, 52/53 its envelopes (22 / 4 Hz), 54 snap detector HP 2.6k, 55/56 (30 / 5 Hz),
     // 57–59 body (HP 500, LP 2.2k, env 12), 60–62 mud (170–400), 63–65 presence (2.4k–5k)
     // Ultra / Max: 67 side air shelf, 68–73 tube warmth (HP 250 × 3, LP 1.2k, HP 400, LP 4.5k), 74–76 silk (HP 5.5k, HP 10k × 2)
-    static let nF = 77
+    // iPhone chain: 77/78 lows LP 180 (what the bass limiter may turn down: key / delayed signal), 79/80 stereo fill (HP 350, LP 9k),
+    // 81 side body shelf 400, 82 body 170
+    static let nF = 83
     // parameters (want = target, cur = where the chain is)
     static let NOTCH = 10 // + 3·j: f, q, gain dB
     static let MUD = 25, MID = 26, ESS = 27, SPRES = 28, SLOW = 29, WIDTH = 30, DROPLO = 31, SDROP = 32
     static let BASS = 33, EX = 34, BWE = 35, EXHP = 36, BWEFC = 37, PMUL = 38, SATG = 39, PUNCH = 40, MK = 41
     static let DSAMT = 42, HALLG = 43, SNAP = 44, SMUL = 45, CLEAN = 46, LIFT = 47, AIR = 48
     static let WARM = 49, SILK = 50, SAIR = 51, GUARD = 52, MUDCUT = 53
-    static let nP = 54
+    /** iPhone chain: most dB a kick / a snare or hat may rise over the music around it and sink between the hits; stereo fill; side body; body */
+    static let KUP = 54, KDN = 55, SUP = 56, SDN = 57, SPREAD = 58, SBODY = 59, BODY = 60
+    static let nP = 61
     /** the desktop's setTargetAtTime time constants per parameter */
     static let tau0: [Double] = {
         var t = [Double](repeating: 1.0, count: EnhDSP.nP)
@@ -90,6 +96,7 @@ final class EnhDSP {
         t[EnhDSP.PMUL] = 0.5; t[EnhDSP.SATG] = 0.5; t[EnhDSP.PUNCH] = 0.3; t[EnhDSP.MK] = 0.3
         t[EnhDSP.DSAMT] = 0.5; t[EnhDSP.HALLG] = 0.8; t[EnhDSP.SNAP] = 0.3
         for i in [EnhDSP.SMUL, EnhDSP.CLEAN, EnhDSP.LIFT, EnhDSP.AIR, EnhDSP.WARM, EnhDSP.SILK, EnhDSP.GUARD, EnhDSP.MUDCUT] { t[i] = 0.5 }
+        for i in EnhDSP.KUP...EnhDSP.BODY { t[i] = 0.5 }
         return t
     }()
 
@@ -120,12 +127,19 @@ final class EnhDSP {
     private var hallP = 0, hallN = 1323, hallRun = false
     /** de-ess dip: cos w0 and sin w0 / 2Q of the 6.8 kHz peaking filter */
     private var dsC = 0.0, dsA = 0.0
-    /** 15.6 ms: two limiter stages (256 samples each) + 4 ms look-ahead of the dynamic bands; the dry path waits the same */
+    /** 15.6 ms: the limiter stages (128 + 128 + 256 samples) + 4 ms look-ahead of the dynamic bands; the dry path waits the same */
     static let lat = 688, la = 176
     private let dly = UnsafeMutablePointer<Double>.allocate(capacity: 2 * EnhDSP.lat) // dry delay L, R
     private let ldl = UnsafeMutablePointer<Double>.allocate(capacity: 2 * EnhDSP.la) // look-ahead of the dynamic bands L, R
     private var lp = 0
-    private let lim1 = EnhLimiter(), lim2 = EnhLimiter()
+    /** 1 only the bass gives way to the peaks it makes, 2 short and quick for single hits, 3 the safety net */
+    private let limLow = EnhLimiter(128, release: 0.03, ceiling: 1, floor: 0.75)
+    private let limHit = EnhLimiter(128, release: 0.02, ceiling: 0.966, floor: 0.5)
+    private let limEnd = EnhLimiter(256, release: 0.08, ceiling: 0.966, floor: 0)
+    /** stereo fill: four all-passes smear the middle in time only (its colour stays); in mono it cancels out */
+    private let ap = [EnhAllpass(311, 0.6), EnhAllpass(149, 0.55), EnhAllpass(71, 0.5), EnhAllpass(37, 0.5)]
+    /** kick and snare gain right now (dB) */
+    private var kickNow = 0.0, snapNow = 0.0
     private var dp = 0
     // measurement rings (read by the decision queue): before, after (limiter out), layers (mono), drop detector (mono)
     let preL = UnsafeMutablePointer<Float>.allocate(capacity: ringN), preR = UnsafeMutablePointer<Float>.allocate(capacity: ringN)
@@ -136,6 +150,8 @@ final class EnhDSP {
     let wpos = UnsafeMutablePointer<Int>.allocate(capacity: 1)
     /** limiter gain reduction right now (dB, ≤ 0) */
     let red = UnsafeMutablePointer<Double>.allocate(capacity: 1)
+    /** how hard the limiter works, smoothed over 1.6 s (dB, ≤ 0): 0 = everything, 1 = the bass stage alone */
+    let work = UnsafeMutablePointer<Double>.allocate(capacity: 2)
     private var wet = 0.0
     private var running = false
     private var sr = 44100.0
@@ -144,7 +160,7 @@ final class EnhDSP {
         want.initialize(repeating: 0, count: EnhDSP.nP); cur.initialize(repeating: 0, count: EnhDSP.nP)
         tau.initialize(repeating: 1, count: EnhDSP.nP)
         for i in 0..<EnhDSP.nP { tau[i] = EnhDSP.tau0[i] }
-        on.pointee = 0; byp.pointee = 1; fade.pointee = 0.08; fr.pointee = 1; red.pointee = 0; wpos.pointee = 0
+        on.pointee = 0; byp.pointee = 1; fade.pointee = 0.08; fr.pointee = 1; red.pointee = 0; wpos.pointee = 0; work.initialize(repeating: 0, count: 2)
         co.initialize(repeating: 0, count: EnhDSP.nF * 5); z.initialize(repeating: 0, count: EnhDSP.nF * 4)
         dly.initialize(repeating: 0, count: 2 * EnhDSP.lat)
         hallDl.initialize(repeating: 0, count: 2 * 4096)
@@ -158,7 +174,7 @@ final class EnhDSP {
     }
 
     deinit {
-        for p in [want, tau, cur, on, byp, fade, fr, co, z, dly, ldl, red, hallDl, odl] { p.deallocate() }
+        for p in [want, tau, cur, on, byp, fade, fr, co, z, dly, ldl, red, work, hallDl, odl] { p.deallocate() }
         for p in [preL, preR, postL, postR, lay, drop] { p.deallocate() }
         wpos.deallocate()
     }
@@ -174,6 +190,7 @@ final class EnhDSP {
         want[EnhDSP.DSAMT] = 0.6; want[EnhDSP.HALLG] = 0
         want[EnhDSP.SNAP] = 0; want[EnhDSP.SMUL] = 1; want[EnhDSP.CLEAN] = 0; want[EnhDSP.LIFT] = 0; want[EnhDSP.AIR] = 0
         want[EnhDSP.WARM] = 0; want[EnhDSP.SILK] = 0; want[EnhDSP.SAIR] = 0; want[EnhDSP.GUARD] = 0; want[EnhDSP.MUDCUT] = 0
+        for i in EnhDSP.KUP...EnhDSP.BODY { want[i] = 0 }
     }
 
     func prepare(sampleRate: Double) {
@@ -185,13 +202,15 @@ final class EnhDSP {
         setF(33, .lowpass, 400, B, 0); setF(66, .lowpass, 150, B, 0); setF(34, .highpass, 4500, B, 0); setF(35, .lowpass, 10000, B, 0)
         setF(36, .highpass, 300, B, 0); setF(37, .lowpass, 3000, B, 0); setF(38, .peaking, 6800, 1.1, 0)
         setF(39, .lowpass, 150, B, 0)
-        setF(46, .highpass, 20, B, 0); setF(50, .lowpass, 220, B, 0)
+        setF(46, .highpass, 20, B, 0)
         setF(51, .lowpass, 120, B, 0); setF(52, .lowpass, 32, B, 0); setF(53, .lowpass, 4, B, 0)
         setF(54, .highpass, 2600, B, 0); setF(55, .lowpass, 60, B, 0); setF(56, .lowpass, 6, B, 0)
-        setF(57, .highpass, 500, B, 0); setF(58, .lowpass, 2200, B, 0); setF(59, .lowpass, 12, B, 0)
+        setF(57, .highpass, 500, B, 0); setF(58, .lowpass, 2200, B, 0); setF(59, .lowpass, 3, B, 0)
         setF(60, .highpass, 170, B, 0); setF(61, .lowpass, 400, B, 0); setF(62, .lowpass, 12, B, 0)
-        setF(63, .highpass, 2400, B, 0); setF(64, .lowpass, 5000, B, 0); setF(65, .lowpass, 12, B, 0)
-        lim1.prepare(sampleRate); lim2.prepare(sampleRate)
+        setF(63, .highpass, 2400, B, 0); setF(64, .lowpass, 5000, B, 0); setF(65, .lowpass, 3, B, 0) // slow: they judge the sound, not the single hit
+        setF(77, .lowpass, 180, B, 0); setF(78, .lowpass, 180, B, 0)
+        setF(79, .highpass, 350, B, 0); setF(80, .lowpass, 9000, B, 0)
+        limLow.prepare(sampleRate); limHit.prepare(sampleRate); limEnd.prepare(sampleRate)
         setF(42, .lowpass, 30, B, 0); setF(43, .lowpass, 30, B, 0)
         setF(44, .highpass, 250, 0.6, 0); setF(45, .lowpass, 3000, 0.6, 0)
         setF(68, .highpass, 250, -5.7201, 0); setF(69, .highpass, 250, B, 0); setF(70, .highpass, 250, 5.7201, 0)
@@ -222,6 +241,8 @@ final class EnhDSP {
         setF(20, .peaking, 2500 * k, 0.8, cur[EnhDSP.SPRES])
         setF(21, .lowshelf, 90, 0.7071, cur[EnhDSP.DROPLO])
         setF(67, .highshelf, 8000, 0.7071, cur[EnhDSP.SAIR])
+        setF(81, .highshelf, 400, 0.7071, cur[EnhDSP.SBODY])
+        setF(82, .peaking, 170, 0.7, cur[EnhDSP.BODY])
         setF(26, .highpass, cur[EnhDSP.EXHP], EnhDSP.BW, 0)
         let fc = cur[EnhDSP.BWEFC]
         setF(29, .highpass, fc / 2, EnhDSP.BW, 0); setF(30, .lowpass, fc, EnhDSP.BW, 0)
@@ -265,18 +286,33 @@ final class EnhDSP {
         return bq(73, ch, bq(72, ch, y))
     }
 
-    /** the desktop's kick clip: only the peaks of the lows (LP 150) are rounded off (knee 0.65) right before the limiter, so
-        the front of the kick stays and the limiter has less to pull down; voice and highs never touch it. → what to add */
+    /** the lows never take the whole room: their peaks (LP 150) are rounded off smoothly, and what that adds stays under 400 Hz;
+        voice and highs never touch the curve. → what to add */
     @inline(__always) private func kickClip(_ ch: Int, _ x: Double) -> Double {
-        let u: Double = max(-2, min(2, bq(66, ch, x)))
+        let u: Double = max(-3, min(3, bq(66, ch, x)))
         let a: Double = abs(u)
         var y = 0.0
-        if a > 0.65 {
-            let c: Double = 0.65 + 0.25 * tanh((a - 0.65) / 0.25)
-            y = (u < 0 ? a - c : c - a) * 0.5
+        if a > 0.55 {
+            let c: Double = 0.55 + 0.25 * tanh((a - 0.55) / 0.25)
+            y = u < 0 ? a - c : c - a
         }
         return bq(33, ch, y)
     }
+
+    /** the gain the lows alone would need so that this sample fits under the ceiling (1 = nothing, or the lows are not to blame) */
+    @inline(__always) private func lowNeed(_ x: Double, _ lo: Double) -> Double {
+        let a: Double = abs(x)
+        if a <= 0.966 || x * lo <= 0 { return 1 }
+        return min(1, max(0.05, 1 - (a - 0.966) / abs(lo)))
+    }
+
+    /** how far a hit stands over the music around it (dB) → its gain: up on the hit, a little down between the hits */
+    @inline(__always) private func hitGain(_ f: Double, _ s: Double, _ rise: Double, _ top: Double, _ fall: Double, _ low: Double) -> Double {
+        let d: Double = 8.686 * log((max(0, f) + 0.002) / (max(0, s) + 0.002))
+        return d > 0 ? min(top, max(0, d - 1) * rise * top) : max(-low, d * fall)
+    }
+    /** quick up, soft back: the gain must not tremble with the bass wave itself */
+    @inline(__always) private func hitGlide(_ y: Double, _ x: Double) -> Double { y + (x - y) * (x > y ? 0.1 : 0.005) }
 
     /** the de-esser's gain computer (desktop dsK curve): S band envelope − 0.6 × reference envelope → dB ≤ 0 */
     @inline(__always) private func dsCurve(_ d: Double) -> Double { -min(10, max(0, min(1, d)) * 140) }
@@ -317,7 +353,7 @@ final class EnhDSP {
                 dp += 1; if dp == L { dp = 0 }
             }
             wpos.pointee = w
-            red.pointee = 0
+            red.pointee = 0; work[0] = 0; work[1] = 0
             return
         }
         if !running {
@@ -327,14 +363,17 @@ final class EnhDSP {
             for h in hb1 { h.reset() }
             hallRun = false
             odl.update(repeating: 0, count: 8 * 256)
-            ldl.update(repeating: 0, count: 2 * EnhDSP.la); lp = 0; lim1.reset(); lim2.reset()
+            ldl.update(repeating: 0, count: 2 * EnhDSP.la); lp = 0
+            limLow.reset(); limHit.reset(); limEnd.reset()
+            for a in ap { a.reset() }
+            kickNow = 0; snapNow = 0
             for i in 0..<EnhDSP.nP { cur[i] = want[i] }
         }
         let tgt = enabled && byp.pointee < 0.5 ? 1.0 : 0.0
         let wStep = 1 / (max(0.01, fade.pointee) * sr)
         let LA = EnhDSP.la
         var w = wpos.pointee
-        var gSum = 0.0
+        var gSum = 0.0, lowSum = 0.0, workSum = 0.0
         let N = EnhDSP.ringN, LN = EnhDSP.layN, DN = EnhDSP.dropN
         var start = 0
         while start < frames {
@@ -348,6 +387,9 @@ final class EnhDSP {
             let punch = cur[EnhDSP.PUNCH], mk = cur[EnhDSP.MK], snap = cur[EnhDSP.SNAP], sMul = cur[EnhDSP.SMUL]
             let clean = cur[EnhDSP.CLEAN], lift = cur[EnhDSP.LIFT], airAmt = cur[EnhDSP.AIR]
             let warmG = cur[EnhDSP.WARM], silkG = cur[EnhDSP.SILK], guardAmt = cur[EnhDSP.GUARD], mudCut = cur[EnhDSP.MUDCUT]
+            let kUp = cur[EnhDSP.KUP], kDn = cur[EnhDSP.KDN], sUp = cur[EnhDSP.SUP], sDn = cur[EnhDSP.SDN], spread = cur[EnhDSP.SPREAD]
+            // Ultra / Max: 1 = the hits are opened up and the lows rounded off, 0 = Lite; it glides, so a mode change never clicks
+            let mix: Double = min(1, satG * 0.5)
             let hallOn = hallG > 1e-5 && hall.isReady
             if hallOn && !hallRun { hall.reset(); hallDl.update(repeating: 0, count: 2 * 4096); hallRun = true }
             if !hallOn { hallRun = false }
@@ -360,7 +402,11 @@ final class EnhDSP {
                 for f in 0..<15 { l = bq(f, 0, l); r = bq(f, 1, r) }
                 // M/S: M = (L+R)/2, S = (L−R)/2 → back: L = M+S, R = M−S; then the Max drop sub shelf on both channels
                 let mid = bq(17, 0, bq(16, 0, bq(15, 0, (l + r) * 0.5)))
-                let side = bq(67, 0, bq(20, 0, bq(19, 0, bq(18, 0, (l - r) * 0.5)))) * sDrop
+                let side0: Double = bq(67, 0, bq(20, 0, bq(19, 0, bq(18, 0, (l - r) * 0.5)))) * sDrop
+                // stereo fill: a time-smeared copy of the middle (350 Hz – 9 kHz) goes left and, turned over, right
+                var fill: Double = bq(80, 0, bq(79, 0, mid))
+                fill = ap[0].step(fill); fill = ap[1].step(fill); fill = ap[2].step(fill); fill = ap[3].step(fill)
+                let side: Double = bq(81, 0, side0) + fill * spread
                 var oL = bq(21, 0, mid + side), oR = bq(21, 1, mid - side)
                 // harmonic layers from the core
                 // a silent layer costs nothing (its gain ramps up from 0, so the skipped state never clicks)
@@ -387,7 +433,8 @@ final class EnhDSP {
                 let dv = (bq(39, 0, l) + bq(39, 1, r)) * 0.5
                 // detectors on the core (they run 4 ms ahead of the sound they move)
                 let k0L = min(abs(bq(51, 0, l)), 1), k0R = min(abs(bq(51, 1, r)), 1)
-                let kick = (bq(52, 0, k0L) + bq(52, 1, k0R) - bq(53, 0, k0L) - bq(53, 1, k0R)) * 0.5
+                let kF: Double = (bq(52, 0, k0L) + bq(52, 1, k0R)) * 0.5, kS: Double = (bq(53, 0, k0L) + bq(53, 1, k0R)) * 0.5
+                let kick: Double = kF - kS
                 let n0L = min(abs(bq(54, 0, l)), 1), n0R = min(abs(bq(54, 1, r)), 1)
                 let nF1: Double = (bq(55, 0, n0L) + bq(55, 1, n0R)) * 0.5, nS1: Double = (bq(56, 0, n0L) + bq(56, 1, n0R)) * 0.5
                 let sn: Double = nF1 - nS1
@@ -412,9 +459,16 @@ final class EnhDSP {
                     let quiet: Double = max(0, min(1, (0.015 - (nF1 + nS1) * 0.5) / 0.011))
                     let airDb: Double = up(0.2 * ref - sib, 110, 3) * airAmt - 4 * quiet * guardAmt
                     setF(49, .highshelf, 10500, 0.7071, airDb)
-                    let kickDb: Double = max(-1, min(3, kick * punch * 27)) * pMul
-                    setF(40, .lowshelf, 160, 0.7071, kickDb)
-                    setF(41, .highshelf, 2600, 0.7071, up(sn * snap, 130, 3) * sMul)
+                    var kickDb: Double = max(-1, min(3, kick * punch * 27)) * pMul
+                    var snapDb: Double = up(sn * snap, 130, 3) * sMul
+                    if mix > 0 {
+                        kickNow = hitGlide(kickNow, hitGain(kF, kS, 0.15, kUp, 0.5, kDn))
+                        snapNow = hitGlide(snapNow, hitGain(nF1, nS1, 0.12, sUp, 0.4, sDn))
+                        kickDb = kickDb * (1 - mix) + kickNow * mix
+                        snapDb = snapDb * (1 - mix) + snapNow * mix
+                    } else { kickNow = 0; snapNow = 0 }
+                    setF(40, .lowshelf, 160 + 10 * mix, 0.7071, kickDb)
+                    setF(41, .highshelf, 2600 - 600 * mix, 0.7071, snapDb)
                 }
                 let qL: Double = ldl[lp] + hiL, qR: Double = ldl[LA + lp] + hiR
                 ldl[lp] = tL; ldl[LA + lp] = tR
@@ -431,16 +485,21 @@ final class EnhDSP {
                     let (yl0, yr0) = hall.step(Float(pl0), Float(pr0))
                     hL = bq(45, 0, Double(yl0)) * hallG; hR = bq(45, 1, Double(yr0)) * hallG
                 }
-                oL = (tL + hL) * mk
-                oR = (tR + hR) * mk
-                if satG > 1e-5 { oL += kickClip(0, oL) * satG; oR += kickClip(1, oR) * satG }
-                // two-stage look-ahead peak limiter: first only the lows give way, then the rest of the peak
-                let g1 = lim1.step(oL, oR, low: true)
-                let loL = bq(50, 0, lim1.outL), loR = bq(50, 1, lim1.outR)
-                let mL = lim1.outL + loL * (g1 - 1), mR = lim1.outR + loR * (g1 - 1)
-                let g2 = lim2.step(mL, mR, low: false)
-                let yl = lim2.outL * g2, yr = lim2.outR * g2
-                gSum += g2
+                oL = bq(82, 0, (tL + hL) * mk)
+                oR = bq(82, 1, (tR + hR) * mk)
+                oL += kickClip(0, oL) * mix; oR += kickClip(1, oR) * mix
+                // look-ahead limiter, three stages: whatever the bass pushes over the top, the bass alone gives back …
+                let needL: Double = lowNeed(oL, bq(77, 0, oL)), needR: Double = lowNeed(oR, bq(77, 1, oR))
+                let g0: Double = limLow.step(oL, oR, key: 1 / min(needL, needR))
+                let aL: Double = limLow.outL, aR: Double = limLow.outR
+                let mL: Double = aL + bq(78, 0, aL) * (g0 - 1), mR: Double = aR + bq(78, 1, aR) * (g0 - 1)
+                // … a single hit is over in a few ms, so the music behind it stays loud, and the last stage catches the rest
+                let g1: Double = limHit.step(mL, mR, key: max(abs(mL), abs(mR)))
+                let nL: Double = limHit.outL * g1, nR: Double = limHit.outR * g1
+                let g2: Double = limEnd.step(nL, nR, key: max(abs(nL), abs(nR)))
+                let yl = limEnd.outL * g2, yr = limEnd.outR * g2
+                gSum += g2; lowSum += g0
+                workSum += g1 * g2 * (1 - 0.4 * (1 - g0))
                 dp += 1; if dp == L { dp = 0 }
                 // measurement rings
                 let k = w & (N - 1)
@@ -460,41 +519,46 @@ final class EnhDSP {
         // average reduction, like the desktop's analyser
         let now = 20 * log10(max(1e-3, gSum / Double(max(1, frames))))
         red.pointee += (now - red.pointee) * min(1, Double(frames) / (0.1 * sr))
+        let al: Double = 1 - exp(-Double(frames) / sr / 1.64), cnt = Double(max(1, frames))
+        work[0] += (20 * log10(max(1e-3, workSum / cnt)) - work[0]) * al
+        work[1] += (20 * log10(max(1e-3, lowSum / cnt)) - work[1]) * al
     }
 }
 
-/** One look-ahead stage: the highest sample of the next 256 is known before it plays, and exactly the gain that keeps it
- *  under the ceiling is held; nothing else is squashed. A 256-tap Hann window smooths the gain (desktop: limiter()). */
+/** One look-ahead stage: the highest key of the next H samples is known before it plays, and exactly the gain that keeps it
+ *  under the ceiling is held; nothing else is squashed. A Hann window of H taps smooths the gain. */
 final class EnhLimiter {
-    static let H = 256, R = 4096
+    static let R = 4096
+    private let H: Int, release: Double, ceiling: Double, floor: Double
     private let mx = (0..<12).map { _ in UnsafeMutablePointer<Double>.allocate(capacity: EnhLimiter.R) }
-    private let gain = UnsafeMutablePointer<Double>.allocate(capacity: 2 * EnhLimiter.H)
-    private let win = UnsafeMutablePointer<Double>.allocate(capacity: EnhLimiter.H)
-    private let dl = UnsafeMutablePointer<Double>.allocate(capacity: 2 * EnhLimiter.H)
+    private let gain: UnsafeMutablePointer<Double>, win: UnsafeMutablePointer<Double>, dl: UnsafeMutablePointer<Double>
     private var p = 0, q = 0
     private var fade = [Double](repeating: 1, count: 12)
     private(set) var outL = 0.0, outR = 0.0
 
-    init() {
-        let h = EnhLimiter.H
+    /** H: look-ahead (a power of two); floor: the least gain of this stage */
+    init(_ h: Int, release: Double, ceiling: Double, floor: Double) {
+        H = h; self.release = release; self.ceiling = ceiling; self.floor = floor
+        gain = .allocate(capacity: 2 * h); win = .allocate(capacity: h); dl = .allocate(capacity: 2 * h)
         for i in 0..<h { win[i] = (1 - cos(2 * Double.pi * (Double(i) + 0.5) / Double(h))) / Double(h) }
         for m in mx { m.initialize(repeating: 0, count: EnhLimiter.R) }
         gain.initialize(repeating: 0, count: 2 * h); dl.initialize(repeating: 0, count: 2 * h)
     }
     deinit { for m in mx { m.deallocate() }; gain.deallocate(); win.deallocate(); dl.deallocate() }
 
-    func prepare(_ sr: Double) { for k in 0..<12 { fade[k] = k < 10 ? 1 : exp(-Double(1 << k) / (0.1 * sr)) } }
+    /** the first steps hold the peak for the whole look-ahead, the longer ones fade (the release) */
+    func prepare(_ sr: Double) { for k in 0..<12 { fade[k] = (1 << k) < 4 * H ? 1 : exp(-Double(1 << k) / (release * sr)) } }
     func reset() {
         for m in mx { m.update(repeating: 0, count: EnhLimiter.R) }
-        gain.update(repeating: 0, count: 2 * EnhLimiter.H); dl.update(repeating: 0, count: 2 * EnhLimiter.H)
+        gain.update(repeating: 0, count: 2 * H); dl.update(repeating: 0, count: 2 * H)
         p = 0; q = 0; outL = 0; outR = 0
     }
 
-    /** → gain for the sample now at outL / outR (256 samples late) */
-    @inline(__always) func step(_ l: Double, _ r: Double, low: Bool) -> Double {
-        let H = EnhLimiter.H, M = EnhLimiter.R - 1
-        var m = max(abs(l), abs(r))
-        // running maximum: each step doubles the window, the last two fade (the release)
+    /** key: the level to keep under the ceiling → gain for the sample now at outL / outR (H samples late) */
+    @inline(__always) func step(_ l: Double, _ r: Double, key: Double) -> Double {
+        let M = EnhLimiter.R - 1
+        var m = key
+        // running maximum: each step doubles the window
         fade.withUnsafeBufferPointer { f in
             for k in 0..<12 {
                 let b = mx[k]
@@ -503,8 +567,8 @@ final class EnhLimiter {
             }
         }
         p = (p + 1) & M
-        let d = min(1, 0.966 / max(1e-6, m))
-        gain[q] = (d >= 1 ? 1 : low ? max(0.4, pow(d, 1.2)) : d) - 1; gain[q + H] = gain[q]
+        let d = min(1, ceiling / max(1e-6, m))
+        gain[q] = max(floor, d) - 1; gain[q + H] = gain[q]
         var s = 0.0
         // the window is symmetric, so its direction does not matter
         vDSP_dotprD(gain + q + 1 - (q == H - 1 ? H : 0), 1, win, 1, &s, vDSP_Length(H))
@@ -512,6 +576,22 @@ final class EnhLimiter {
         dl[q] = l; dl[H + q] = r
         q = (q + 1) & (H - 1)
         return 1 + s
+    }
+}
+
+/** Schroeder all-pass: every frequency stays as loud as it was, only its timing moves */
+final class EnhAllpass {
+    private let n: Int, g: Double
+    private let b: UnsafeMutablePointer<Double>
+    private var i = 0
+    init(_ n: Int, _ g: Double) { self.n = n; self.g = g; b = .allocate(capacity: n); b.initialize(repeating: 0, count: n) }
+    deinit { b.deallocate() }
+    func reset() { b.update(repeating: 0, count: n); i = 0 }
+    @inline(__always) func step(_ x: Double) -> Double {
+        let y: Double = b[i] - g * x
+        b[i] = x + g * y
+        i += 1; if i == n { i = 0 }
+        return y
     }
 }
 
@@ -588,8 +668,10 @@ final class EnhanceBrain {
     private var mk = [1.0, 1.0], mkEst = [0.0, 0.0], mkN = [0, 0], tickN = [0, 0]
     private var lt: [[Double]?] = [nil, nil]
     private var lastW = [0, 0]
-    /** Max: how much room the song leaves for sub and punch; how far the file itself goes over full scale */
-    private var room = [1.0, 1.0], pkMax = [1.0, 1.0]
+    /** iPhone chain, per deck: level taken back when the limiter works too hard; how much extra bass fits (0–1) and what is really added;
+        how much louder the bass is than the middle (dB) and how alike left and right are, both smoothed */
+    private var ease = [1.0, 1.0], give = [0.7, 0.7], lows = [0.5, 0.5]
+    private var dom: [Double?] = [nil, nil], alike: [Double?] = [nil, nil]
     /** song memory: the settled analysis (JSON) of the last 300 songs, so a known song is enhanced from its first second */
     private var memory = UserDefaults.standard.dictionary(forKey: "enhSongs1") as? [String: String] ?? [:]
     private var memOrder = UserDefaults.standard.stringArray(forKey: "enhSongs1Order") ?? []
@@ -744,7 +826,8 @@ final class EnhanceBrain {
 
     /** the desktop's enhNewSong: the untouched song (fade 60 ms) until the engine has decided, loudness match back to 1 */
     private func newSong(_ n: Int) {
-        song[n] += 1; mkEst[n] = 0; mkN[n] = 0; tickN[n] = 0; lt[n] = nil; mk[n] = 1; dropL[n] = -100; dropNow[n] = 0; room[n] = 1; pkMax[n] = 1; savedAt[n] = 0
+        song[n] += 1; mkEst[n] = 0; mkN[n] = 0; tickN[n] = 0; lt[n] = nil; mk[n] = 1; dropL[n] = -100; dropNow[n] = 0; savedAt[n] = 0
+        ease[n] = 1; give[n] = 0.7; lows[n] = 0.5; dom[n] = nil; alike[n] = nil
         if let m = memory[ids[n]] { _ = js?.objectForKeyedSubscript("seed")?.call(withArguments: [n, song[n], m]) }
         bypass[n] = true
         guard n < dsps.count else { return }
@@ -861,20 +944,22 @@ final class EnhanceBrain {
         }
         // loudness match on the same 400 ms block before and after (only blocks above −50 LUFS count)
         if pre.ms > 1e-5 && post.ms > 1e-9 {
-            // no make-up gain against the limiter while it works; Max a touch louder (+0.5 dB); a file over full scale
-            // itself is matched to what fits
-            let rd = d.red.pointee
-            room[n] = rd < -1.2 ? max(0.15, room[n] * 0.85) : rd > -0.5 ? min(1, room[n] + 0.02) : room[n]
-            pkMax[n] = max(1, pre.pk, pkMax[n] * 0.995)
-            let ratio = (pre.ms / post.ms).squareRoot() / pkMax[n] * pow(10, 0.5 * dropAmt[n] / 20)
-            let hi = rd < -0.9 - 0.2 * dropAmt[n] ? 0.96 : rd < -0.4 - 0.2 * dropAmt[n] ? 1.0 : 1.25
-            let want = mk[n] * max(0.8, min(hi, ratio))
+            // the hits need air above the music: while the limiter works more than half a dB, the level gives way instead of the hits
+            // (slowly, at most 1.7 dB; a file that is nothing but wall, up to 5 dB)
+            let rd = d.work[0], e0 = ease[n]
+            let step: Double = rd < -2.2 ? 0.98 : e0 < 0.82 ? (rd > -1.7 ? 1.01 : 1) : rd < -0.5 ? 0.99 : rd > -0.35 ? 1.004 : 1
+            ease[n] = max(rd < -2.2 || e0 < 0.82 ? 0.55 : 0.82, min(1, e0 * step))
+            // more bass must not push the voice down: where the middle sank further than the loudness says, half of it comes back
+            let mid0: Double = pre.bark[4..<19].reduce(1e-12, +), mid1: Double = post.bark[4..<19].reduce(1e-12, +)
+            let loud: Double = 10 * log10(pre.ms / post.ms), sunk: Double = 10 * log10(mid0 / mid1) - loud
+            let back: Double = pow(10, 0.5 * max(0, min(4, sunk)) / 20)
+            let ratio: Double = (pre.ms / post.ms).squareRoot() * back * ease[n]
+            let want = mk[n] * max(0.8, min(1.2, ratio))
             mkN[n] += 1
             mkEst[n] = mkEst[n] != 0 ? mkEst[n] + (want - mkEst[n]) * (mkN[n] < 6 ? 0.5 : 0.15) : want
-            let tpMax = max(1.06, pre.tp * 1.02)
-            if post.tp > tpMax { mkEst[n] = min(mkEst[n], mk[n] * max(0.85, tpMax / post.tp)) }
-            let m = max(0.5, min(1.6, mkEst[n]))
-            if abs(m - mk[n]) > 0.002 { mk[n] = m; d.tau[EnhDSP.MK] = 0.3; d.want[EnhDSP.MK] = m }
+            let m = max(0.3, min(1.6, mkEst[n]))
+            if abs(m - mk[n]) > 0.002 { mk[n] = m; d.tau[EnhDSP.MK] = 0.3 }
+            d.want[EnhDSP.MK] = m
         }
         func sd(_ s: Side) -> [String: Any] {
             ["bark": s.bark, "ms": s.ms, "raw": s.raw, "pk": s.pk, "tp": s.tp, "corr": s.corr, "corrLo": s.corrLo, "sm": s.sm, "smH": s.smH, "clip": s.clip]
@@ -894,6 +979,7 @@ final class EnhanceBrain {
               let obj = (try? JSONSerialization.jsonObject(with: Data(out.utf8))) as? [String: Any],
               let p = obj["p"] as? [String: Any] else { return }
         apply(p, to: d, n)
+        openUp(p, to: d, n, bark: pre.bark, corr: pre.corr)
         func dbl(_ k: String) -> Double { (obj[k] as? NSNumber)?.doubleValue ?? 0 }
         let ready = obj["ready"] as? Bool ?? false
         let c = dbl("c"), b = (obj["b"] as? NSNumber)?.doubleValue ?? 1
@@ -975,13 +1061,51 @@ final class EnhanceBrain {
         set(EnhDSP.CLEAN, cl, 0.5); set(EnhDSP.MUDCUT, rich ? cl * 0.5 : cl, 0.5)
         set(EnhDSP.LIFT, num(p["lift"], 0, 1, 0) * (1 - 0.6 * s), 0.5); set(EnhDSP.AIR, num(p["air"], 0, 1.7, 0), 0.5)
         set(EnhDSP.DSAMT, 0.6 + 0.25 * s, 0.5)
-        set(EnhDSP.SATG, rich ? 2 : 0, 0.5) // kick clip on
+        set(EnhDSP.SATG, rich ? 2 : 0, 0.5) // the iPhone chain (open hits, rounded lows) on
         set(EnhDSP.HALLG, 0.07 * s, 0.8) // a hint of concert hall, more smeared the attacks
         dropAmt[n] = s
         dropSet(n)
         let f = p["focus"] as? [String: Any] ?? [:]
         set(EnhDSP.MID, num(f["mid"], 0, 3, 0), 0.06); set(EnhDSP.SPRES, num(f["side"], -1, 0, 0), 0.06)
         set(EnhDSP.MUD, num(f["mud"], -3.2, 0, 0), 0.06); set(EnhDSP.ESS, num(f["ess"], -1.8, 0, 0), 0.06)
+    }
+
+    /** iPhone chain, on top of the desktop's answer (Ultra and Max; Lite and a song left alone get none of it): fuller lows and body,
+        less thinning, brighter top, open hits, a wider picture. Scaled by the strength, Max twice as far as Ultra. */
+    private func openUp(_ p: [String: Any], to d: EnhDSP, _ n: Int, bark: [Double], corr: Double) {
+        let w = d.want
+        let rich = ((p["warm"] as? NSNumber)?.doubleValue ?? 0) > 0
+        let u: Double = rich && !bypass[n] && p["eq"] is [Any] ? 0.55 * strength + 0.45 * dropAmt[n] : 0
+        if u <= 0 {
+            for i in EnhDSP.KUP...EnhDSP.BODY { w[i] = 0 }
+            return
+        }
+        let cut: Double = 1 - 0.55 * min(1, u * 1.5)
+        let shine: Double = ((p["air"] as? NSNumber)?.doubleValue ?? 0) > 0 ? 1 : 0.6
+        for i in 0..<7 where w[i] < 0 { w[i] *= cut }
+        w[EnhDSP.MUD] *= cut; w[EnhDSP.MUDCUT] *= cut
+        // a song that is nearly all bass already gets none on top, or its voices would sink; nor one whose bass the limiter must hold
+        let bass: Double = bark[0..<3].reduce(1e-12, +), rest: Double = bark[4..<21].reduce(1e-12, +)
+        let dm: Double = 10 * log10(bass / rest), dm0: Double = dom[n] ?? dm
+        let dmNow: Double = dm0 + (dm - dm0) * 0.08
+        dom[n] = dmNow
+        let lw = d.work[1]
+        give[n] = max(0, min(1, give[n] + (lw < -2.5 ? -0.05 : lw > -2.38 ? 0.02 : 0)))
+        let lo: Double = give[n] * max(0.1, min(1, (10 - dmNow) / 7))
+        lows[n] = lo
+        if w[0] > 0 { w[0] *= lo }
+        if w[1] > 0 { w[1] *= lo }
+        w[0] += 1.6 * u * lo; w[1] += 0.8 * u * lo
+        w[3] += u; w[4] += 2 * u; w[5] += 2 * u
+        w[8] += 1.7 * u * shine; w[9] += 3.2 * u * shine
+        w[EnhDSP.BODY] = 3 * u * (0.4 + 0.6 * lo)
+        w[EnhDSP.KUP] = 6 * u; w[EnhDSP.KDN] = 5 * u
+        w[EnhDSP.SUP] = 6 * u; w[EnhDSP.SDN] = 2 * u
+        w[EnhDSP.SBODY] = 1.6 * u
+        // a nearly mono song takes the whole fill, one that is wide already only a quarter
+        let c0: Double = alike[n] ?? corr, c1: Double = c0 + (corr - c0) * 0.1
+        alike[n] = c1
+        w[EnhDSP.SPREAD] = 0.24 * u * max(0.25, min(1, (c1 - 0.5) / 0.35))
     }
 
     /** the desktop's resonance detection itself (preload.cjs enhRes, run in JavaScriptCore) */
@@ -1035,9 +1159,9 @@ final class EnhanceBrain {
     /** steady Max sub (up to +0.4 dB) plus up to +1.5 dB, 1.5× side and a little more punch on a drop */
     private func dropSet(_ n: Int) {
         let d = dsps[n], ma = dropAmt[n], x = dropNow[n] * ma
-        d.tau[EnhDSP.DROPLO] = 0.05; d.want[EnhDSP.DROPLO] = (0.4 * ma + 1.5 * x) * room[n]
+        d.tau[EnhDSP.DROPLO] = 0.05; d.want[EnhDSP.DROPLO] = (0.4 * ma + 1.5 * x) * lows[n]
         d.tau[EnhDSP.SDROP] = 0.05; d.want[EnhDSP.SDROP] = 1 + 0.5 * x
-        let pa = min(0.8, punchBase[n] * (1 + 0.75 * x) + 0.15 * x) * room[n]
+        let pa = min(0.8, punchBase[n] * (1 + 0.75 * x) + 0.15 * x)
         d.tau[EnhDSP.PUNCH] = 0.05; d.want[EnhDSP.PUNCH] = pa
     }
 
