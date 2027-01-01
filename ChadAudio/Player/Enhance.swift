@@ -111,6 +111,12 @@ final class EnhDSP {
     let on = UnsafeMutablePointer<Double>.allocate(capacity: 1)
     /** 1 = bypass: the engine found nothing to do (or is still analysing) – the untouched song plays, the chain still measures */
     let byp = UnsafeMutablePointer<Double>.allocate(capacity: 1)
+    /** 1 = the finger rests on the picture of the panel: every deck plays the untouched song, the chain keeps running (A/B) */
+    static let cmp: UnsafeMutablePointer<Double> = {
+        let p = UnsafeMutablePointer<Double>.allocate(capacity: 1)
+        p.initialize(to: 0)
+        return p
+    }()
     /** length of the next dry/wet crossfade (s): on/off 0.08, bypass 0.12, new song 0.06 like the desktop */
     let fade = UnsafeMutablePointer<Double>.allocate(capacity: 1)
     /** playback rate when the pitch moves with it (Slowed / Nightcore): the focus filters move with the pitch */
@@ -375,8 +381,9 @@ final class EnhDSP {
             kickNow = 0; snapNow = 0; duckTo = 1; duckNow = 1
             for i in 0..<EnhDSP.nP { cur[i] = want[i] }
         }
-        let tgt = enabled && byp.pointee < 0.5 ? 1.0 : 0.0
-        let wStep = 1 / (max(0.01, fade.pointee) * sr)
+        let held = EnhDSP.cmp.pointee > 0.5
+        let tgt = enabled && byp.pointee < 0.5 && !held ? 1.0 : 0.0
+        let wStep = 1 / (max(0.01, held ? 0.05 : fade.pointee) * sr)
         let LA = EnhDSP.la
         var w = wpos.pointee
         var gSum = 0.0, lowSum = 0.0, workSum = 0.0

@@ -158,8 +158,7 @@ struct EnhancePanel: View {
             if on {
                 let r = live.report
                 let ready = r?.ready ?? false
-                DotCloud(fill: ready ? Double(max(r?.stab ?? 0, 12)) / 100 : 0.08, song: store.current?.id ?? "", a: store.glowRGB.a, b: store.glowRGB.b)
-                    .frame(height: 128)
+                EnhCompare(fill: ready ? Double(max(r?.stab ?? 0, 12)) / 100 : 0.08)
                 HStack {
                     Text(ready ? L("Stabilität") : L("Hört zu …"))
                     Spacer()
@@ -179,4 +178,48 @@ struct EnhancePanel: View {
         .onChange(of: store.settings.enhance) { _, v in live.wantLive(v) }
     }
 
+}
+
+/** the dot picture as an A/B button: while the finger rests on it the untouched song plays, letting go brings Enhance back */
+struct EnhCompare: View {
+    @EnvironmentObject var store: AppStore
+    var fill: Double
+    /** falls back to false by itself when the system takes the touch away (call, control center) */
+    @GestureState private var held = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        VStack(spacing: 6) {
+            ZStack {
+                DotCloud(fill: fill, song: store.current?.id ?? "", a: store.glowRGB.a, b: store.glowRGB.b)
+                    .opacity(held ? 0.2 : 1)
+                VStack(spacing: 3) {
+                    Text(L("AI Enhance aus")).font(.stage(19)).foregroundStyle(.white)
+                    Text(L("Du hörst das Original")).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.8))
+                }
+                .opacity(held ? 1 : 0)
+                .scaleEffect(held ? 1 : 0.9)
+            }
+            .frame(height: 128)
+            .frame(maxWidth: .infinity)
+            .background(shape.fill(Color.white.opacity(held ? 0.16 : 0)))
+            .overlay(shape.strokeBorder(Color.white.opacity(held ? 0.7 : 0), lineWidth: 1.5))
+            .shadow(color: store.accentInk.opacity(held ? 0.7 : 0), radius: 14)
+            .scaleEffect(held ? 0.98 : 1)
+            .contentShape(shape)
+            .gesture(DragGesture(minimumDistance: 0).updating($held) { _, s, _ in s = true })
+            Text(held ? L("Loslassen: AI Enhance wieder an") : L("Gedrückt halten: ohne AI Enhance hören"))
+                .font(.system(size: 11, weight: .medium)).foregroundStyle(DS.C.text3)
+                .frame(maxWidth: .infinity)
+        }
+        .animation(.easeOut(duration: 0.15), value: held)
+        .onChange(of: held) { _, v in
+            EnhDSP.cmp.pointee = v ? 1 : 0
+            Haptics.tap()
+        }
+        .onDisappear { EnhDSP.cmp.pointee = 0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L("Gedrückt halten: ohne AI Enhance hören"))
+        .accessibilityAddTraits(.allowsDirectInteraction)
+    }
 }
