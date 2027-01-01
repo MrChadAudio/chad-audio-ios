@@ -84,8 +84,6 @@ enum FxKey: Hashable { case gain, cut, lo, mid, hi, vox, rev, rate, bridge, nudg
 final class Deck {
     let n: Int
     let player = AVAudioPlayerNode()
-    /** the drop builds of AI Enhance Max (DropFx.swift), mixed to the song before everything else */
-    let fxPlayer = AVAudioPlayerNode()
     let pmix = AVAudioMixerNode()
     let vari = AVAudioUnitVarispeed()
     let tp = AVAudioUnitTimePitch()
@@ -372,8 +370,6 @@ final class LocalEngine {
     /** AI Enhance on / off, Lite or Ultra, strength 0…1 */
     func setEnhance(on: Bool, ultra: Bool, max: Bool, strength: Double) {
         enhBrain.configure(on: on, ultra: ultra, max: max, strength: strength)
-        dropsOn = on && ultra && max
-        dropsHeavy = strength >= 0.75
         if !on { store?.enhLock = nil; EnhanceLive.shared.report = nil; EnhanceLive.shared.spec = nil }
         updateSmart()
     }
@@ -388,10 +384,9 @@ final class LocalEngine {
         riser3 = Riser3(format: AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!)
         engine.attach(bus)
         for d in decks {
-            for node in [d.player, d.fxPlayer, d.pmix, d.vari, d.tp, d.eq, d.enh, d.dry, d.send, d.rev, d.wet, d.fader,
+            for node in [d.player, d.pmix, d.vari, d.tp, d.eq, d.enh, d.dry, d.send, d.rev, d.wet, d.fader,
                          d.ecIn, d.ecHP, d.ecDl, d.ecOut, d.rvIn, d.rvHP, d.rvHall, d.rvOut] as [AVAudioNode] { engine.attach(node) }
             engine.connect(d.player, to: d.pmix, fromBus: 0, toBus: 0, format: stdFormat)
-            engine.connect(d.fxPlayer, to: d.pmix, fromBus: 0, toBus: 1, format: stdFormat)
             engine.connect(d.pmix, to: d.vari, format: stdFormat)
             engine.connect(d.vari, to: d.tp, format: stdFormat)
             engine.connect(d.tp, to: d.eq, format: stdFormat)
@@ -600,7 +595,7 @@ final class LocalEngine {
     }
 
     private func guardPeaks() {
-        (hear.auAudioUnit as? HearUnit)?.dsp.guardOn.pointee = hearOn || riser.busy || tr3 != nil || dropNow != nil ? 1 : 0
+        (hear.auAudioUnit as? HearUnit)?.dsp.guardOn.pointee = hearOn || riser.busy || tr3 != nil ? 1 : 0
     }
 
     // MARK: lyrics game
@@ -705,9 +700,7 @@ final class LocalEngine {
         // so this works while the engine runs
         if d.fileFormat != f.processingFormat {
             engine.disconnectNodeOutput(d.player)
-            engine.disconnectNodeOutput(d.fxPlayer)
             engine.connect(d.player, to: d.pmix, fromBus: 0, toBus: 0, format: f.processingFormat)
-            engine.connect(d.fxPlayer, to: d.pmix, fromBus: 0, toBus: 1, format: f.processingFormat)
             d.fileFormat = f.processingFormat
         }
         d.file = f
@@ -739,7 +732,6 @@ final class LocalEngine {
     }
 
     private func stopDeck(_ d: Deck, keepPos: Bool = true) {
-        if dropNow?.deck == d.n { endDrop() }
         if keepPos { d.pausedPos = d.position }
         d.gen += 1 // stop() fires the completion handler – that call is ignored
         d.scheduled = false
@@ -794,70 +786,6 @@ final class LocalEngine {
         setPlaying(false)
     }
 
-    // MARK: drops (AI Enhance Max)
-
-    /** Max is on: soft rising noise and a light hit at the drops of the song, see DropFx.swift */
-    private var dropsOn = false
-    private var dropsHeavy = false
-    private var dropFx: DropFx?
-    private var dropAsked = ""
-    private var dropNow: (deck: Int, b: DropFx.Build)?
-
-    private func dropTick() {
-        let d = active
-        let enhanced: Bool = d.enhDSP.map { $0.on.pointee > 0.5 && $0.byp.pointee < 0.5 } ?? false
-        guard dropsOn, playing, tr == nil, tr3 == nil, let f = d.file, d.player.isPlaying, enhanced else {
-            if dropNow != nil { endDrop() }
-            return
-        }
-        let key = "\(d.trackId)|\(dropsHeavy)"
-        if dropAsked != key {
-            dropAsked = key
-            if dropNow != nil { endDrop() }
-            dropFx = nil
-            DropFx.make(d.trackId, file: f.url, heavy: dropsHeavy) { [weak self] fx in
-                MainActor.assumeIsolated {
-                    guard let self, self.dropAsked == "\(fx.id)|\(fx.heavy)" else { return }
-                    self.dropFx = fx
-                }
-            }
-        }
-        if let now = dropNow {
-            let pos = d.position
-            guard now.deck == d.n, pos < now.b.end, pos > now.b.start - 2 else { endDrop(); return }
-            // the lowest lows step back while it builds (high-pass up to 80 Hz, the voice stays) and are back a moment before the drop
-            let p: Double = (pos - now.b.start) / (now.b.drop - now.b.start)
-            let cut: Double = p > 0 && pos < now.b.drop - 0.035 ? 0.55 * pow(min(1, p), 1.3) : 0
-            if abs(d.v(.cut) - cut) > 1e-4 { d.set(.cut, cut) }
-            return
-        }
-        guard let fx = dropFx, fx.id == d.trackId else { return }
-        let pos = d.position
-        guard let b = fx.builds.first(where: { $0.start - pos > 0.12 && $0.start - pos < 1.2 }) else { return }
-        guard d.fxPlayer.isPlaying else { d.fxPlayer.play(); return } // its clock starts with the next render
-        // both players' clocks out of the same render: read the first one twice, nothing may have run in between
-        guard let a0 = d.player.lastRenderTime, let c = d.fxPlayer.lastRenderTime, let a1 = d.player.lastRenderTime,
-              a0.isSampleTimeValid, c.isSampleTimeValid, a0.sampleTime == a1.sampleTime,
-              !(a0.isHostTimeValid && c.isHostTimeValid) || a0.hostTime == c.hostTime,
-              let song = d.player.playerTime(forNodeTime: a0), let fxT = d.fxPlayer.playerTime(forNodeTime: c), song.sampleRate > 0 else { return }
-        let sr = b.sound.format.sampleRate
-        let wait: Double = b.start - (d.segStart + Double(song.sampleTime) / song.sampleRate)
-        guard wait > 0.05, abs(sr - fxT.sampleRate) < 1 else { return }
-        d.fxPlayer.scheduleBuffer(b.sound, at: AVAudioTime(sampleTime: fxT.sampleTime + AVAudioFramePosition((wait * sr).rounded()), atRate: sr), options: [], completionHandler: nil)
-        dropNow = (d.n, b)
-        guardPeaks()
-    }
-
-    /** the build is over, or something came in between (seek, pause, transition, Max switched off) */
-    private func endDrop() {
-        guard let now = dropNow else { return }
-        dropNow = nil
-        let d = decks[now.deck]
-        d.fxPlayer.stop()
-        d.set(.cut, 0)
-        guardPeaks()
-    }
-
     // MARK: ticker (50×/s: glides, transition timeline, beat lock, 8D; 10×/s: mix controller; 4×/s: position)
 
     /** 3.0 runs its score on a finer clock (4 ms) – the cut on the one must not wait for a 20 ms tick */
@@ -907,7 +835,6 @@ final class LocalEngine {
         }
         beatLock()
         beatLock3()
-        dropTick()
         if riser.busy {
             if !playing || !(store?.settings.riser ?? true) { riser.cancel() }
             riser.tick(now, dt)

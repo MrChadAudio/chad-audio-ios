@@ -703,7 +703,7 @@ final class EnhanceBrain {
     private var notchMax = [[Double]](repeating: [Double](repeating: 0, count: 5), count: 2)
     private var notchEx = [[Double]](repeating: [Double](repeating: 8, count: 5), count: 2)
     private var dropAmt = [0.0, 0.0]
-    private var dropS = [-100.0, -100.0], dropL = [-100.0, -100.0], dropNow = [0.0, 0.0]
+    private var dropS = [-100.0, -100.0], dropL = [-100.0, -100.0]
     private var fastW = [0, 0]
     private var fastTimer: DispatchSourceTimer?
     // scratch
@@ -846,7 +846,7 @@ final class EnhanceBrain {
 
     /** the desktop's enhNewSong: the untouched song (fade 60 ms) until the engine has decided, loudness match back to 1 */
     private func newSong(_ n: Int) {
-        song[n] += 1; mkEst[n] = 0; mkN[n] = 0; tickN[n] = 0; lt[n] = nil; mk[n] = 1; dropL[n] = -100; dropNow[n] = 0; savedAt[n] = 0
+        song[n] += 1; mkEst[n] = 0; mkN[n] = 0; tickN[n] = 0; lt[n] = nil; mk[n] = 1; dropL[n] = -100; savedAt[n] = 0
         ease[n] = 1; lows[n] = 1; kUpNow[n] = 0; liftNow[n] = 0; loudNow[n] = 0; stageNow[n] = 1; pkNow[n] = 1
         if let m = memory[ids[n]] { _ = js?.objectForKeyedSubscript("seed")?.call(withArguments: [n, song[n], m]) }
         bypass[n] = true
@@ -1122,7 +1122,7 @@ final class EnhanceBrain {
             // paused / stopped (nothing rendered for a while): the drop boost lets go, like the desktop's paused video
             let playing = now - fastMove[n] < 0.25
             if !moved {
-                if !playing && (dropNow[n] != 0 || stageNow[n] != 1) { dropNow[n] = 0; dropS[n] = dropL[n]; dropSet(n) }
+                if !playing && stageNow[n] != 1 { dropS[n] = dropL[n]; dropSet(n) }
                 continue
             }
             dropTick(n)
@@ -1130,10 +1130,10 @@ final class EnhanceBrain {
         }
     }
 
-    /** Ultra Max · drop boost: bass level over ~0.3 s against the last ~12 s */
+    /** Ultra Max · quiet parts: bass level over ~0.3 s against the last ~12 s */
     private func dropTick(_ n: Int) {
         if bypass[n] || !(kUpNow[n] > 0) {
-            if dropNow[n] != 0 || stageNow[n] != 1 { dropNow[n] = 0; dropS[n] = dropL[n]; dropSet(n) }
+            if stageNow[n] != 1 { dropS[n] = dropL[n]; dropSet(n) }
             return
         }
         let d = dsps[n], N = EnhDSP.dropN
@@ -1143,20 +1143,18 @@ final class EnhanceBrain {
         if dropL[n] < -90 { dropL[n] = db; dropS[n] = db }
         dropS[n] += (db - dropS[n]) * 0.16
         dropL[n] += (db - dropL[n]) * 0.004
-        let want = max(0, min(1, (dropS[n] - dropL[n] - 1.5) / 4))
-        dropNow[n] += (want - dropNow[n]) * (want > dropNow[n] ? 0.35 : 0.03)
         dropSet(n)
     }
 
-    /** steady Max sub (up to +0.4 dB) plus up to +1.5 dB, 1.5× side and a little more punch on a drop */
+    /** steady Max sub (up to +0.4 dB); nothing is added on a drop */
     private func dropSet(_ n: Int) {
-        let d = dsps[n], ma = dropAmt[n], x = dropNow[n] * ma
-        d.tau[EnhDSP.DROPLO] = 0.05; d.want[EnhDSP.DROPLO] = (0.4 * ma + 1.5 * x) * lows[n]
-        d.tau[EnhDSP.SDROP] = 0.05; d.want[EnhDSP.SDROP] = 1 + 0.5 * x
-        d.tau[EnhDSP.KUP] = 0.05; d.want[EnhDSP.KUP] = kUpNow[n] * (1 + 0.25 * x)
-        // the arc of a concert: a part without its bass (intro, break) steps back, and the drop that follows jumps out of it
+        let d = dsps[n], ma = dropAmt[n]
+        d.tau[EnhDSP.DROPLO] = 0.05; d.want[EnhDSP.DROPLO] = 0.4 * ma * lows[n]
+        d.tau[EnhDSP.SDROP] = 0.05; d.want[EnhDSP.SDROP] = 1
+        d.tau[EnhDSP.KUP] = 0.05; d.want[EnhDSP.KUP] = kUpNow[n]
+        // a part without its bass (intro, break) steps back a little
         let calm: Double = max(0, min(1, (dropL[n] - dropS[n] - 2) / 8))
-        let st: Double = pow(10, liftNow[n] * (0.3 * dropNow[n] - 0.75 * calm) / 20)
+        let st: Double = pow(10, -0.75 * liftNow[n] * calm / 20)
         d.tau[EnhDSP.STAGE] = st > stageNow[n] ? 0.04 : 0.6
         stageNow[n] = st; d.want[EnhDSP.STAGE] = st
     }
