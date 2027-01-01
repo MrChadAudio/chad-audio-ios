@@ -654,7 +654,7 @@ class Decider {
       body: r2(2.6 * u * (.4 + .6 * lo)), sBody: r2(1.8 * u),
       // a nearly mono song takes the whole fill, a wide one only a quarter, a phasey one nothing
       spread: r2(.22 * u * (this.corr < .2 ? 0 : clamp((this.corr - .5) / .35, .25, 1))),
-      hall: Math.round(.11 * u * u * 1000) / 1000, lift: r2(2 * u), loud: r2(.6 * u + .75 * u * u), lo: r2(lo),
+      hall: Math.round(.11 * u * u * 1000) / 1000, lift: r2(2 * u), loud: r2(1.4 * u + u * u), lo: r2(lo),
     };
   }
 
