@@ -1069,7 +1069,7 @@ final class EnhanceBrain {
         set(EnhDSP.CLEAN, cl, 0.5); set(EnhDSP.MUDCUT, rich ? cl * 0.5 : cl, 0.5)
         set(EnhDSP.LIFT, num(p["lift"], 0, 1, 0) * (1 - 0.6 * s), 0.5); set(EnhDSP.AIR, num(p["air"], 0, 1.7, 0), 0.5)
         set(EnhDSP.DSAMT, 0.6 + 0.25 * s, 0.5)
-        let clip: Double = max(0, min(1, (kUpNow[n] - 2) / 2))
+        let clip: Double = max(0, min(1, (kUpNow[n] - 0.5) / 2))
         set(EnhDSP.SATG, 2 * clip, 0.5) // the peaks of the lows are rounded off
         let room: Double = num(lv["hall"], 0, 0.25, 0)
         set(EnhDSP.HALLG, room > 0.004 ? room : 0, 0.8) // Lite: the hall does not run
