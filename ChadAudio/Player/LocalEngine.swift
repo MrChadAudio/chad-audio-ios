@@ -1599,7 +1599,7 @@ final class LocalEngine {
         let aId: String
         let bId: String
         /** the 4.0 setting this was planned with (nil = 3.0) */
-        var cold: String? = nil
+        var flow: String? = nil
         var plan: Mix3PlanResult?
         var failed = false
         var started = false
@@ -1619,8 +1619,9 @@ final class LocalEngine {
     /** true = 3.0 has this transition (planned, waiting or running); false = 2.0 takes it */
     private func check3(_ A: Deck, next nx: Track, urlB: URL, pos: Double, dur: Double) -> Bool {
         let rate = A.modeRate > 0 ? A.modeRate : 1
-        let cold: String? = store?.settings.transitionVersion == 4 ? store?.settings.transitionCold : nil
-        if p3 == nil || p3?.aId != A.trackId || p3?.bId != nx.id || p3?.cold != cold { p3 = P3(aId: A.trackId, bId: nx.id, cold: cold) }
+        let kind: String = store?.settings.transitionCold == "blend" ? "blend" : "mix" // "cut" of the first 4.0 = dynamic now
+        let flow: String? = store?.settings.transitionVersion == 4 ? kind : nil
+        if p3 == nil || p3?.aId != A.trackId || p3?.bId != nx.id || p3?.flow != flow { p3 = P3(aId: A.trackId, bId: nx.id, flow: flow) }
         guard let st = p3, !st.failed else { return false }
         var plan = st.plan
         if plan == nil {
@@ -1642,7 +1643,7 @@ final class LocalEngine {
             // never in the middle of a song (the planner itself prefers the last bars of A's music)
             guard pos >= dur * 0.35 else { return true }
             let minPos = max(pos, dur * 0.6 - 12 * rate)
-            guard let p = Mix3Planner.makePlan(a, b, Mix3Opts(posA: minPos, rate: rate, reverb: A.modeWet > 0.05, prep: 16, cold: cold)) else {
+            guard let p = Mix3Planner.makePlan(a, b, Mix3Opts(posA: minPos, rate: rate, reverb: A.modeWet > 0.05, prep: 16, flow: flow)) else {
                 NSLog("[mix3] no plan → 2.0")
                 p3?.failed = true
                 return false
@@ -1654,8 +1655,8 @@ final class LocalEngine {
         guard let p = plan else { return false }
         // B is loaded ~9 s before the one (plus its pickup)
         let startAt = p.c.exitT - (9 + max(0, -p.lead)) * rate
-        // a cold cut needs its whole build-up: jumped into the middle of it = plan again
-        let need = p.c.tech == .cold ? max(3, 2 - p.lead) : 3
+        // a handover needs its whole build-up: jumped into the middle of it = plan again
+        let need = p.c.tech == .melt ? max(3, 2 - p.lead) : 3
         if pos < startAt { return true }
         if pos < p.c.exitT - need * rate { arm3(p, next: nx, urlB: urlB); return true }
         // A is already past the plan (a seek): plan again from here
@@ -1709,13 +1710,10 @@ final class LocalEngine {
         // the cut's riser: rendered now, started on the device clock, its hall ducks on the one
         if store?.settings.riser ?? true, let r = p.events.first(where: { $0.msg.riser != nil }), let sec = r.msg.riser {
             riser3.arm(end: t0 + r.t + sec, sec: sec, lvl: max(0, min(0.6, r.msg.riserLvl ?? 0.2)))
-            // (a cold cut kills the riser and its hall on the one, see apply3)
-            if p.c.tech != .cold {
-                let one = r.t + sec
-                at3(one - 0.03) { [weak self] in self?.riser3.duck(0.75) }
-                at3(one - 0.015) { [weak self] in self?.riser3.duck(0.55) }
-                at3(one + 0.01) { [weak self] in self?.riser3.duck(0.35) }
-            }
+            let one = r.t + sec
+            at3(one - 0.03) { [weak self] in self?.riser3.duck(0.75) }
+            at3(one - 0.015) { [weak self] in self?.riser3.duck(0.55) }
+            at3(one + 0.01) { [weak self] in self?.riser3.duck(0.35) }
         }
         at3(p.lead) { [weak self] in
             self?.store?.mixStarted(bpm: p.bpmA, len: p.endT - p.lead + 1)
@@ -1751,7 +1749,6 @@ final class LocalEngine {
             if v > 0 { go(d, .trevOut, 1, 0) }
             go(d, .trev, max(0, min(1, v)), m.revSec ?? 0)
         }
-        if let v = m.kill { riser3.kill(); killTails(d, sec: v) }
         if let v = m.gain { go(d, .gain, max(0, v), m.gainSec ?? 0) }
         if let v = m.cut { go(d, .cut, LocalEngine.cut3(v), m.cutSec ?? 0) }
         let eq = m.eqSec ?? 0
@@ -1771,9 +1768,10 @@ final class LocalEngine {
 
     /** blend / handover: B stays on A's grid while both play (tiny nudges ≤ 2 %, like a DJ on the jog wheel) */
     private func beatLock3() {
-        guard let t = tr3, t.p.c.tech == .blend || t.p.c.tech == .vox else { return }
+        guard let t = tr3, t.p.c.tech == .blend || t.p.c.tech == .vox || t.p.c.matched else { return }
         let el = LocalEngine.now() - t.t0
-        guard el >= t.p.bIn, el < t.p.endT - 0.3 else { return }
+        let until: Double = t.p.c.tech == .melt ? 2 : t.p.endT - 0.3 // A is only an echo of itself after that
+        guard el >= t.p.bIn, el < until else { return }
         let A = decks[t.from], B = decks[t.to]
         guard let pa = A.rawPosition, let pb = B.rawPosition, pa < A.duration - 0.05 else { return }
         // audible seconds past the one on both decks; they should be equal

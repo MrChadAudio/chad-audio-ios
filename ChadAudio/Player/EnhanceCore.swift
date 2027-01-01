@@ -138,6 +138,8 @@ function loudnessRange(blocks          , perShort = 6)         {
                                                                          
              
               
+                                                                            
+               
                                                                                                               
                                         
   
@@ -190,8 +192,15 @@ function loudnessRange(blocks          , perShort = 6)         {
                    
                                                               
                                                                   
+                                                                                                          
+              
                    
   
+/** u: how far (Lite ~.25, Ultra ~.6, Max ~.9, Max at full strength 1.25). kUp/kDn, sUp/sDn: dB a kick / a snare or hat may
+ *  rise over the music and sink between the hits. body: 170 Hz, sBody: body of the sides (dB), spread: stereo fill,
+ *  hall: concert hall send, lift: how far quiet parts step back and drops jump (dB), loud: dB over the original,
+ *  lo: 0…1 how much more bass this song can take */
+                                                                                                                                                                                        
 const NEUTRAL         = { eq: EQ.map(() => 0), notch: [], bass: 0, ex: 0, exHp: 3000, bwe: 0, bweFc: 16000, width: 0, sideLowDb: 0, os: '2x', demask: 0, punch: 0, clean: 0, lift: 0, air: 0, warm: 0, silk: 0, sideAir: 0, bypass: true };
 
                                                                                            
@@ -261,6 +270,8 @@ class Decider {
           res        = [];
           devHist             = [];
           back = { eq: 1, layers: 1, width: 1, low: 1 };
+          dom = NaN; // bass against the rest (dB), slow
+          give = 1; // how much more bass the limiter still lets through
           p         = { ...NEUTRAL, eq: NEUTRAL.eq.slice() };
           last                   = null;
 
@@ -268,7 +279,7 @@ class Decider {
     this.n = 0; this.lt = null; this.ltPost = null; this.blocks = []; this.postBlocks = [];
     this.tpMax = 0; this.tpOutMax = 0; this.corr = 1; this.corrLo = 1; this.corrOut = 1; this.sm = -30; this.smH = -12;
     this.crest = 0; this.crestOut = 0; this.clips = 0; this.cutoff = 0; this.res = []; this.devHist = [];
-    this.back = { eq: 1, layers: 1, width: 1, low: 1 };
+    this.back = { eq: 1, layers: 1, width: 1, low: 1 }; this.dom = NaN; this.give = 1;
     this.p = { ...NEUTRAL, eq: NEUTRAL.eq.slice() };
     this.last = null;
   }
@@ -547,6 +558,11 @@ class Decider {
       p.sideAir = round(clamp(p.sideAir ?? 0, -6, Math.max(-6, room)));
     }
 
+    // ── the live layer: on every song, in every mode, also on a master that needs no repair ──
+    const u = this.stage(ultra ? (opt.boost ? 1.25 : .85) : .34, str, conf);
+    if (pristine && u > 0) { Object.assign(p, { ...NEUTRAL, os: p.os, exHp: p.exHp, bweFc: p.bweFc, bypass: false, eq: NEUTRAL.eq.slice() }); }
+    if (u > 0) this.openUp(p, m, u, !!opt.maxMode, { has, dev, bright, clipped, lossy });
+
     // no headroom left: the low boosts give way first, otherwise the limiter would take it from the whole song
     for (const i of [0, 1, 2]) if (p.eq[i] > 0) p.eq[i] = round(p.eq[i] * this.back.low);
 
@@ -555,11 +571,11 @@ class Decider {
     const eqActive = p.eq.some((g) => Math.abs(g) > 0.5);
     // Ultra / Max move the balance on purpose: only what goes beyond that contour counts as worse. Single peaks brake
     // gently, otherwise one loud kick in seven held the whole sound at a third of its strength
-    if (sec > 12 && eqActive && errPost > errPre + 0.15 + .6 * lux) this.back.eq = Math.max(0.3, this.back.eq * 0.9);
+    if (sec > 12 && eqActive && errPost > errPre + 0.15 + .6 * lux + .5 * u) this.back.eq = Math.max(0.3, this.back.eq * 0.9);
     else this.back.eq = Math.min(1, this.back.eq + 0.01);
     if (sec > 8 && (this.crestOut < this.crest - 2 || m.red < -2.5 || m.post.tp > Math.max(lux > 0 ? 1.04 : 1, m.pre.tp * 1.04))) this.back.layers = Math.max(0.2, this.back.layers * (lux > 0 ? .93 : .85));
     else this.back.layers = Math.min(1, this.back.layers + 0.01);
-    if (sec > 8 && p.width > 0 && (this.corrOut < 0.15 || this.corrOut < this.corr - 0.12)) this.back.width = Math.max(0, this.back.width * 0.8);
+    if (sec > 8 && p.width > 0 && (this.corrOut < 0.15 || this.corrOut < this.corr - .12 - .22 * u)) this.back.width = Math.max(0, this.back.width * 0.8);
     else this.back.width = Math.min(1, this.back.width + 0.01);
 
     if (m.red < -0.7) this.back.low = Math.max(0.15, this.back.low * 0.93);
@@ -598,9 +614,48 @@ class Decider {
     techs.push({ id: 'loud', name: 'Lautheitsabgleich + Peak-Schutz', amount: `${lg(m.mk * m.mk).toFixed(1)} dB · ${m.red.toFixed(1)} dB` });
 
     if (pristine || st === 0) techs.length = 0;
-    this.p = pristine || st === 0 ? { ...NEUTRAL, os: p.os, eq: NEUTRAL.eq.slice(), exHp: p.exHp, bweFc: p.bweFc } : p;
+    if (u > 0 && p.live) {
+      techs.push({ id: 'live', name: 'Live-Dynamik', amount: `Kick +${p.live.kUp.toFixed(1)} dB · Snare +${p.live.sUp.toFixed(1)} dB` });
+      if (p.live.hall > .01) techs.push({ id: 'hall', name: 'Konzert-Raum', amount: `${Math.round(p.live.hall * 1000) / 10} %` });
+    }
+    this.p = st === 0 ? { ...NEUTRAL, os: p.os, eq: NEUTRAL.eq.slice(), exHp: p.exHp, bweFc: p.bweFc } : p;
     this.last = this.makeReport(true, this.p, problems, techs, style, pre, post, conf, pristine, lI, lra, plr, errPre, errPost, m);
     return this.p;
+  }
+
+  /** the strength dial of the live layer: most of it is there early, so 60 % already sounds like the mode's name */
+          stage(top        , str        , conf        ) {
+    return str > 0 ? Math.round(top * Math.pow(str, .6) * Math.min(1, conf * 1.3) * 1000) / 1000 : 0;
+  }
+  /** opens a flat master: hits stand out again, more weight and body, a brighter top, a wider picture, a room around it */
+          openUp(p        , m      , u        , neural         , s                                                                                      ) {
+    const r2 = (x        ) => Math.round(x * 100) / 100;
+    if (neural) { // the restored song is mixed already: only its hits are opened
+      p.live = { u, kUp: r2(3 * u), kDn: r2(2 * u), sUp: r2(3 * u), sDn: r2(u), body: 0, sBody: 0, spread: 0, hall: 0, lift: 0, loud: 0, lo: 0 };
+      return;
+    }
+    // a song that is nearly all bass gets none on top (its voices would sink), nor one whose bass the limiter must hold
+    let bass = 1e-12, rest = 1e-12;
+    for (let i = 0; i < NB; i++) { if (i < 3) bass += m.pre.bark[i]; else if (i > 3 && i < 21) rest += m.pre.bark[i]; }
+    const dm = lg(bass / rest);
+    this.dom = Number.isFinite(this.dom) ? this.dom + (dm - this.dom) * .08 : lg(this.lt .slice(0, 3).reduce((a, b) => a + b, 1e-12) / this.lt .slice(4, 21).reduce((a, b) => a + b, 1e-12));
+    const lw = m.low ?? 0;
+    this.give = clamp(this.give + (lw < -2.2 ? -.05 : lw > -1.9 ? .02 : 0), 0, 1);
+    const lo = this.give * clamp((10 - this.dom) / 7, .1, 1);
+    const shine = (s.bright ? .35 : 1) * (s.lossy ? 0 : 1);
+    const cut = 1 - .55 * Math.min(1, u * 1.5); // repairs that thin the sound out step back
+    for (let i = 0; i < 7; i++) if (p.eq[i] < 0) p.eq[i] *= cut;
+    if (p.focus) p.focus.mud = r2(p.focus.mud * cut);
+    for (const i of [0, 1]) if (p.eq[i] > 0) p.eq[i] *= lo;
+    const add = [1.6 * lo, .8 * lo, 0, .8, 1.5, 1.6, .7 * shine, .3 * shine, 1.4 * shine, 2.6 * shine];
+    p.eq = p.eq.map((g, i) => Math.round((s.has[i] ? g + add[i] * u * (i > 1 ? clamp(1 - g / 3, .15, 1) : 1) : g) * 10) / 10);
+    p.live = {
+      u, kUp: r2(7 * u), kDn: r2(3 * u), sUp: r2(7 * u), sDn: r2(2.2 * u),
+      body: r2(2.6 * u * (.4 + .6 * lo)), sBody: r2(1.8 * u),
+      // a nearly mono song takes the whole fill, a wide one only a quarter, a phasey one nothing
+      spread: r2(.22 * u * (this.corr < .2 ? 0 : clamp((this.corr - .5) / .35, .25, 1))),
+      hall: Math.round(.11 * u * u * 1000) / 1000, lift: r2(2 * u), loud: r2(1.1 * u * u), lo: r2(lo),
+    };
   }
 
           makeReport(

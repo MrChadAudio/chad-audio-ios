@@ -5,8 +5,8 @@ struct Fix: Codable {
     struct Case: Codable {
         var i: Int, j: Int
         var posA: Double, rate: Double, reverb: Bool, prep: Double
-        var cold: String, tech: String
-        var num: [Double], cold4: [Double]
+        var flow: String, tech: String
+        var num: [Double], ev: [Double]
     }
     var songs: [SongMap]
     var cases: [Case]
@@ -17,19 +17,25 @@ struct Fix: Codable {
         let f = try JSONDecoder().decode(Fix.self, from: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1])))
         var bad = 0, count: [String: Int] = [:]
         for (n, c) in f.cases.enumerated() {
-            let o = Mix3Opts(posA: c.posA, rate: c.rate, reverb: c.reverb, prep: c.prep, cold: c.cold)
+            let o = Mix3Opts(posA: c.posA, rate: c.rate, reverb: c.reverb, prep: c.prep, flow: c.flow)
             let p = Mix3Planner.makePlan(f.songs[c.i], f.songs[c.j], o)
             let tech = p?.c.tech.rawValue ?? ""
-            count[c.cold + ":" + tech, default: 0] += 1
+            count[c.flow + ":" + tech, default: 0] += 1
             var num: [Double] = [], ev: [Double] = []
             if let p {
-                num = [Double(p.c.ka), Double(p.c.kb), Double(p.c.bars), p.c.gainB, p.bIn, p.lead, p.commitT, p.endT, p.rateB]
-                if p.c.tech == .cold { ev = p.events.map { $0.t } }
+                num = [Double(p.c.ka), Double(p.c.kb), Double(p.c.bars), Double(p.c.swap), p.c.mul, p.c.gainB, p.bIn, p.lead, p.commitT, p.endT, p.rateB]
+                if p.c.tech == .melt {
+                    for e in p.events where e.msg.riser == nil {
+                        let m = e.msg
+                        ev.append(e.t)
+                        for v in [m.gain, m.gainSec, m.lo, m.cut, m.vocal, m.echoOut, m.rev] { ev.append(v ?? -1) }
+                    }
+                }
             }
             func same(_ a: [Double], _ b: [Double]) -> Bool { a.count == b.count && !zip(a, b).contains { abs($0 - $1) > 0.0001 } }
-            if tech != c.tech || !same(num, c.num) || !same(ev, c.cold4) {
+            if tech != c.tech || !same(num, c.num) || !same(ev, c.ev) {
                 bad += 1
-                if bad <= 12 { print("ANDERS \(n) \(c.cold) pc \(c.tech) \(c.num) \(c.cold4) ios \(tech) \(num) \(ev)") }
+                if bad <= 12 { print("ANDERS \(n) \(c.flow) pc \(c.tech) \(c.num) \(c.ev) ios \(tech) \(num) \(ev)") }
             }
         }
         // 3.0 must still be 3.0

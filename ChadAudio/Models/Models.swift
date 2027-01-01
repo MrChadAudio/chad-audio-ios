@@ -136,9 +136,9 @@ struct Settings: Codable, Equatable {
     var bgReact: Double = 50
     /** Pro: AI transition between downloaded songs (tempo matched, on the beat – like the desktop) */
     var aiTransition: Bool = true
-    /** Pro: which AI transition runs – 2 (strategy mix), 3 (song maps: phrase blend, filter blend, vocal handover) or 4 (3 with cold cuts) */
+    /** Pro: which AI transition runs – 2 (strategy mix), 3 (song maps: phrase blend, filter blend, vocal handover) or 4 (3 with flowing handovers) */
     var transitionVersion: Int = 4
-    /** 4.0: "mix" (cold cuts where a blend would get muddy), "blend" or "cut" */
+    /** 4.0: "mix" (dynamic: blend or flowing handover) or "blend" ("cut" of the first 4.0 counts as "mix") */
     var transitionCold: String = "mix"
     /** 4.0 was offered once: who was on 3.0 moved up */
     var tv4: Bool = true

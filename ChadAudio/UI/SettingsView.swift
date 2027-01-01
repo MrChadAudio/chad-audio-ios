@@ -267,6 +267,11 @@ private struct SoundSettings: View {
         return "\(l) % · " + (l >= 85 ? L("Stabil") : l >= 50 ? L("Läuft an") : L("Unsicher"))
     }
 
+    /** dynamic or blends only; the "cut" of the first 4.0 shows as dynamic */
+    private var kind: Binding<String> {
+        Binding(get: { store.settings.transitionCold == "blend" ? "blend" : "mix" }, set: { store.settings.transitionCold = $0 })
+    }
+
     var body: some View {
         Section {
             SettingSwitch(L("KI-Übergang"), $store.settings.aiTransition)
@@ -279,10 +284,9 @@ private struct SoundSettings: View {
                 .pickerStyle(.segmented)
                 .onChange(of: store.settings.transitionVersion) { _, _ in Haptics.select() }
                 if store.settings.transitionVersion == 4 {
-                    Picker(L("Art der Übergänge"), selection: $store.settings.transitionCold) {
-                        Text(L("Gemischt")).tag("mix")
+                    Picker(L("Art der Übergänge"), selection: kind) {
+                        Text(L("Dynamisch")).tag("mix")
                         Text(L("Nur Blends")).tag("blend")
-                        Text(L("Nur Schnitte")).tag("cut")
                     }
                     .pickerStyle(.segmented)
                     .onChange(of: store.settings.transitionCold) { _, _ in Haptics.select() }
@@ -290,7 +294,7 @@ private struct SoundSettings: View {
             }
         } footer: {
             if store.settings.transitionVersion == 4 {
-                Text(L("Transition 4.0: plant wie 3.0, macht aber auch kalte Schnitte. Der alte Song geht in Delay und Hall, ein Riser zieht hoch, dann ist auf die Eins alles weg und der neue Song läuft sofort ab der Stelle, an der er sonst erst nach dem langen Blend allein wäre.") + " " + L("Gemischt: Passen beide Songs gut zusammen, wird geblendet, sonst kommt der kalte Schnitt. Oder immer nur das eine."))
+                Text(L("Jeder Übergang fließt: Der neue Song kommt unter dem alten hoch, auf die Eins wechselt der Bass, und der alte klingt in Echo und Hall weich aus. Keine harten Schnitte.") + " " + L("Dynamisch: Passen beide Songs gut zusammen, kommt ein langer Blend, sonst eine kurze, fließende Übergabe. Oder immer nur Blends."))
             } else if store.settings.transitionVersion == 3 {
                 Text(L("Transition 3.0 wie am PC: vermisst jeden Song (Takt, Downbeat, Phrasen, Gesang, Tonart) und wählt Phrasen-Blend mit Bass-Tausch, Schnitt auf die Eins mit Riser und Hall-/Delay-Fahne, Echo-Out oder Gesangs-Übergabe."))
             } else {

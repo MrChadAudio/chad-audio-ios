@@ -6,8 +6,8 @@ on:
     paths: ['Preview/eng/**', 'ChadAudio/Player/**', '.github/workflows/engine.yml']
 jobs:
   bench:
-    runs-on: bitrise-runner-Chadaudio
-    timeout-minutes: 6
+    runs-on: macos-15
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - run: |
