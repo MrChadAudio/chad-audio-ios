@@ -573,8 +573,9 @@ enum Mix3Planner {
             if let n = [16.0, 8, 4].first(where: { $0 * beatA <= min(9, W + 0.01) }) {
                 A(-n * beatA, Mix3Msg(riser: n * beatA, riserLvl: under(13, 0.15) * (o.reverb ? 0.8 : 1)))
             }
-            // the last beat of A goes into a dotted echo, its bass leaves over that beat
-            A(-beatA, Mix3Msg(lo: KILL, eqSec: beatA * 0.8, echoTime: echoT, echoFb: 0.5, echoOut: under(9, 0.5) * wet, echoOutSec: 0.05, echo: 0.6, echoSec: beatA / 2))
+            // the last beat of A goes into a dotted echo; its bass leaves right before B's comes: never two basslines, but no gap either
+            A(-beatA * 0.4, Mix3Msg(lo: KILL, eqSec: beatA * 0.38))
+            A(-beatA, Mix3Msg(echoTime: echoT, echoFb: 0.5, echoOut: under(9, 0.5) * wet, echoOutSec: 0.05, echo: 0.6, echoSec: beatA / 2))
             // the one: B opens (bass, full range, full level) while A goes on sounding behind it
             if gB > g { B(-beatA / 2, Mix3Msg(gain: g, gainSec: beatA / 2 - 0.07)) }
             B(-0.06, Mix3Msg(gain: g, gainSec: beatA / 2, lo: 0, eqSec: 0.1, vocal: 1, stemSec: 0.1, cut: 0, cutSec: 0.1))
