@@ -9,8 +9,8 @@ on:
 
 jobs:
   build:
-    # Bitrise Build Hub: the job runs on Bitrise's Macs instead of GitHub's
-    runs-on: bitrise-runner-Chadaudio
+    # a Mac hosted by GitHub (free monthly quota)
+    runs-on: macos-15
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
